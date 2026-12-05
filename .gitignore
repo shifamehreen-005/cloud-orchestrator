@@ -1,0 +1,10 @@
+.env
+**/.env
+.env.backup.local
+creds/
+**/creds/
+.DS_Store
+__pycache__/
+*.pyc
+.venv/
+tool_execution_flow.html
