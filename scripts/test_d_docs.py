@@ -117,8 +117,12 @@ def test_changelog_maps_findings_to_task_ids():
 def test_shell_scripts_are_executable_wrappers():
     for name in ("setup.sh", "cleanup.sh"):
         path = REPO / "scripts" / name
-        mode = path.stat().st_mode
-        assert mode & stat.S_IXUSR
+        assert path.is_file(), path
+        # Windows checkouts do not keep Unix execute bits. The scripts are
+        # still valid wrappers; Git Bash or `python scripts/*.py` can run them.
+        if os.name != "nt":
+            mode = path.stat().st_mode
+            assert mode & stat.S_IXUSR
         body = path.read_text(encoding="utf-8")
         assert "shell=True" not in body
 
