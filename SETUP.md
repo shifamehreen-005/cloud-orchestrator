@@ -96,7 +96,7 @@ Creating backends still needs `gcloud` login. An API key only covers the model c
 
 ## 6. Run setup.sh
 
-From the repo root:
+From the repo root on macOS or Linux:
 
 ```bash
 python3 -m venv .venv
@@ -104,6 +104,16 @@ source .venv/bin/activate
 pip install -r requirements.txt
 pip install -e .
 ./scripts/setup.sh --project YOUR_PROJECT_ID
+```
+
+On Windows:
+
+```bash
+py -m venv .venv
+.venv\Scripts\activate
+pip install -r requirements.txt
+pip install -e .
+python scripts/setup_cloud.py --project YOUR_PROJECT_ID
 ```
 
 The script:
@@ -141,6 +151,12 @@ Plan first. Create resources only when you mean to. Paid or destructive steps ne
 ./scripts/cleanup.sh --prefix demo
 ```
 
+On Windows:
+
+```bash
+python scripts/cleanup.py --prefix demo
+```
+
 The script lists every matching resource it can see, asks once, then deletes. Confirm in the console that nothing you still need was named with that prefix.
 
 ## When something fails
@@ -148,6 +164,8 @@ The script lists every matching resource it can see, asks once, then deletes. Co
 | What you see | What to check |
 | --- | --- |
 | `gcloud` is not found | Install the Google Cloud CLI and open a new shell. |
+| Windows says a `.sh` file is not executable | Run `python scripts/setup_cloud.py` or `python scripts/cleanup.py` instead. |
+| `python -m pytest -q` fails on `setup.sh` execute bit | Pull the latest `swarm/integrate` commit. That check is skipped on Windows. |
 | No active account | `gcloud auth login` |
 | Application Default Credentials missing | `gcloud auth application-default login` |
 | Quota or "API not enabled" | `gcloud auth application-default set-quota-project YOUR_PROJECT_ID` and enable the API after you agree. |

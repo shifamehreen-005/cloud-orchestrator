@@ -29,14 +29,14 @@ keys are listed because those agents read or write the same session.
 
 | Key | Writer | When it resets |
 | --- | --- | --- |
-| `guard_status` | Guard | Written after the guard reviews the current plan. The orchestrator reads it before the worker. A new planning turn does not clear it; the next guard run replaces it. |
+| `guard_status` | Guard | Written by `check_session_plan` after the guard reviews the current plan. The orchestrator reads it before the worker. A new planning turn does not clear it; the next guard run replaces it. |
 | `guard_message` | Guard | Same lifetime as `guard_status`. |
 
 ## Worker writes
 
 | Key | Writer | When it resets |
 | --- | --- | --- |
-| `created_resources` | Worker | Appended when a step is created or already owned. The planner reads this on follow-ups. Cleared only when the session ends. |
+| `created_resources` | Worker | Appended by `execute_session_plan` when a step is created or already owned. The planner reads this on follow-ups. Cleared only when the session ends. |
 | `worker_results` | Worker | Last run's per-step results. Replaced by the next worker run. |
 | `worker_summary` | Worker | Last run summary. Replaced by the next worker run. |
 

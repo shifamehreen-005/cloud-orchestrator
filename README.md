@@ -31,7 +31,7 @@ The frozen contract lives in `orchestrator_core/`. Each Google Cloud service is 
 
 You need Python 3.11+, the [Google Cloud CLI](https://cloud.google.com/sdk/docs/install), and a Google Cloud project with billing on.
 
-From the git repo root:
+From the git repo root, on macOS or Linux:
 
 ```bash
 python3 -m venv .venv
@@ -43,6 +43,8 @@ gcloud auth application-default login
 ./scripts/setup.sh --project YOUR_PROJECT_ID
 adk web cloud_orchestrator/agents
 ```
+
+On Windows, activate with `.venv\Scripts\activate`, then run `python scripts/setup_cloud.py --project YOUR_PROJECT_ID` if the `.sh` wrapper is not executable.
 
 `setup.sh` checks the tools and login, sets the project and quota project, writes `.env`, and asks before it enables any API. Full login notes are in [SETUP.md](SETUP.md).
 
@@ -159,7 +161,7 @@ python scripts/gen_service_table.py --write
 
 ## How it was tested
 
-Offline tests use a fake Google Cloud CLI. They do not call Gemini or a real project.
+Offline tests use a fake Google Cloud CLI. They do not call Gemini or a real project. Run them with `python -m pytest -q`. How those tests work, and what broke when the overnight branches were combined, is in [docs/TESTING.md](docs/TESTING.md).
 
 Live numbers belong only in your own `evals/results/` files after you run the eval harness. This README leaves those figures blank on purpose: <!-- fill after live eval -->
 
@@ -167,6 +169,8 @@ Live numbers belong only in your own `evals/results/` files after you run the ev
 
 - [SETUP.md](SETUP.md) — install, login, billing, Gemini
 - [docs/architecture.md](docs/architecture.md) — components and statuses
+- [docs/TESTING.md](docs/TESTING.md) — offline tests, live eval, and integration fixes
+- [docs/session_state.md](docs/session_state.md) — session keys
 - [docs/DEMO_SCRIPT.md](docs/DEMO_SCRIPT.md) — short demo outline
 - [docs/LIVE_TEST_CHECKLIST.md](docs/LIVE_TEST_CHECKLIST.md) — morning live checks
 - [docs/deploy_own_cloud_run.md](docs/deploy_own_cloud_run.md) — optional Cloud Run + IAP in your project
