@@ -3,12 +3,29 @@
 !.env.example
 .env.backup.local
 
+creds/
+**/creds/
 creds/*.json
 cloud_orchestrator/creds/
+
+# Service-account and API key JSON files. Do not ignore every *.json:
+# vercel.json is tracked application config.
+*-key.json
+*-credentials.json
+*credentials*.json
+*service-account*.json
+*service_account*.json
+application_default_credentials.json
+
+evals/results/
 
 .DS_Store
 __pycache__/
 *.pyc
 .venv/
 **/.venv/
+.pytest_cache/
+*.egg-info/
+dist/
+build/
 tool_execution_flow.html
