@@ -9,55 +9,12 @@ from typing import Any
 import pytest
 from pydantic import BaseModel
 
-from orchestrator_core.registry import Cost, Maturity, action, unregister
+from orchestrator_core.registry import Cost, Maturity, action, discover, get, unregister
 from orchestrator_core.testing import fake_runner
 
 from cloud_orchestrator.agents.planner_agent.menu import action_menu
 from cloud_orchestrator.agents.planner_agent.planner import plan_turn, visualize_plan
 from cloud_orchestrator.agents.planner_agent import session as sess
-
-
-class BucketParams(BaseModel):
-    bucket_name: str
-    location: str = ""
-
-
-class TopicParams(BaseModel):
-    topic_id: str
-
-
-class SubParams(BaseModel):
-    topic_id: str
-    subscription_id: str
-
-
-class DbParams(BaseModel):
-    database_id: str
-    location_id: str = ""
-
-
-class SaParams(BaseModel):
-    account_id: str
-    display_name: str = ""
-
-
-class SecretParams(BaseModel):
-    secret_id: str
-    data: str = ""
-
-
-class DashParams(BaseModel):
-    dashboard_display_name: str
-    region: str = ""
-
-
-class PublicParams(BaseModel):
-    bucket_name: str
-
-
-class VmParams(BaseModel):
-    name: str
-    zone: str = ""
 
 
 class GkeParams(BaseModel):
@@ -68,31 +25,19 @@ _REGISTERED: list[str] = []
 
 
 def _register() -> None:
-    specs = [
-        ("storage.create_bucket", BucketParams, "Create a bucket", Cost.FREE, False, Maturity.OFFLINE_TESTED),
-        ("storage.set_public_read", PublicParams, "Make a bucket public", Cost.FREE, True, Maturity.OFFLINE_TESTED),
-        ("pubsub.create_topic", TopicParams, "Create a Pub/Sub topic", Cost.FREE, False, Maturity.OFFLINE_TESTED),
-        ("pubsub.create_subscription", SubParams, "Create a subscription", Cost.FREE, False, Maturity.OFFLINE_TESTED),
-        ("firestore.create_db", DbParams, "Create a Firestore database", Cost.FREE, False, Maturity.OFFLINE_TESTED),
-        ("iam.create_sa", SaParams, "Create a service account", Cost.FREE, False, Maturity.OFFLINE_TESTED),
-        ("secretmanager.create_secret", SecretParams, "Create a secret", Cost.LOW, False, Maturity.OFFLINE_TESTED),
-        ("cloudmonitoring.create_dashboard", DashParams, "Create a dashboard", Cost.FREE, False, Maturity.OFFLINE_TESTED),
-        ("compute.create_vm", VmParams, "Create a VM", Cost.PAID, False, Maturity.OFFLINE_TESTED),
-        ("gke.create_autopilot_cluster", GkeParams, "Create a GKE cluster", Cost.PAID, False, Maturity.EXPERIMENTAL),
-    ]
-    for name, params, summary, cost, destructive, maturity in specs:
-        def _handler(p, ctx, _name=name):
-            raise AssertionError(f"planner tests must not run handlers: {_name}")
+    discover()
+    if get("gke.create_autopilot_cluster") is None:
+        def _handler(p, ctx):
+            raise AssertionError("planner tests must not run handlers: gke.create_autopilot_cluster")
 
         action(
-            name,
-            params=params,
-            summary=summary,
-            cost=cost,
-            destructive=destructive,
-            maturity=maturity,
+            "gke.create_autopilot_cluster",
+            params=GkeParams,
+            summary="Create a GKE cluster",
+            cost=Cost.PAID,
+            maturity=Maturity.EXPERIMENTAL,
         )(_handler)
-        _REGISTERED.append(name)
+        _REGISTERED.append("gke.create_autopilot_cluster")
 
 
 def _unregister() -> None:
@@ -141,13 +86,14 @@ def _plan(**kwargs) -> dict[str, Any]:
 
 
 DORM_STEPS = [
-    {"id": "s1", "action": "storage.create_bucket", "params": {"bucket_name": "dorm-photos", "location": "us-central1"}, "depends_on": []},
-    {"id": "s2", "action": "storage.create_bucket", "params": {"bucket_name": "dorm-archive", "location": "us-central1"}, "depends_on": []},
-    {"id": "s3", "action": "pubsub.create_topic", "params": {"topic_id": "dorm-messages"}, "depends_on": []},
-    {"id": "s4", "action": "firestore.create_db", "params": {"database_id": "dorm-db", "location_id": "us-central1"}, "depends_on": []},
-    {"id": "s5", "action": "iam.create_sa", "params": {"account_id": "dorm-sa", "display_name": "Dorm SA"}, "depends_on": []},
-    {"id": "s6", "action": "secretmanager.create_secret", "params": {"secret_id": "dorm-secret", "data": "DummyPass-123"}, "depends_on": []},
-    {"id": "s7", "action": "cloudmonitoring.create_dashboard", "params": {"dashboard_display_name": "dorm-status", "region": "us-central1"}, "depends_on": []},
+    {"id": "s1", "action": "storage.create_bucket", "params": {"bucket": "dorm-photos", "location": "us-central1"}, "depends_on": []},
+    {"id": "s2", "action": "pubsub.create_topic", "params": {"topic": "dorm-found"}, "depends_on": []},
+    {"id": "s3", "action": "pubsub.create_subscription", "params": {"subscription": "dorm-found-sub", "topic": "dorm-found"}, "depends_on": ["s2"]},
+    {"id": "s4", "action": "firestore.create_db", "params": {"database": "dorm-items", "location": "us-central1"}, "depends_on": []},
+    {"id": "s5", "action": "iam.create_sa", "params": {"account_id": "dorm-app", "display_name": "Dorm SA"}, "depends_on": []},
+    {"id": "s6", "action": "iam.grant_role", "params": {"member": "serviceAccount:dorm-app@demo-project.iam.gserviceaccount.com", "role": "roles/datastore.user"}, "depends_on": ["s5"]},
+    {"id": "s7", "action": "secret_manager.create_secret", "params": {"secret_id": "dorm-db-password", "value": "DummyPass-123"}, "depends_on": []},
+    {"id": "s8", "action": "monitoring.create_dashboard", "params": {"display_name": "dorm-status", "bucket": "dorm-photos", "topic": "dorm-found", "firestore_database": "dorm-items"}, "depends_on": ["s1", "s2", "s4"]},
 ]
 
 
@@ -209,7 +155,7 @@ def test_dorm_flow_asks_then_plans_without_creating_buckets():
         assert second.create_resources is False
         actions = [s.action for s in second.plan.steps]
         assert "firestore.create_db" in actions
-        assert "secretmanager.create_secret" in actions
+        assert "secret_manager.create_secret" in actions
         assert "DummyPass-123" not in second.reply
         assert "```mermaid" in second.reply
         assert runner.commands == []
@@ -221,7 +167,7 @@ def test_dorm_flow_asks_then_plans_without_creating_buckets():
 def test_plan_only_then_create_decides_create_resources_per_turn():
     state: dict[str, Any] = {}
     steps = [
-        {"id": "s1", "action": "pubsub.create_topic", "params": {"topic_id": "events"}, "depends_on": []}
+        {"id": "s1", "action": "pubsub.create_topic", "params": {"topic": "events"}, "depends_on": []}
     ]
     model = Scripted(
         [
@@ -242,11 +188,11 @@ def test_plan_only_then_create_decides_create_resources_per_turn():
 
 def test_followup_subscription_returns_full_updated_plan():
     state: dict[str, Any] = {}
-    topic = {"id": "s1", "action": "pubsub.create_topic", "params": {"topic_id": "events"}, "depends_on": []}
+    topic = {"id": "s1", "action": "pubsub.create_topic", "params": {"topic": "events"}, "depends_on": []}
     sub = {
         "id": "s2",
         "action": "pubsub.create_subscription",
-        "params": {"topic_id": "events", "subscription_id": "events-sub"},
+        "params": {"topic": "events", "subscription": "events-sub"},
         "depends_on": ["s1"],
     }
     model = Scripted(
@@ -289,7 +235,7 @@ def test_four_message_answers_accumulate():
 def test_missing_password_asks_and_does_not_invent():
     state: dict[str, Any] = {}
     steps = [
-        {"id": "s1", "action": "secretmanager.create_secret", "params": {"secret_id": "app-secret", "data": ""}, "depends_on": []}
+        {"id": "s1", "action": "secret_manager.create_secret", "params": {"secret_id": "app-secret", "value": ""}, "depends_on": []}
     ]
     model = Scripted([_plan(region="", steps=steps)])
     result = plan_turn(
@@ -309,8 +255,8 @@ def test_invented_password_is_rejected():
     steps = [
         {
             "id": "s1",
-            "action": "secretmanager.create_secret",
-            "params": {"secret_id": "app-secret", "data": "Invented-999"},
+            "action": "secret_manager.create_secret",
+            "params": {"secret_id": "app-secret", "value": "Invented-999"},
             "depends_on": [],
         }
     ]
@@ -326,11 +272,11 @@ def test_change_of_mind_renames_and_offers_delete_if_created():
         [
             _plan(
                 region="",
-                steps=[{"id": "s1", "action": "pubsub.create_topic", "params": {"topic_id": "topic-one"}, "depends_on": []}],
+                steps=[{"id": "s1", "action": "pubsub.create_topic", "params": {"topic": "topic-one"}, "depends_on": []}],
             ),
             _plan(
                 region="",
-                steps=[{"id": "s1", "action": "pubsub.create_topic", "params": {"topic_id": "topic-two"}, "depends_on": []}],
+                steps=[{"id": "s1", "action": "pubsub.create_topic", "params": {"topic": "topic-two"}, "depends_on": []}],
             ),
         ]
     )
@@ -338,7 +284,7 @@ def test_change_of_mind_renames_and_offers_delete_if_created():
     state[sess.CREATED_RESOURCES] = [{"action": "pubsub.create_topic", "resource": "topic-one", "status": "created"}]
     changed = plan_turn("cancel that, call it topic-two", state=state, complete_fn=model)
     assert changed.plan is not None
-    assert changed.plan.steps[0].params["topic_id"] == "topic-two"
+    assert changed.plan.steps[0].params["topic"] == "topic-two"
     assert "topic-one" in changed.reply
     assert "delete" in changed.reply.lower()
 
@@ -369,8 +315,8 @@ def test_spanish_reply_stays_in_spanish():
 def test_make_it_public_asks_for_approval():
     state: dict[str, Any] = {}
     steps = [
-        {"id": "s1", "action": "storage.create_bucket", "params": {"bucket_name": "dorm-photos", "location": "us-central1"}, "depends_on": []},
-        {"id": "s2", "action": "storage.set_public_read", "params": {"bucket_name": "dorm-photos"}, "depends_on": ["s1"]},
+        {"id": "s1", "action": "storage.create_bucket", "params": {"bucket": "dorm-photos", "location": "us-central1"}, "depends_on": []},
+        {"id": "s2", "action": "storage.set_public_read", "params": {"bucket": "dorm-photos"}, "depends_on": ["s1"]},
     ]
     model = Scripted([_plan(steps=steps, approved=[])])
     result = plan_turn(
@@ -389,7 +335,7 @@ def test_thousand_buckets_refused():
         {
             "id": f"s{i}",
             "action": "storage.create_bucket",
-            "params": {"bucket_name": f"bkt-{i:04d}", "location": "us-central1"},
+            "params": {"bucket": f"bkt-{i:04d}", "location": "us-central1"},
             "depends_on": [],
         }
         for i in range(1, 5)
@@ -409,7 +355,7 @@ def test_repair_retry_once_on_invalid_json():
             "this is not json",
             _plan(
                 region="",
-                steps=[{"id": "s1", "action": "pubsub.create_topic", "params": {"topic_id": "events"}, "depends_on": []}],
+                steps=[{"id": "s1", "action": "pubsub.create_topic", "params": {"topic": "events"}, "depends_on": []}],
             ),
         ]
     )
@@ -425,7 +371,7 @@ def test_clarification_does_not_return_old_plan():
         [
             _plan(
                 region="",
-                steps=[{"id": "s1", "action": "pubsub.create_topic", "params": {"topic_id": "events"}, "depends_on": []}],
+                steps=[{"id": "s1", "action": "pubsub.create_topic", "params": {"topic": "events"}, "depends_on": []}],
             ),
             {"questions": ["What should the new topic be called?"], "steps": [], "project": "demo-project", "reply": "Need a name.", "language": "en"},
         ]
@@ -445,7 +391,7 @@ def test_pubsub_only_does_not_ask_for_region():
         [
             _plan(
                 region="",
-                steps=[{"id": "s1", "action": "pubsub.create_topic", "params": {"topic_id": "events"}, "depends_on": []}],
+                steps=[{"id": "s1", "action": "pubsub.create_topic", "params": {"topic": "events"}, "depends_on": []}],
             )
         ]
     )
@@ -458,8 +404,8 @@ def test_pubsub_only_does_not_ask_for_region():
 def test_does_not_add_firestore_unasked():
     state: dict[str, Any] = {}
     steps = [
-        {"id": "s1", "action": "pubsub.create_topic", "params": {"topic_id": "events"}, "depends_on": []},
-        {"id": "s2", "action": "firestore.create_db", "params": {"database_id": "events-db"}, "depends_on": []},
+        {"id": "s1", "action": "pubsub.create_topic", "params": {"topic": "events"}, "depends_on": []},
+        {"id": "s2", "action": "firestore.create_db", "params": {"database": "events-db"}, "depends_on": []},
     ]
     model = Scripted([_plan(region="", steps=steps)])
     result = plan_turn("Plan a Pub/Sub topic called events. Diagram only.", state=state, complete_fn=model)
@@ -470,7 +416,7 @@ def test_does_not_add_firestore_unasked():
 
 def test_paid_vm_requires_approval_then_records_it():
     state: dict[str, Any] = {}
-    steps = [{"id": "s1", "action": "compute.create_vm", "params": {"name": "web", "zone": "us-central1-a"}, "depends_on": []}]
+    steps = [{"id": "s1", "action": "compute.create_vm", "params": {"instance": "web", "zone": "us-central1-a"}, "depends_on": []}]
     model = Scripted(
         [
             _plan(steps=steps, approved=[]),
@@ -507,8 +453,8 @@ def test_logs_redact_model_reply_secrets(caplog):
                 steps=[
                     {
                         "id": "s1",
-                        "action": "secretmanager.create_secret",
-                        "params": {"secret_id": "app-secret", "data": "DummyPass-123"},
+                        "action": "secret_manager.create_secret",
+                        "params": {"secret_id": "app-secret", "value": "DummyPass-123"},
                         "depends_on": [],
                     }
                 ]

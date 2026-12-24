@@ -37,4 +37,7 @@ def should_run_worker(state: Any) -> bool:
     if _get(state, "create_resources") is not True:
         return False
     steps = _get(state, "planned_tool_calls") or []
-    return bool(steps)
+    plan = _get(state, "planned_plan") or {}
+    if steps:
+        return True
+    return bool(isinstance(plan, dict) and plan.get("steps"))

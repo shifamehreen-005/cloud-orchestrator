@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import pathlib
 import sys
 
@@ -44,7 +45,7 @@ Do not claim resources already exist unless the session says they were created.
 def make_planner_agent() -> Agent:
     return Agent(
         name="planner_agent",
-        model="gemini-3.5-flash-lite",
+        model=os.getenv("MODEL") or "gemini-3.5-flash-lite",
         description="Plans Google Cloud work from plain English and draws a Mermaid diagram.",
         instruction=_INSTRUCTION,
         tools=[build_tool_plan, visualize_tool_plan],

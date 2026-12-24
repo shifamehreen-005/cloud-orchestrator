@@ -32,6 +32,7 @@ logger = logging.getLogger("worker_hub.execute_plan")
 
 _API_NAME = re.compile(r"^[a-z][a-z0-9.-]{0,62}\.googleapis\.com$")
 _TRUTHY = {"1", "true", "yes", "on"}
+_READ_VERBS = {"list", "get", "pull", "access", "describe", "read", "get_url", "get_external_ip", "list_sinks", "list_subnets"}
 
 # In-process idempotency store. Tests call reset_execution_state().
 _STATE: dict[str, Any] = {
@@ -533,7 +534,9 @@ def execute_plan(
     for step, action, params, precomputed in work:
         if precomputed is not None or action is None:
             continue
-        if action.creates:
+        verb = action.name.split(".")[-1]
+        needs_api = action.creates or action.destructive or verb not in _READ_VERBS
+        if needs_api:
             try:
                 for api in _safe_apis(action.apis):
                     if api not in apis_to_enable:

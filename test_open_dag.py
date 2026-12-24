@@ -22,7 +22,10 @@ def test_orchestrator_core_imports_from_repo_root():
 
     assert orchestrator_core.__doc__
     assert orchestrator_core.services.__doc__
-    assert discover() == {}
+    actions = discover()
+    assert "storage.create_bucket" in actions
+    assert "pubsub.create_topic" in actions
+    assert all(action.maturity.value != "stable" for action in actions.values())
 
 
 def test_plan_hash_and_validate_and_redact():

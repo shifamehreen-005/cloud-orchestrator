@@ -73,9 +73,9 @@ def _clean_env(monkeypatch):
     for key in PREFIX_ENV:
         monkeypatch.delenv(key, raising=False)
     yield
-    registry.unregister("storage.create_bucket")
-    registry.unregister("compute.create_vm")
-    registry.unregister("pubsub.create_topic")
+    # Do not unregister real plugin actions. After integration those names
+    # belong to orchestrator_core.services, and discover() will not re-import
+    # an already imported module.
 
 
 def _register_demo_actions():

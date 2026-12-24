@@ -17,4 +17,4 @@ include = ["orchestrator_core", "orchestrator_core.*"]
 
 [tool.pytest.ini_options]
 pythonpath = ["."]
-norecursedirs = [".git", ".venv", "venv", "__pycache__", "evals", "dist", "build"]
+norecursedirs = [".git", ".venv", "venv", "__pycache__", "dist", "build"]

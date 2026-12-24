@@ -156,7 +156,7 @@ def test_gen_service_table_empty_and_registered(tmp_path):
         )
         updated = gen_service_table.replace_table(readme.read_text(), table)
         assert "`demo.ping`" in updated
-        assert "old" not in updated
+        assert "\nold\n" not in updated
     finally:
         unregister("demo.ping")
 

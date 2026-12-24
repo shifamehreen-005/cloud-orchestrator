@@ -186,7 +186,7 @@ def _official_client(project: str, database: str) -> Any:
         from google.cloud import firestore
     except ImportError as exc:
         raise RuntimeError(
-            "google-cloud-firestore is not installed; add orchestrator_core/services/firestore.requirements.txt"
+            "google-cloud-firestore is not installed; install requirements.txt"
         ) from exc
     return firestore.Client(project=project, database=database)
 

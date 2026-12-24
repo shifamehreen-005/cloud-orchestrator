@@ -564,7 +564,7 @@ def _collect_questions(
                 missing_names = True
         # Secret fields that are optional in the schema but empty still need a user value
         # when the action is a secret write.
-        if step.action.startswith("secretmanager.") and step.action.endswith(
+        if step.action.startswith(("secretmanager.", "secret_manager.")) and step.action.endswith(
             ("create_secret", "add_version")
         ):
             secret_val = ""
