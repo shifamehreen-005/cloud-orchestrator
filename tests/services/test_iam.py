@@ -472,6 +472,21 @@ def test_grant_resource_role_gs_url_not_rewritten():
     assert fr.commands == []
 
 
+def test_grant_resource_role_secret_leading_hyphen_rejected():
+    with fake_runner(strict=True) as fr:
+        result = iam.grant_resource_role(
+            iam.GrantResourceRole(
+                resource_type="secret",
+                resource="--flag",
+                member=MEMBER,
+                role="roles/secretmanager.secretAccessor",
+            ),
+            CTX,
+        )
+    assert result.status == Status.FAILED
+    assert fr.commands == []
+
+
 def test_grant_resource_role_unknown_type_rejected():
     with fake_runner(strict=True) as fr:
         result = iam.grant_resource_role(

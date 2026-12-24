@@ -399,6 +399,11 @@ def grant_resource_role(p: GrantResourceRole, ctx: RunContext) -> ActionResult:
                 "pass the bare resource name, not a gs:// URL. IDs are not rewritten."
             )
         resource = validate.check(_RESOURCE_KIND[resource_type], p.resource)
+        if resource_type == "secret" and not resource[0].isalnum():
+            raise ValidationError(
+                f"invalid secret name: {resource!r}; "
+                "secret names must start with a letter or digit so they cannot be parsed as a flag"
+            )
         location = p.location or ""
         if location:
             if resource_type != "secret":

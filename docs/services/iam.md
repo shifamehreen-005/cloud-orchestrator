@@ -11,7 +11,7 @@ All actions are `offline_tested` and `free`. None enable APIs; the worker does t
 | `iam.grant_resource_role` | `resource_type` (`bucket`, `topic`, or `secret`), `resource` (bare name), `member`, `role`, optional `location` (secrets only) | free | offline_tested | no | [bucket](https://cloud.google.com/sdk/gcloud/reference/storage/buckets/add-iam-policy-binding), [topic](https://cloud.google.com/sdk/gcloud/reference/pubsub/topics/add-iam-policy-binding), [secret](https://cloud.google.com/sdk/gcloud/reference/secrets/add-iam-policy-binding) |
 | `iam.delete_sa` | `account_id` (required, service account ID, not email) | free | offline_tested | yes | [delete](https://cloud.google.com/sdk/gcloud/reference/iam/service-accounts/delete) |
 
-IDs are never rewritten. An email in `account_id`, a role without `roles/`, a bare member email, a `gs://` bucket URL, or `resource_type` with the wrong spelling is rejected with a clear error.
+IDs are never rewritten. An email in `account_id`, a role without `roles/`, a bare member email, a `gs://` bucket URL, a secret name that starts with `-`, or `resource_type` with the wrong spelling is rejected with a clear error.
 
 Re-running `create_sa` or a grant returns `exists_owned` when the account or binding is already in this project. Re-running `delete_sa` when the account is already gone returns `ok`.
 
