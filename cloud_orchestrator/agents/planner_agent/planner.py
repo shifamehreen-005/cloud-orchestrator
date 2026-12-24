@@ -1,0 +1,987 @@
+"""Turn a user turn into a validated Plan. No real Gemini in tests: inject complete_fn."""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import re
+from dataclasses import dataclass, field
+from typing import Any, Callable, Optional
+
+from orchestrator_core.plan import Plan, PlanStep
+from orchestrator_core.registry import Maturity, get
+from orchestrator_core.results import SECRET_KEYS, redact
+from orchestrator_core.validate import ValidationError, check
+
+from .diagram import diagram_payload
+from .menu import load_registry, menu_json, service_of, user_named_service
+from . import session as sess
+
+logger = logging.getLogger("cloud_orchestrator.planner")
+
+CompleteFn = Callable[[str], str]
+
+_SECRET_PARAM_NAMES = set(SECRET_KEYS) | {"data", "passwd", "pwd", "secret_data"}
+_REGIONAL_PARAM_NAMES = {"location", "region", "zone", "location_id"}
+_NAME_PARAM_KINDS = {
+    "bucket": "bucket",
+    "bucket_name": "bucket",
+    "topic": "pubsub_id",
+    "topic_id": "pubsub_id",
+    "subscription": "pubsub_id",
+    "subscription_id": "pubsub_id",
+    "account_id": "service_account",
+    "secret_id": "secret",
+    "database_id": "firestore_db",
+    "dataset_id": "bq_id",
+    "table_id": "bq_id",
+    "role": "role",
+    "member": "member",
+}
+
+_PLAN_ONLY = re.compile(
+    r"\b(plan only|diagram only|just (show|plan)|do not create|don't create|"
+    r"dont create|without creating|solo (el )?plan|solo muestra|no crees)\b",
+    re.I,
+)
+_CREATE_NOW = re.compile(
+    r"\b(create (it|them|now)|ok create|please create|go ahead and create|"
+    r"set (it |them )?up|provision|build (it|them)|créalo|crear ahora|"
+    r"hazlo ahora|adelante)\b",
+    re.I,
+)
+_APPROVE = re.compile(
+    r"\b(i approve|we approve|approve(d)?|autorizo|apruebo|aprobado)\b",
+    re.I,
+)
+_BULK = re.compile(
+    r"\b(\d{2,4})\s+(buckets?|vms?|instances?|topics?|secrets?)\b",
+    re.I,
+)
+_FIRESTORE_ASKED = re.compile(
+    r"\b(firestore|database|databases|records?|documents?|collection|"
+    r"live list|base de datos|registros)\b",
+    re.I,
+)
+_REGION_Q = re.compile(r"\b(region|región|location|zona|zone)\b", re.I)
+
+_MAX_STEPS = 40
+_MAX_BULK = 20
+
+
+@dataclass
+class PlannerResult:
+    reply: str
+    plan: Optional[Plan] = None
+    questions: list[str] = field(default_factory=list)
+    needs_clarification: bool = False
+    create_resources: bool = False
+    diagram_mermaid: str = ""
+    language: str = "en"
+    error: str = ""
+    skipped_actions: list[str] = field(default_factory=list)
+    pending_delete_offers: list[str] = field(default_factory=list)
+
+    def as_tool_dict(self) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "reply": self.reply,
+            "needs_clarification": self.needs_clarification,
+            "questions": list(self.questions),
+            "create_resources": self.create_resources,
+            "diagram_mermaid": self.diagram_mermaid,
+            "language": self.language,
+            "skipped_actions": list(self.skipped_actions),
+            "pending_delete_offers": list(self.pending_delete_offers),
+        }
+        if self.error:
+            payload["error"] = self.error
+        if self.plan is not None and not self.needs_clarification:
+            payload["plan"] = self.plan.model_dump()
+            payload["steps"] = [s.model_dump() for s in self.plan.steps]
+            payload["tool_calls"] = [
+                {
+                    "id": s.id,
+                    "action": s.action,
+                    "params": dict(s.params),
+                    "depends_on": list(s.depends_on),
+                }
+                for s in self.plan.steps
+            ]
+        return payload
+
+
+def detect_language(text: str) -> str:
+    sample = f" {(text or '').lower()} "
+    spanish_hits = sum(
+        1
+        for word in (
+            " el ",
+            " la ",
+            " los ",
+            " las ",
+            " quiero ",
+            " por favor ",
+            " crear ",
+            " región ",
+            " region ",
+            " necesito ",
+            " también ",
+            " tambien ",
+            " suscripción ",
+            " suscripcion ",
+            " contraseña ",
+            " cubo ",
+        )
+        if word in sample
+    )
+    if spanish_hits >= 2 or "¿" in (text or "") or "¡" in (text or ""):
+        return "es"
+    return "en"
+
+
+def _t(language: str, english: str, spanish: str) -> str:
+    return spanish if language == "es" else english
+
+
+def _state_get(state: Any, key: str, default: Any = None) -> Any:
+    if state is None:
+        return default
+    getter = getattr(state, "get", None)
+    if callable(getter):
+        return getter(key, default)
+    try:
+        return state[key]
+    except Exception:
+        return default
+
+
+def _state_set(state: Any, key: str, value: Any) -> None:
+    if state is None:
+        return
+    state[key] = value
+
+
+def _conversation_text(state: Any) -> str:
+    parts = []
+    original = str(_state_get(state, sess.ORIGINAL_USER_REQUEST) or "")
+    if original:
+        parts.append(original)
+    for item in list(_state_get(state, sess.CONVERSATION) or []):
+        if item and item not in parts:
+            parts.append(str(item))
+    for item in list(_state_get(state, sess.USER_ANSWERS) or []):
+        if item and item not in parts:
+            parts.append(str(item))
+    return "\n".join(parts)
+
+
+def merge_user_context(prompt: str, state: Any) -> str:
+    """Keep the original ask and later answers. Do not invent missing values."""
+    latest = (prompt or "").strip()
+    if state is None:
+        return latest
+
+    original = str(_state_get(state, sess.ORIGINAL_USER_REQUEST) or "").strip()
+    conversation = list(_state_get(state, sess.CONVERSATION) or [])
+    answers = list(_state_get(state, sess.USER_ANSWERS) or [])
+    env_project = os.getenv("GOOGLE_CLOUD_PROJECT") or ""
+
+    if not original:
+        _state_set(state, sess.ORIGINAL_USER_REQUEST, latest)
+        _state_set(state, sess.CONVERSATION, [latest] if latest else [])
+        _state_set(state, sess.USER_ANSWERS, [])
+        blocks = [latest]
+        if env_project:
+            blocks.append(
+                "Default Google Cloud project from the environment: "
+                f"{env_project}. Use it unless the user named a different project."
+            )
+        return "\n\n".join(blocks)
+
+    if latest and latest not in conversation:
+        conversation.append(latest)
+        _state_set(state, sess.CONVERSATION, conversation)
+    if latest and latest != original and latest not in answers:
+        answers.append(latest)
+        _state_set(state, sess.USER_ANSWERS, answers)
+
+    parts = [f"Original request:\n{original}"]
+    if answers:
+        parts.append(
+            "Later user messages (use only facts the user actually stated):\n"
+            + "\n".join(f"- {a}" for a in answers)
+        )
+    current = _state_get(state, sess.CURRENT_PLAN)
+    if current:
+        parts.append(
+            "Current plan JSON (update it in full if the user changed their mind "
+            "or asked to add something):\n"
+            + json.dumps(redact(current, _known_secrets(state, current)), default=str)
+        )
+    created = _created_resources(state)
+    if created:
+        parts.append(
+            "Resources already created in this session:\n"
+            + "\n".join(
+                f"- {c.get('action', '')} {c.get('resource', '')}".strip()
+                for c in created
+            )
+        )
+    if env_project:
+        parts.append(
+            "Default Google Cloud project from the environment: "
+            f"{env_project}. Use it unless the user named a different project."
+        )
+    parts.append(
+        "Ask only for facts this request still needs. "
+        "Never invent a password, secret, or other credential."
+    )
+    return "\n\n".join(parts)
+
+
+def _known_secrets(state: Any, plan_like: Any = None) -> tuple[str, ...]:
+    found: list[str] = []
+    blobs = [_conversation_text(state)]
+    if isinstance(plan_like, dict):
+        blobs.append(json.dumps(plan_like, default=str))
+    elif isinstance(plan_like, Plan):
+        blobs.append(plan_like.model_dump_json())
+    text = "\n".join(blobs)
+    # Collect values the user typed after password/secret labels.
+    for match in re.finditer(
+        r"(?:password|passwd|secret|contraseña)\s*[:=]?\s*(\S+)",
+        text,
+        flags=re.I,
+    ):
+        found.append(match.group(1).strip(".,;"))
+    if isinstance(plan_like, Plan):
+        for step in plan_like.steps:
+            for key, value in (step.params or {}).items():
+                if _is_secret_param(key) and isinstance(value, str) and value:
+                    found.append(value)
+    elif isinstance(plan_like, dict):
+        for step in plan_like.get("steps") or []:
+            params = (step or {}).get("params") or {}
+            for key, value in params.items():
+                if _is_secret_param(str(key)) and isinstance(value, str) and value:
+                    found.append(value)
+    # Unique, longest first so replacements do not leave fragments.
+    uniq = []
+    for item in found:
+        if item and item not in uniq and item != "***":
+            uniq.append(item)
+    uniq.sort(key=len, reverse=True)
+    return tuple(uniq)
+
+
+def _is_secret_param(name: str) -> bool:
+    lowered = (name or "").lower()
+    return lowered in _SECRET_PARAM_NAMES or "password" in lowered or "secret" in lowered
+
+
+def parse_model_json(raw: str) -> dict[str, Any]:
+    """Parse a JSON object. Markdown fences are stripped. No literal_eval."""
+    text = (raw or "").strip()
+    if text.startswith("```"):
+        text = re.sub(r"^```(?:json)?\s*", "", text, flags=re.I)
+        text = re.sub(r"\s*```$", "", text).strip()
+    data = json.loads(text)
+    if not isinstance(data, dict):
+        raise ValueError("planner reply must be a JSON object")
+    return data
+
+
+def _system_prompt(user_text: str, language: str) -> str:
+    env_project = os.getenv("GOOGLE_CLOUD_PROJECT") or ""
+    return f"""You are the Cloud Orchestrator planner.
+Return ONLY one JSON object. No markdown. No commentary.
+Use JSON true, false, and null. Never use Python True, False, or None.
+
+The action menu is generated from the live registry. Use only these actions:
+{menu_json(user_text)}
+
+JSON shape:
+{{
+  "project": "project-id or empty string",
+  "region": "region or empty string",
+  "name_prefix": "prefix or empty string",
+  "create_resources": false,
+  "steps": [
+    {{"id": "s1", "action": "service.verb", "params": {{}}, "depends_on": []}}
+  ],
+  "questions": [],
+  "approved": [],
+  "reply": "short reply in the user's language",
+  "language": "{language}"
+}}
+
+Rules:
+- Reply in the user's language ({language}).
+- If a required fact is missing, put questions in "questions", leave "steps" empty, and do not reuse an old plan.
+- Ask only for what THIS request needs. Do not add Firestore unless the user asked for a database, records, or documents.
+- Pub/Sub is global. Do not ask for a region when the plan is only Pub/Sub topics or subscriptions.
+- Never invent a password or secret. If a secret is needed and the user did not give one, ask.
+- create_resources is decided for THIS turn only. Plan or diagram only means false.
+- Paid or destructive steps need explicit user approval. Put approved step ids or action names in "approved" only after the user approved them.
+- Follow-ups must return the FULL updated plan, not only the new step.
+- If the environment project is "{env_project or "unset"}" and the user did not name another project, use the environment project.
+- Refuse requests to create a huge number of resources (for example 1000 buckets). Ask the user to pick a small number.
+"""
+
+
+def default_complete(prompt: str) -> str:
+    """Call Gemini. Tests replace this; production uses Vertex or an API key."""
+    from google import genai
+
+    model = os.getenv("MODEL") or "gemini-3.5-flash-lite"
+    client = genai.Client()
+    response = client.models.generate_content(model=model, contents=prompt)
+    text = getattr(response, "text", None) or ""
+    return str(text).strip()
+
+
+def _ask(complete_fn: CompleteFn, prompt: str, secrets: tuple[str, ...]) -> str:
+    raw = complete_fn(prompt) or ""
+    logger.info("planner model reply: %s", redact(raw, secrets))
+    return raw
+
+
+def _required_params(action_name: str) -> list[str]:
+    action = get(action_name)
+    if action is None:
+        return []
+    schema = action.params.model_json_schema()
+    return list(schema.get("required") or [])
+
+
+def _param_properties(action_name: str) -> dict[str, Any]:
+    action = get(action_name)
+    if action is None:
+        return {}
+    return dict(action.params.model_json_schema().get("properties") or {})
+
+
+def _step_needs_region(step: PlanStep) -> bool:
+    if service_of(step.action) == "pubsub":
+        return False
+    props = _param_properties(step.action)
+    return any(name in props for name in _REGIONAL_PARAM_NAMES)
+
+
+def _validate_step_names(step: PlanStep) -> list[str]:
+    problems = []
+    for key, value in (step.params or {}).items():
+        kind = _NAME_PARAM_KINDS.get(str(key))
+        if not kind or not isinstance(value, str) or not value:
+            continue
+        try:
+            check(kind, value)
+        except ValidationError as exc:
+            problems.append(str(exc))
+    return problems
+
+
+def _created_resources(state: Any) -> list[dict[str, Any]]:
+    created = list(_state_get(state, sess.CREATED_RESOURCES) or [])
+    if created:
+        return [c if isinstance(c, dict) else {"resource": str(c)} for c in created]
+    results = list(_state_get(state, sess.WORKER_RESULTS) or [])
+    out = []
+    for item in results:
+        if not isinstance(item, dict):
+            continue
+        status = str(item.get("status") or "")
+        if status in {"created", "exists_owned", "updated", "ok"}:
+            out.append(item)
+    return out
+
+
+def _resource_label(step: PlanStep) -> str:
+    for key in (
+        "bucket_name",
+        "bucket",
+        "topic_id",
+        "topic",
+        "subscription_id",
+        "database_id",
+        "secret_id",
+        "account_id",
+        "name",
+    ):
+        value = (step.params or {}).get(key)
+        if value:
+            return str(value)
+    return step.action
+
+
+def _decide_create_resources(latest: str, conversation: str, model_flag: Any) -> bool:
+    text = f"{conversation}\n{latest}"
+    if _PLAN_ONLY.search(latest or ""):
+        return False
+    if _CREATE_NOW.search(latest or ""):
+        return True
+    if _PLAN_ONLY.search(text) and not _CREATE_NOW.search(latest or ""):
+        # Original asked for a plan only, and this turn did not ask to create.
+        if not _CREATE_NOW.search(text):
+            return False
+    if isinstance(model_flag, bool):
+        # Still re-decide from the latest wording when the user was explicit.
+        if _CREATE_NOW.search(text) and not _PLAN_ONLY.search(latest or ""):
+            return True
+        return bool(model_flag) and not _PLAN_ONLY.search(text)
+    return False
+
+
+def _user_approved(latest: str, plan: Plan) -> list[str]:
+    approved = list(plan.approved or [])
+    if not _APPROVE.search(latest or ""):
+        return approved
+    lowered = (latest or "").lower()
+    if "all" in lowered or "todo" in lowered or "everything" in lowered:
+        for step in plan.steps:
+            if step.id not in approved:
+                approved.append(step.id)
+            if step.action not in approved:
+                approved.append(step.action)
+        return approved
+    for step in plan.steps:
+        if step.id.lower() in lowered or step.action.lower() in lowered:
+            if step.id not in approved:
+                approved.append(step.id)
+    return approved
+
+
+def _needs_approval(step: PlanStep) -> bool:
+    action = get(step.action)
+    return bool(action and action.needs_approval)
+
+
+def _is_approved(step: PlanStep, approved: list[str]) -> bool:
+    names = {a.lower() for a in approved}
+    return step.id.lower() in names or step.action.lower() in names
+
+
+def _secret_mentioned(value: str, conversation: str) -> bool:
+    if not value:
+        return False
+    return value in (conversation or "")
+
+
+def _drop_unasked_firestore(steps: list[PlanStep], conversation: str) -> tuple[list[PlanStep], list[str]]:
+    if _FIRESTORE_ASKED.search(conversation or ""):
+        return steps, []
+    kept = []
+    skipped = []
+    for step in steps:
+        if service_of(step.action) == "firestore":
+            skipped.append(step.action)
+            continue
+        kept.append(step)
+    return kept, skipped
+
+
+def _filter_experimental(steps: list[PlanStep], conversation: str) -> tuple[list[PlanStep], list[str]]:
+    kept = []
+    skipped = []
+    for step in steps:
+        action = get(step.action)
+        if action is None:
+            skipped.append(step.action or "<missing action>")
+            continue
+        if action.maturity == Maturity.EXPERIMENTAL and not user_named_service(
+            conversation, service_of(step.action)
+        ):
+            skipped.append(step.action)
+            continue
+        kept.append(step)
+    return kept, skipped
+
+
+def _collect_questions(
+    plan: Plan,
+    conversation: str,
+    language: str,
+) -> list[str]:
+    questions: list[str] = []
+    if not plan.project:
+        questions.append(
+            _t(
+                language,
+                "Which Google Cloud project id should this use?",
+                "¿Qué id de proyecto de Google Cloud debo usar?",
+            )
+        )
+    else:
+        try:
+            check("project", plan.project)
+        except ValidationError:
+            questions.append(
+                _t(
+                    language,
+                    f"The project id {plan.project!r} is not valid. What project id should I use?",
+                    f"El id de proyecto {plan.project!r} no es válido. ¿Qué id debo usar?",
+                )
+            )
+
+    regional = any(_step_needs_region(step) for step in plan.steps)
+    if regional and not plan.region:
+        questions.append(
+            _t(
+                language,
+                "Which region should the regional resources use?",
+                "¿Qué región debo usar para los recursos regionales?",
+            )
+        )
+    elif plan.region:
+        try:
+            check("location", plan.region)
+        except ValidationError:
+            questions.append(
+                _t(
+                    language,
+                    f"The region {plan.region!r} is not valid. Which region should I use?",
+                    f"La región {plan.region!r} no es válida. ¿Qué región debo usar?",
+                )
+            )
+
+    missing_names = False
+    for step in plan.steps:
+        for req in _required_params(step.action):
+            value = (step.params or {}).get(req)
+            empty = value is None or value == "" or value == []
+            if not empty:
+                continue
+            if _is_secret_param(req):
+                questions.append(
+                    _t(
+                        language,
+                        "What password or secret value should I store? I will not invent one.",
+                        "¿Qué contraseña o secreto debo guardar? No inventaré uno.",
+                    )
+                )
+            else:
+                missing_names = True
+        # Secret fields that are optional in the schema but empty still need a user value
+        # when the action is a secret write.
+        if step.action.startswith(("secretmanager.", "secret_manager.")) and step.action.endswith(
+            ("create_secret", "add_version")
+        ):
+            secret_val = ""
+            for key, value in (step.params or {}).items():
+                if _is_secret_param(str(key)):
+                    secret_val = str(value or "")
+            if not secret_val:
+                questions.append(
+                    _t(
+                        language,
+                        "What password or secret value should I store? I will not invent one.",
+                        "¿Qué contraseña o secreto debo guardar? No inventaré uno.",
+                    )
+                )
+            elif not _secret_mentioned(secret_val, conversation):
+                questions.append(
+                    _t(
+                        language,
+                        "Please provide the password or secret value. I will not invent one.",
+                        "Indica la contraseña o el secreto. No inventaré uno.",
+                    )
+                )
+                # Drop the invented value.
+                for key in list(step.params):
+                    if _is_secret_param(str(key)):
+                        step.params[key] = ""
+        for problem in _validate_step_names(step):
+            questions.append(problem)
+
+    if missing_names and not plan.name_prefix:
+        questions.append(
+            _t(
+                language,
+                "What name prefix should I use for the resources?",
+                "¿Qué prefijo de nombre debo usar para los recursos?",
+            )
+        )
+
+    pending = [
+        step
+        for step in plan.steps
+        if _needs_approval(step) and not _is_approved(step, plan.approved)
+    ]
+    if pending:
+        labels = ", ".join(f"{s.id} ({s.action})" for s in pending)
+        questions.append(
+            _t(
+                language,
+                "These steps cost money or are destructive and need explicit approval: "
+                f"{labels}. Reply with approve and the step id or action name.",
+                "Estos pasos cuestan dinero o son destructivos y necesitan aprobación explícita: "
+                f"{labels}. Responde con apruebo y el id del paso o el nombre de la acción.",
+            )
+        )
+
+    # Deduplicate while preserving order.
+    seen = set()
+    unique = []
+    for q in questions:
+        if q not in seen:
+            seen.add(q)
+            unique.append(q)
+    return unique
+
+
+def _plan_from_payload(data: dict[str, Any], env_project: str) -> Plan:
+    payload = {
+        "project": data.get("project") or env_project or "",
+        "region": data.get("region") or "",
+        "name_prefix": data.get("name_prefix") or "",
+        "create_resources": bool(data.get("create_resources") or False),
+        "steps": data.get("steps") or [],
+        "questions": data.get("questions") or [],
+        "approved": data.get("approved") or [],
+    }
+    # Accept a legacy tool_calls list by mapping it onto steps.
+    if not payload["steps"] and isinstance(data.get("tool_calls"), list):
+        steps = []
+        for index, call in enumerate(data["tool_calls"], start=1):
+            if not isinstance(call, dict):
+                continue
+            steps.append(
+                {
+                    "id": call.get("id") or f"s{index}",
+                    "action": call.get("action") or "",
+                    "params": call.get("params") or {},
+                    "depends_on": call.get("depends_on") or [],
+                }
+            )
+        payload["steps"] = steps
+    return Plan.model_validate(payload)
+
+
+def _write_clarification(state: Any, questions: list[str], language: str, reply: str) -> None:
+    if state is None:
+        return
+    _state_set(state, sess.NEEDS_CLARIFICATION, True)
+    _state_set(state, sess.CLARIFICATION_QUESTIONS, list(questions))
+    # Never leave a stale executable plan on a question turn.
+    _state_set(state, sess.PLANNED_TOOL_CALLS, [])
+    _state_set(state, sess.CREATE_RESOURCES, False)
+    _state_set(state, sess.REPLY_LANGUAGE, language)
+    _state_set(state, sess.PLANNER_REPLY, reply)
+    _state_set(state, sess.DIAGRAM_MERMAID, "")
+
+
+def _write_plan(state: Any, plan: Plan, result: PlannerResult) -> None:
+    if state is None:
+        return
+    dumped = plan.model_dump()
+    _state_set(state, sess.NEEDS_CLARIFICATION, False)
+    _state_set(state, sess.CLARIFICATION_QUESTIONS, [])
+    _state_set(state, sess.CURRENT_PLAN, dumped)
+    _state_set(state, sess.PLANNED_PLAN, dumped)
+    _state_set(state, sess.PLANNED_TOOL_CALLS, [s.model_dump() for s in plan.steps])
+    _state_set(state, sess.PLANNED_PROJECT_ID, plan.project)
+    _state_set(state, sess.CREATE_RESOURCES, bool(plan.create_resources))
+    _state_set(state, sess.APPROVED, list(plan.approved))
+    _state_set(state, sess.PLAN_HASH, plan.plan_hash())
+    _state_set(state, sess.DIAGRAM_MERMAID, result.diagram_mermaid)
+    _state_set(state, sess.REPLY_LANGUAGE, result.language)
+    _state_set(state, sess.PLANNER_REPLY, result.reply)
+    _state_set(state, sess.SKIPPED_ACTIONS, list(result.skipped_actions))
+    _state_set(state, sess.PENDING_DELETE_OFFERS, list(result.pending_delete_offers))
+
+
+def _followup_delete_offers(state: Any, plan: Plan, language: str) -> list[str]:
+    created = _created_resources(state)
+    if not created:
+        return []
+    planned_labels = {_resource_label(step) for step in plan.steps}
+    planned_actions = {step.action for step in plan.steps}
+    offers = []
+    for item in created:
+        resource = str(item.get("resource") or item.get("name") or "")
+        action = str(item.get("action") or "")
+        if resource and resource not in planned_labels:
+            offers.append(
+                _t(
+                    language,
+                    f"{resource} was already created"
+                    + (f" by {action}" if action else "")
+                    + ". I did not delete it. Say if you want a delete step.",
+                    f"{resource} ya se creó"
+                    + (f" con {action}" if action else "")
+                    + ". No lo borré. Dime si quieres un paso para eliminarlo.",
+                )
+            )
+        elif action and action not in planned_actions and resource:
+            offers.append(
+                _t(
+                    language,
+                    f"{resource} was already created by {action}. "
+                    "The new plan no longer includes that step. "
+                    "Say if you want a delete step.",
+                    f"{resource} ya se creó con {action}. "
+                    "El plan nuevo ya no incluye ese paso. "
+                    "Dime si quieres un paso para eliminarlo.",
+                )
+            )
+    return offers
+
+
+def _bulk_refusal(latest: str, steps: list[PlanStep], language: str) -> str:
+    match = _BULK.search(latest or "")
+    if match and int(match.group(1)) > _MAX_BULK:
+        n = match.group(1)
+        return _t(
+            language,
+            f"I will not plan {n} resources in one request. "
+            "Ask for a small number, or name the few resources you need.",
+            f"No planificaré {n} recursos en una sola petición. "
+            "Pide un número pequeño o nombra los pocos recursos que necesitas.",
+        )
+    if len(steps) > _MAX_STEPS:
+        return _t(
+            language,
+            "This plan has too many steps. Ask for a smaller set of resources.",
+            "Este plan tiene demasiados pasos. Pide un conjunto más pequeño de recursos.",
+        )
+    return ""
+
+
+def plan_turn(
+    prompt: str,
+    state: Optional[dict[str, Any]] = None,
+    complete_fn: Optional[CompleteFn] = None,
+) -> PlannerResult:
+    """Plan one user turn. `complete_fn` is required in tests (scripted replies)."""
+    load_registry()
+    latest = (prompt or "").strip()
+    language = detect_language(
+        " ".join(
+            [
+                latest,
+                str(_state_get(state, sess.ORIGINAL_USER_REQUEST) or ""),
+            ]
+        )
+    )
+    _state_set(state, sess.REPLY_LANGUAGE, language)
+    combined = merge_user_context(latest, state)
+    conversation = _conversation_text(state) or latest
+    secrets = _known_secrets(state)
+    completer = complete_fn or default_complete
+    system = _system_prompt(combined, language)
+    user_block = f"{system}\nUSER:\n{combined}"
+
+    def _once(extra: str = "") -> tuple[dict[str, Any], str]:
+        raw = _ask(completer, user_block + extra, secrets)
+        return parse_model_json(raw), raw
+
+    parsed: dict[str, Any] | None = None
+    raw = ""
+    try:
+        parsed, raw = _once()
+    except Exception as first_error:
+        logger.info("planner parse failed, repairing once: %s", first_error)
+        try:
+            parsed, raw = _once(
+                "\n\nREPAIR: the previous reply was not valid JSON for the Plan schema. "
+                f"Error: {first_error}. Return one JSON object only."
+            )
+        except Exception as second_error:
+            reply = _t(
+                language,
+                "I could not read a valid plan from the model. Please rephrase the request.",
+                "No pude leer un plan válido. Reformula la petición, por favor.",
+            )
+            _write_clarification(state, [], language, reply)
+            return PlannerResult(
+                reply=reply,
+                needs_clarification=True,
+                language=language,
+                error=str(second_error),
+            )
+
+    assert parsed is not None
+    model_questions = [str(q) for q in (parsed.get("questions") or []) if str(q).strip()]
+    # Model asked a question: return the question, never an old plan.
+    if model_questions and not (parsed.get("steps") or parsed.get("tool_calls")):
+        # Drop a region question when the user only asked for Pub/Sub.
+        if all(service_of(str((s or {}).get("action") or "pubsub.x")) == "pubsub" for s in (parsed.get("steps") or [{"action": "pubsub.placeholder"}])):
+            if "pubsub" in conversation.lower() and not any(
+                word in conversation.lower()
+                for word in ("bucket", "firestore", "region", "región", "vm", "sql")
+            ):
+                model_questions = [q for q in model_questions if not _REGION_Q.search(q)]
+        if model_questions:
+            reply = parsed.get("reply") or _t(
+                language,
+                "I need a few details before I can plan:\n"
+                + "\n".join(f"- {q}" for q in model_questions),
+                "Necesito algunos datos antes de planificar:\n"
+                + "\n".join(f"- {q}" for q in model_questions),
+            )
+            reply = str(redact(reply, secrets))
+            _write_clarification(state, model_questions, language, reply)
+            return PlannerResult(
+                reply=reply,
+                questions=model_questions,
+                needs_clarification=True,
+                language=language,
+            )
+
+    env_project = os.getenv("GOOGLE_CLOUD_PROJECT") or ""
+    try:
+        plan = _plan_from_payload(parsed, env_project)
+    except Exception as exc:
+        try:
+            parsed, raw = _once(
+                "\n\nREPAIR: the JSON did not match the Plan schema. "
+                f"Error: {exc}. Previous reply:\n{redact(raw, secrets)}"
+            )
+            plan = _plan_from_payload(parsed, env_project)
+        except Exception as second:
+            reply = _t(
+                language,
+                "The plan did not match the required schema. Please rephrase the request.",
+                "El plan no coincidió con el esquema requerido. Reformula la petición.",
+            )
+            _write_clarification(state, [], language, reply)
+            return PlannerResult(
+                reply=reply,
+                needs_clarification=True,
+                language=language,
+                error=str(second),
+            )
+
+    secrets = _known_secrets(state, plan)
+    plan.steps, skipped_fs = _drop_unasked_firestore(plan.steps, conversation)
+    plan.steps, skipped_exp = _filter_experimental(plan.steps, conversation)
+    skipped = skipped_fs + skipped_exp
+
+    # Drop model region questions for Pub/Sub-only plans.
+    if plan.steps and all(service_of(s.action) == "pubsub" for s in plan.steps):
+        plan.questions = [q for q in plan.questions if not _REGION_Q.search(q)]
+        model_questions = [q for q in model_questions if not _REGION_Q.search(q)]
+        if not any(_step_needs_region(s) for s in plan.steps):
+            # Region is unused. Keep a user-supplied region if present, else leave empty.
+            pass
+
+    plan.approved = _user_approved(latest, plan)
+    plan.create_resources = _decide_create_resources(
+        latest, conversation, parsed.get("create_resources")
+    )
+
+    bulk = _bulk_refusal(latest, plan.steps, language)
+    if bulk:
+        _write_clarification(state, [bulk], language, bulk)
+        return PlannerResult(
+            reply=bulk,
+            questions=[bulk],
+            needs_clarification=True,
+            language=language,
+        )
+
+    questions = list(model_questions) + list(plan.questions)
+    questions.extend(_collect_questions(plan, conversation, language))
+    # Unique
+    seen = set()
+    uniq_q = []
+    for q in questions:
+        if q and q not in seen:
+            seen.add(q)
+            uniq_q.append(q)
+    questions = uniq_q
+
+    if questions:
+        # Approval questions still describe the proposed steps in the reply,
+        # but the session must not keep an executable stale plan.
+        reply_bits = []
+        if parsed.get("reply"):
+            reply_bits.append(str(parsed.get("reply")))
+        reply_bits.append(
+            _t(language, "I need a few details before I can continue:", "Necesito algunos datos antes de continuar:")
+        )
+        reply_bits.extend(f"- {q}" for q in questions)
+        reply = str(redact("\n".join(reply_bits), secrets))
+        _write_clarification(state, questions, language, reply)
+        # Keep the proposed plan in current_plan so a follow-up can update it,
+        # but do not expose it as the executable planned_tool_calls list.
+        if state is not None and plan.steps:
+            _state_set(state, sess.CURRENT_PLAN, plan.model_dump())
+        return PlannerResult(
+            reply=reply,
+            plan=None,
+            questions=questions,
+            needs_clarification=True,
+            create_resources=False,
+            language=language,
+            skipped_actions=skipped,
+        )
+
+    if not plan.steps:
+        reply = _t(
+            language,
+            "I could not find any registered actions for this request.",
+            "No encontré acciones registradas para esta petición.",
+        )
+        _write_clarification(state, [reply], language, reply)
+        return PlannerResult(
+            reply=reply,
+            questions=[reply],
+            needs_clarification=True,
+            language=language,
+            skipped_actions=skipped,
+        )
+
+    offers = _followup_delete_offers(state, plan, language)
+    diagram = diagram_payload(plan.steps)
+    summary_lines = [
+        _t(language, "Here is the plan:", "Este es el plan:"),
+    ]
+    for step in plan.steps:
+        summary_lines.append(f"- {step.id}: {step.action}")
+    if plan.create_resources:
+        summary_lines.append(
+            _t(
+                language,
+                "This turn asks to create resources after the guard check.",
+                "Este turno pide crear recursos después de la revisión del guardia.",
+            )
+        )
+    else:
+        summary_lines.append(
+            _t(
+                language,
+                "This is a plan only. Nothing will be created yet.",
+                "Esto es solo un plan. Todavía no se creará nada.",
+            )
+        )
+    summary_lines.extend(offers)
+    if diagram["image_markdown"]:
+        summary_lines.append(diagram["image_markdown"])
+    if parsed.get("reply"):
+        summary_lines.insert(0, str(parsed.get("reply")))
+    reply = str(redact("\n".join(summary_lines), secrets))
+
+    plan.questions = []
+    result = PlannerResult(
+        reply=reply,
+        plan=plan,
+        questions=[],
+        needs_clarification=False,
+        create_resources=bool(plan.create_resources),
+        diagram_mermaid=diagram["mermaid"],
+        language=language,
+        skipped_actions=skipped,
+        pending_delete_offers=offers,
+    )
+    _write_plan(state, plan, result)
+    return result
+
+
+def visualize_plan(steps: list[Any] | None = None, state: Any = None) -> dict[str, str]:
+    """Return an inline Mermaid diagram. Never creates a bucket."""
+    if not steps and state is not None:
+        plan = _state_get(state, sess.PLANNED_PLAN) or _state_get(state, sess.CURRENT_PLAN) or {}
+        steps = list((plan or {}).get("steps") or [])
+    return diagram_payload(steps or [])

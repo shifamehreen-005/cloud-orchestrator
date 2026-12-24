@@ -1,149 +1,178 @@
 # Cloud Orchestrator
 
-**Last updated:** December 6, 2026
+Describe a backend in plain English. Cloud Orchestrator turns that request into a Google Cloud plan, checks the plan, and can create the resources in **your** project.
 
-You describe what you want in plain English. The agents turn that into a Google Cloud plan, check that the plan is safe to run, and can carry pieces of it out.
+This is a bring-your-own-cloud tool. You clone it, sign in with your Google account, and point it at a project you control. It is not a public hosted service that runs on someone else's cloud.
 
-The write-up is on [Medium](https://medium.com/@swapnita1205/from-cloud-confusion-to-just-ask-how-we-built-ai-agents-that-actually-understand-your-google-a8d0f2c88597). The hackathon page is on [Devpost](https://devpost.com/software/cloud-orchestrator).
+**Last updated:** December 24, 2026
 
-**Demo video:** link coming soon.
+## What it is
 
-The agents call **gemini-3.5-flash-lite** on Vertex AI. The Medium article was written when the model was Gemini 2.5 Flash. That model was shut down, so this repo uses the replacement.
+You type a request such as "I need a place for files and a mailbox for events." The planner proposes an ordered plan. The guard checks that the plan is allowed. The worker runs only the steps that passed, using the Google Cloud CLI with your login.
 
-Login, APIs, and the service-account key are in [SETUP.md](SETUP.md). Deploying is in [DEPLOYMENT.md](DEPLOYMENT.md).
+Nothing in this README claims a live success rate. Maturity labels stay honest until a live eval in a real project promotes an action.
 
-## Try it
-
-From this folder (the git repo, named `cloud-orchestrator`):
-
-```powershell
-copy .env.example .env
-adk web cloud_orchestrator/agents
-```
-
-Open http://127.0.0.1:8000/dev-ui/ and choose **planner_agent**. Paste this, and replace the project id with yours:
-
-```text
-I'm new to Google Cloud and I need help setting things up in my project YOUR_PROJECT_ID, in us-central1.
-
-I want a simple events app. Please plan a place to store the files, a mailbox that receives the events, something that listens to that mailbox, a spot to keep the event records, an account the app can use, a safe place for a password, and a page where I can see if it's working. Name everything shifa-demo so I can find it later.
-
-Please don't set up any servers or big clusters. Just show me the plan and the picture of how the pieces connect.
-```
-
-A good run answers in a few seconds with a short plan and a diagram. The diagram is saved in a bucket named `YOUR_PROJECT_ID-dag-images`. The picture link expires after about 15 minutes.
-
-That screen plans and draws. It does not create the mailbox, the database, or the page. Creating those is the worker's job, described below.
-
-## How it is built
-
-Three agents pass the work along. This is the layout from the [Medium article](https://medium.com/@swapnita1205/from-cloud-confusion-to-just-ask-how-we-built-ai-agents-that-actually-understand-your-google-a8d0f2c88597).
+## Architecture
 
 ```mermaid
 flowchart TD
-  you[You, in plain English] --> planner[Planner]
+  you[You, in plain English] --> orch[Orchestrator]
+  orch --> planner[Planner]
+  planner --> registry[Action registry]
   planner --> guard[Guard]
-  guard --> worker[Worker hub]
-  worker --> infra[Infrastructure]
-  worker --> data[Data and ML]
-  worker --> devops[DevOps]
-  worker --> ops[Operations]
+  guard --> worker[Worker]
+  worker --> registry
+  worker --> cloud[Your Google Cloud project]
 ```
 
-| Agent | What you open in the UI | What it does |
-| --- | --- | --- |
-| Planner | `planner_agent` | Reads your sentence, picks the services, orders them, and draws the diagram. Start here. |
-| Guard | `guard_agent` | Checks quota and budget before anything expensive is created. See [PLANNER_GUARD_INTEGRATION.md](cloud_orchestrator/PLANNER_GUARD_INTEGRATION.md). |
-| Worker hub | `worker_hub_agent` | Carries out work. In the local UI it can create a Secret Manager secret and a Monitoring dashboard. |
-| Vertex AI | `vertex_ai_agent` | Training and deployment requests for Vertex AI. |
-| GKE | `gke_worker_agent` | Kubernetes cluster requests. These cost money. Skip them for a first test. |
+The frozen contract lives in `orchestrator_core/`. Each Google Cloud service is a plugin under `orchestrator_core/services/`. The planner menu, the worker, and the table below all read that registry. More detail is in [docs/architecture.md](docs/architecture.md).
 
-The planner knows these areas. You do not have to name the products. Talk about files, mailboxes, records, passwords, and pages.
+## 5-minute quickstart
 
-- **Infrastructure:** virtual machines, networks, accounts, file storage, SQL databases
-- **Data and ML:** tables, model training, Spark clusters, document databases, streaming jobs
-- **DevOps:** builds, container storage, rollouts, websites, passwords
-- **Operations:** dashboards, logs, message mailboxes, budgets, quotas
+You need Python 3.11+, the [Google Cloud CLI](https://cloud.google.com/sdk/docs/install), and a Google Cloud project with billing on.
 
-How a sentence becomes that plan is in [SETUP.md](SETUP.md#2-from-a-sentence-to-google-cloud).
-
-## Project Structure
-
-```
-cloud-orchestrator/            # git repo — run commands here
-├── cloud_orchestrator/        # Python package (underscore required)
-│   └── agents/                # planner, guard, and worker agents
-├── creds/worker.json          # your key; not committed
-├── .env                       # your project id; not committed
-├── .env.example
-├── SETUP.md                   # how to log in and run
-└── requirements.txt
-```
-
-## Development Guide
-
-### Adding New Agents
-
-1. Create a new directory in `cloud_orchestrator/agents/`
-2. Implement your agent class inheriting from `google.adk.agents.Agent`
-3. Add your agent's capabilities to `capabilities.yaml`
-
-Example agent structure:
-
-```python
-from google.adk.agents import Agent
-
-class MyAgent(Agent):
-    def __init__(self, name: str):
-        super().__init__(
-            name=name,
-            description="Your agent description",
-            instruction="Your agent instructions"
-        )
-```
-
-### Adding New Tools
-
-1. Create a new tool file in the appropriate tools directory
-2. Implement your tool class inheriting from `google.adk.tools.function_tool.FunctionTool`
-3. Register your tool in the corresponding agent
-
-Example tool structure:
-
-```python
-from google.adk.tools.function_tool import FunctionTool
-
-class MyTool(FunctionTool):
-    def __init__(self):
-        super().__init__(
-            name="my_tool",
-            description="Tool description",
-            function=self.execute,
-            parameters={
-                "param1": {"type": "string"},
-                "param2": {"type": "integer"}
-            }
-        )
-
-    async def execute(self, param1: str, param2: int):
-        # Tool implementation
-        pass
-```
-
-### Testing Your Changes
-
-From the `cloud-orchestrator` repo root:
+From the git repo root, on macOS or Linux:
 
 ```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+pip install -e .
+gcloud auth login
+gcloud auth application-default login
+./scripts/setup.sh --project YOUR_PROJECT_ID
 adk web cloud_orchestrator/agents
 ```
 
-Use the plain-English prompt in [Try it](#try-it). A finished planner reply has a summary, a list of steps, and a diagram link.
+On Windows, activate with `.venv\Scripts\activate`, then run `python scripts/setup_cloud.py --project YOUR_PROJECT_ID` if the `.sh` wrapper is not executable.
 
-## Common Issues
+`setup.sh` checks the tools and login, sets the project and quota project, writes `.env`, and asks before it enables any API. Full login notes are in [SETUP.md](SETUP.md).
 
-1. **Permission denied.** `GOOGLE_CLOUD_PROJECT` in the repo-root `.env` must be your project. The service account needs Vertex AI User and Storage Admin. The key file is `creds/worker.json`.
+Open the local ADK UI and describe what you want. Plan-only is the default until you ask it to create resources. Paid or destructive steps need explicit approval.
 
-2. **Model access.** The agents call `gemini-3.5-flash-lite` on Vertex AI with `GOOGLE_CLOUD_LOCATION=global`. Enable the Vertex AI API and billing on your project. `gemini-2.5-flash` returns 404. Do not switch the code back to it.
+To remove a demo later:
 
-3. **Credentials.** One `.env` and one `creds/worker.json`, both in the repo root. Sign in with `gcloud auth login` and `gcloud auth application-default login`. Details are in [SETUP.md](SETUP.md).
+```bash
+./scripts/cleanup.sh --prefix demo
+```
+
+## Safety model
+
+- Commands are argument lists. The worker does not build shell strings from chat text.
+- Names are checked before any create or delete.
+- `ALLOWED_PROJECTS` limits which projects this install may touch.
+- `NAME_PREFIX` keeps demo resources findable and cleanable.
+- `DRY_RUN=true` validates without creating.
+- Paid or destructive actions need approval for that step.
+- Secret values are not copied into results or logs.
+- The guard is read-only. It does not enable APIs or create budgets.
+- Local auth is Application Default Credentials. This setup does not create service-account key files.
+
+## Maturity
+
+| Label | Meaning |
+| --- | --- |
+| `stable` | Live-verified in a real Google Cloud project. |
+| `offline_tested` | Offline tests pass. Not yet proven live. |
+| `experimental` | Offered only when you name that service. Needs extra setup. |
+
+Until a live eval says otherwise, treat every action as `offline_tested` or `experimental`. Do not read `offline_tested` as "works on Google Cloud."
+
+## Services
+
+This table is generated from the registry:
+
+```bash
+python scripts/gen_service_table.py --write
+```
+
+<!-- service-table:start -->
+| Action | Summary | Cost | Maturity | Needs approval | Docs |
+| --- | --- | --- | --- | --- | --- |
+| `artifacts.build_image` | Build a container image with Cloud Build and push it to Artifact Registry (no local Docker) | paid | offline_tested | yes | [docs](https://cloud.google.com/sdk/gcloud/reference/builds/submit) [docs](https://cloud.google.com/build/docs/building/build-containers) [docs](https://cloud.google.com/sdk/gcloud/reference/artifacts/docker/images/describe) [docs](https://cloud.google.com/artifact-registry/docs/docker/names) |
+| `artifacts.create_repo` | Create a Docker Artifact Registry repository | low | offline_tested | no | [docs](https://cloud.google.com/sdk/gcloud/reference/artifacts/repositories/create) [docs](https://cloud.google.com/artifact-registry/docs/repositories/create-repos) [docs](https://cloud.google.com/artifact-registry/docs/docker/names) |
+| `artifacts.delete_repo` | Delete an Artifact Registry repository and its images | free | offline_tested | yes | [docs](https://cloud.google.com/sdk/gcloud/reference/artifacts/repositories/delete) [docs](https://cloud.google.com/artifact-registry/docs/repositories/delete-repos) |
+| `bigquery.create_dataset` | Create a BigQuery dataset in the plan region (or the given location) | low | offline_tested | no | [docs](https://cloud.google.com/bigquery/docs/reference/bq-cli-reference) [docs](https://cloud.google.com/bigquery/docs/datasets) |
+| `bigquery.create_table` | Create a BigQuery table from an inline schema such as id:STRING,n:INTEGER | low | offline_tested | no | [docs](https://cloud.google.com/bigquery/docs/reference/bq-cli-reference) [docs](https://cloud.google.com/bigquery/docs/tables) |
+| `bigquery.delete_dataset` | Delete a BigQuery dataset; set recursive=true to also delete its tables | low | offline_tested | yes | [docs](https://cloud.google.com/bigquery/docs/reference/bq-cli-reference) [docs](https://cloud.google.com/bigquery/docs/managing-datasets) |
+| `bigquery.export_table_gcs` | Export a BigQuery table to a Cloud Storage URI | low | offline_tested | no | [docs](https://cloud.google.com/bigquery/docs/reference/bq-cli-reference) [docs](https://cloud.google.com/bigquery/docs/exporting-data) |
+| `bigquery.insert_json` | Insert JSON rows into a BigQuery table through bq insert stdin (testing-sized batches) | low | offline_tested | no | [docs](https://cloud.google.com/bigquery/docs/reference/bq-cli-reference) [docs](https://cloud.google.com/bigquery/docs/streaming-data-into-bigquery) |
+| `cloud_run.delete_service` | Delete a Cloud Run service | low | offline_tested | yes | [docs](https://cloud.google.com/sdk/gcloud/reference/run/services/delete) [docs](https://cloud.google.com/run/docs/managing/services) |
+| `cloud_run.deploy_service` | Deploy a Cloud Run service from a container image (private by default) | low | offline_tested | no | [docs](https://cloud.google.com/sdk/gcloud/reference/run/deploy) [docs](https://cloud.google.com/run/docs/deploying) |
+| `cloud_run.get_url` | Read the HTTPS URL of a Cloud Run service | free | offline_tested | no | [docs](https://cloud.google.com/sdk/gcloud/reference/run/services/describe) |
+| `cloud_run.update_env` | Add or change environment variables on an existing Cloud Run service | low | offline_tested | no | [docs](https://cloud.google.com/sdk/gcloud/reference/run/services/update) [docs](https://cloud.google.com/run/docs/configuring/services/environment-variables) |
+| `cloud_sql.create_database` | Create a database on an existing Cloud SQL instance (paid instance). | paid | offline_tested | yes | [docs](https://cloud.google.com/sdk/gcloud/reference/sql/databases/create) |
+| `cloud_sql.create_instance` | Create a smallest-tier Cloud SQL instance (paid). Password is set through the Admin API, never argv. | paid | offline_tested | yes | [docs](https://cloud.google.com/sdk/gcloud/reference/sql/instances/create) [docs](https://cloud.google.com/sql/docs/postgres/admin-api/rest/v1/users/update) [docs](https://cloud.google.com/sql/docs/postgres/instance-settings) |
+| `cloud_sql.create_user` | Create a Cloud SQL user. Password is sent in the Admin API body, never argv. | paid | offline_tested | yes | [docs](https://cloud.google.com/sdk/gcloud/reference/sql/users/list) [docs](https://cloud.google.com/sql/docs/postgres/admin-api/rest/v1/users/insert) |
+| `cloud_sql.delete_instance` | Delete a Cloud SQL instance after clearing deletion protection (paid, destructive). | paid | offline_tested | yes | [docs](https://cloud.google.com/sdk/gcloud/reference/sql/instances/delete) |
+| `cloud_sql.import_sql` | Import a SQL dump from Cloud Storage into a Cloud SQL instance (paid). | paid | offline_tested | yes | [docs](https://cloud.google.com/sdk/gcloud/reference/sql/import/sql) |
+| `cloud_sql.set_authorized_network` | Add one IPv4 authorized network and enable public IP if needed (paid). | paid | offline_tested | yes | [docs](https://cloud.google.com/sdk/gcloud/reference/sql/instances/patch) [docs](https://cloud.google.com/sql/docs/postgres/authorize-networks) |
+| `compute.create_vm` | Create a Compute Engine VM (default e2-micro, Debian 12, no firewall tags) | paid | offline_tested | yes | [docs](https://cloud.google.com/sdk/gcloud/reference/compute/instances/create) [docs](https://cloud.google.com/sdk/gcloud/reference/compute/instances/describe) |
+| `compute.delete_vm` | Delete a Compute Engine VM | paid | offline_tested | yes | [docs](https://cloud.google.com/sdk/gcloud/reference/compute/instances/delete) |
+| `compute.get_external_ip` | Read a VM external IP from instances describe | paid | offline_tested | yes | [docs](https://cloud.google.com/sdk/gcloud/reference/compute/instances/describe) |
+| `compute.snapshot_disk` | Snapshot a VM boot disk | paid | offline_tested | yes | [docs](https://cloud.google.com/sdk/gcloud/reference/compute/instances/describe) [docs](https://cloud.google.com/sdk/gcloud/reference/compute/disks/snapshot) [docs](https://cloud.google.com/sdk/gcloud/reference/compute/snapshots/describe) |
+| `compute.start_vm` | Start a stopped Compute Engine VM | paid | offline_tested | yes | [docs](https://cloud.google.com/sdk/gcloud/reference/compute/instances/start) [docs](https://cloud.google.com/sdk/gcloud/reference/compute/instances/describe) |
+| `compute.stop_vm` | Stop a running Compute Engine VM | paid | offline_tested | yes | [docs](https://cloud.google.com/sdk/gcloud/reference/compute/instances/stop) [docs](https://cloud.google.com/sdk/gcloud/reference/compute/instances/describe) |
+| `firestore.create_db` | Create a Firestore Native database; (default) and multi-region IDs such as nam5 are allowed | low | offline_tested | no | [docs](https://cloud.google.com/sdk/gcloud/reference/firestore/databases/create) [docs](https://cloud.google.com/firestore/docs/manage-databases) [docs](https://cloud.google.com/firestore/docs/locations) |
+| `firestore.delete_db` | Delete a Firestore database, including (default) when delete protection is off | free | offline_tested | yes | [docs](https://cloud.google.com/sdk/gcloud/reference/firestore/databases/delete) [docs](https://cloud.google.com/firestore/docs/manage-databases) |
+| `firestore.export_gcs` | Export Firestore documents to a Cloud Storage bucket | low | offline_tested | no | [docs](https://cloud.google.com/sdk/gcloud/reference/firestore/export) [docs](https://cloud.google.com/firestore/docs/manage-data/export-import) |
+| `firestore.seed_docs` | Write documents with explicit IDs into a Firestore collection (idempotent set) | low | offline_tested | no | [docs](https://cloud.google.com/python/docs/reference/firestore/latest/google.cloud.firestore_v1.client.Client) [docs](https://cloud.google.com/firestore/docs/manage-data/add-data) [docs](https://firebase.google.com/docs/firestore/quotas) |
+| `firestore.set_ttl` | Enable a TTL policy on one collection-group field | low | offline_tested | no | [docs](https://cloud.google.com/sdk/gcloud/reference/firestore/fields/ttls/update) [docs](https://cloud.google.com/firestore/docs/ttl) |
+| `iam.create_sa` | Create a service account in the project | free | offline_tested | no | [docs](https://cloud.google.com/sdk/gcloud/reference/iam/service-accounts/create) [docs](https://cloud.google.com/sdk/gcloud/reference/iam/service-accounts/list) [docs](https://cloud.google.com/iam/docs/service-accounts-create) |
+| `iam.delete_sa` | Delete a service account from the project | free | offline_tested | yes | [docs](https://cloud.google.com/sdk/gcloud/reference/iam/service-accounts/delete) [docs](https://cloud.google.com/sdk/gcloud/reference/iam/service-accounts/list) |
+| `iam.grant_resource_role` | Grant an IAM role on a bucket, Pub/Sub topic, or secret | free | offline_tested | no | [docs](https://cloud.google.com/sdk/gcloud/reference/storage/buckets/add-iam-policy-binding) [docs](https://cloud.google.com/sdk/gcloud/reference/storage/buckets/get-iam-policy) [docs](https://cloud.google.com/sdk/gcloud/reference/pubsub/topics/add-iam-policy-binding) [docs](https://cloud.google.com/sdk/gcloud/reference/pubsub/topics/get-iam-policy) [docs](https://cloud.google.com/sdk/gcloud/reference/secrets/add-iam-policy-binding) [docs](https://cloud.google.com/sdk/gcloud/reference/secrets/get-iam-policy) |
+| `iam.grant_role` | Grant a project-level IAM role to a member | free | offline_tested | no | [docs](https://cloud.google.com/sdk/gcloud/reference/projects/add-iam-policy-binding) [docs](https://cloud.google.com/sdk/gcloud/reference/projects/get-iam-policy) |
+| `logging.create_sink` | Create a Cloud Logging sink that routes matching logs to an existing destination | free | offline_tested | no | [docs](https://cloud.google.com/sdk/gcloud/reference/logging/sinks/create) [docs](https://cloud.google.com/logging/docs/export/configure_export_v2) [docs](https://cloud.google.com/sdk/gcloud/reference/logging/sinks/describe) |
+| `logging.delete_sink` | Delete a Cloud Logging sink | free | offline_tested | yes | [docs](https://cloud.google.com/sdk/gcloud/reference/logging/sinks/delete) [docs](https://cloud.google.com/logging/docs/export/configure_export_v2) [docs](https://cloud.google.com/sdk/gcloud/reference/logging/sinks/describe) |
+| `logging.list_sinks` | List Cloud Logging sinks in the current project | free | offline_tested | no | [docs](https://cloud.google.com/sdk/gcloud/reference/logging/sinks/list) |
+| `monitoring.create_alert` | Create a threshold alert on a plan resource metric; skip if a policy with the same display name already exists | free | offline_tested | no | [docs](https://cloud.google.com/sdk/gcloud/reference/monitoring/policies/create) [docs](https://cloud.google.com/sdk/gcloud/reference/monitoring/policies/list) [docs](https://cloud.google.com/monitoring/alerts/using-alerting-api) [docs](https://cloud.google.com/monitoring/api/metrics_gcp) |
+| `monitoring.create_dashboard` | Create a Monitoring dashboard for the plan's Storage, Pub/Sub, and Firestore resources; Cloud Run charts only when a service is named | free | offline_tested | no | [docs](https://cloud.google.com/sdk/gcloud/reference/monitoring/dashboards/create) [docs](https://cloud.google.com/sdk/gcloud/reference/monitoring/dashboards/list) [docs](https://cloud.google.com/monitoring/dashboards/api-examples) [docs](https://cloud.google.com/monitoring/api/metrics_gcp) |
+| `monitoring.delete_dashboard` | Delete a Monitoring dashboard by display name or dashboard id | free | offline_tested | yes | [docs](https://cloud.google.com/sdk/gcloud/reference/monitoring/dashboards/delete) [docs](https://cloud.google.com/sdk/gcloud/reference/monitoring/dashboards/list) |
+| `pubsub.create_subscription` | Create a pull subscription on an existing Pub/Sub topic (global, no region needed) | free | offline_tested | no | [docs](https://cloud.google.com/sdk/gcloud/reference/pubsub/subscriptions/create) |
+| `pubsub.create_topic` | Create a Pub/Sub topic (global, no region needed) | free | offline_tested | no | [docs](https://cloud.google.com/sdk/gcloud/reference/pubsub/topics/create) |
+| `pubsub.delete_subscription` | Delete a Pub/Sub subscription | free | offline_tested | yes | [docs](https://cloud.google.com/sdk/gcloud/reference/pubsub/subscriptions/delete) |
+| `pubsub.delete_topic` | Delete a Pub/Sub topic | free | offline_tested | yes | [docs](https://cloud.google.com/sdk/gcloud/reference/pubsub/topics/delete) |
+| `pubsub.publish` | Publish one message to an existing Pub/Sub topic | free | offline_tested | no | [docs](https://cloud.google.com/sdk/gcloud/reference/pubsub/topics/publish) |
+| `pubsub.pull` | Pull messages from a Pub/Sub subscription | free | offline_tested | no | [docs](https://cloud.google.com/sdk/gcloud/reference/pubsub/subscriptions/pull) |
+| `secret_manager.access_secret` | Access a secret version and return only length and SHA-256 fingerprint | low | offline_tested | no | [docs](https://cloud.google.com/sdk/gcloud/reference/secrets/versions/access) [docs](https://cloud.google.com/secret-manager/docs/access-secret-version) |
+| `secret_manager.add_version` | Add a new Secret Manager version from stdin | low | offline_tested | no | [docs](https://cloud.google.com/sdk/gcloud/reference/secrets/versions/add) [docs](https://cloud.google.com/secret-manager/docs/add-secret-version) |
+| `secret_manager.create_secret` | Create a Secret Manager secret and store the first version from stdin | low | offline_tested | no | [docs](https://cloud.google.com/sdk/gcloud/reference/secrets/create) [docs](https://cloud.google.com/secret-manager/docs/creating-and-accessing-secrets) [docs](https://cloud.google.com/sdk/gcloud/reference/secrets/describe) |
+| `secret_manager.delete_secret` | Delete a Secret Manager secret and all of its versions | low | offline_tested | yes | [docs](https://cloud.google.com/sdk/gcloud/reference/secrets/delete) [docs](https://cloud.google.com/secret-manager/docs/delete-secrets) [docs](https://cloud.google.com/sdk/gcloud/reference/secrets/describe) |
+| `storage.create_bucket` | Create a Cloud Storage bucket with uniform access and public-access prevention | free | offline_tested | no | [docs](https://cloud.google.com/sdk/gcloud/reference/storage/buckets/create) [docs](https://cloud.google.com/storage/docs/naming-buckets) [docs](https://cloud.google.com/storage/docs/uniform-bucket-level-access) [docs](https://cloud.google.com/storage/docs/public-access-prevention) |
+| `storage.delete_bucket` | Delete an empty Cloud Storage bucket (requires approval) | free | offline_tested | yes | [docs](https://cloud.google.com/sdk/gcloud/reference/storage/buckets/delete) [docs](https://cloud.google.com/storage/docs/deleting-buckets) |
+| `storage.set_lifecycle_rule` | Set lifecycle rules that delete aged objects or extra noncurrent versions | free | offline_tested | no | [docs](https://cloud.google.com/sdk/gcloud/reference/storage/buckets/update) [docs](https://cloud.google.com/sdk/gcloud/reference/storage/buckets/describe) [docs](https://cloud.google.com/storage/docs/lifecycle) |
+| `storage.set_public_read` | Make bucket objects publicly readable (requires approval) | free | offline_tested | yes | [docs](https://cloud.google.com/sdk/gcloud/reference/storage/buckets/update) [docs](https://cloud.google.com/sdk/gcloud/reference/storage/buckets/add-iam-policy-binding) [docs](https://cloud.google.com/sdk/gcloud/reference/storage/buckets/get-iam-policy) [docs](https://cloud.google.com/storage/docs/access-control/making-data-public) [docs](https://cloud.google.com/storage/docs/public-access-prevention) |
+| `storage.upload_blob` | Upload a local file to a Cloud Storage bucket | free | offline_tested | no | [docs](https://cloud.google.com/sdk/gcloud/reference/storage/cp) [docs](https://cloud.google.com/sdk/gcloud/reference/storage/objects/describe) [docs](https://cloud.google.com/storage/docs/naming-objects) |
+| `vpc.create_firewall_rule` | Create a VPC firewall rule; SSH from 0.0.0.0/0 or ::/0 is refused | free | offline_tested | no | [docs](https://cloud.google.com/sdk/gcloud/reference/compute/firewall-rules/create) |
+| `vpc.create_network` | Create a VPC network (custom subnet mode by default) | free | offline_tested | no | [docs](https://cloud.google.com/sdk/gcloud/reference/compute/networks/create) [docs](https://cloud.google.com/vpc/docs/vpc) |
+| `vpc.create_serverless_connector` | Create a Serverless VPC Access connector (PAID; smallest e2-micro size) | paid | offline_tested | yes | [docs](https://cloud.google.com/sdk/gcloud/reference/compute/networks/vpc-access/connectors/create) [docs](https://cloud.google.com/vpc/docs/configure-serverless-vpc-access) |
+| `vpc.create_subnet` | Create a subnet on a custom-mode VPC network | free | offline_tested | no | [docs](https://cloud.google.com/sdk/gcloud/reference/compute/networks/subnets/create) |
+| `vpc.delete_network` | Delete a VPC network (fails if subnets, routes, or other resources remain) | free | offline_tested | yes | [docs](https://cloud.google.com/sdk/gcloud/reference/compute/networks/delete) |
+| `vpc.list_subnets` | List VPC subnets, optionally filtered by network and region | free | offline_tested | no | [docs](https://cloud.google.com/sdk/gcloud/reference/compute/networks/subnets/list) |
+<!-- service-table:end -->
+
+## Limits
+
+- It runs against one Google Cloud project at a time, using your login.
+- Plan-only does not create the backend. Creation is a separate, approved step.
+- Experimental services such as GKE, Vertex training, Dataflow, Dataproc, and Cloud Deploy are out of the default path.
+- Live pass rates: <!-- fill after live eval -->
+- Live resource checks from the last eval: <!-- fill after live eval -->
+
+## How it was tested
+
+Offline tests use a fake Google Cloud CLI. They do not call Gemini or a real project. Run them with `python -m pytest -q`. How those tests work, and what broke when the overnight branches were combined, is in [docs/TESTING.md](docs/TESTING.md).
+
+Live numbers belong only in your own `evals/results/` files after you run the eval harness. This README leaves those figures blank on purpose: <!-- fill after live eval -->
+
+## More
+
+- [SETUP.md](SETUP.md) — install, login, billing, Gemini
+- [docs/architecture.md](docs/architecture.md) — components and statuses
+- [docs/TESTING.md](docs/TESTING.md) — offline tests, live eval, and integration fixes
+- [docs/session_state.md](docs/session_state.md) — session keys
+- [docs/DEMO_SCRIPT.md](docs/DEMO_SCRIPT.md) — short demo outline
+- [docs/LIVE_TEST_CHECKLIST.md](docs/LIVE_TEST_CHECKLIST.md) — morning live checks
+- [docs/deploy_own_cloud_run.md](docs/deploy_own_cloud_run.md) — optional Cloud Run + IAP in your project
+- [CHANGELOG.md](CHANGELOG.md) — findings mapped to the overnight tasks
+- [PLAN.md](PLAN.md) — the swarm plan
