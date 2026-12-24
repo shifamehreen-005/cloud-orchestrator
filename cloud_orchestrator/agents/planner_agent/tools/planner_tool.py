@@ -1,6 +1,8 @@
 """ADK tools for the planner. Planning never calls gcloud or creates buckets."""
 
-from __future__ import annotations
+# Do not postpone annotations here. ADK 1.2.1 rebuilds the tool signature and
+# then looks up string annotations with get_type_hints(), which misses names
+# such as `prompt` after that rebuild.
 
 import pathlib
 import sys

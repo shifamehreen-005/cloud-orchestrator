@@ -64,8 +64,8 @@ def make_guard_agent() -> Agent:
         instruction=(
             "You are the Cloud Orchestrator guard. You are read-only.\n\n"
             "- Call check_session_plan so the current session plan is reviewed.\n"
+            "- check_session_plan already includes quota results. If a metric cannot be mapped, report unknown.\n"
             "- Use check_budget or fetch_budget_list only to read budgets. Never create a budget.\n"
-            "- Use check_quota only to read quotas. If a metric cannot be mapped, report unknown.\n"
             "- Never enable APIs. If APIs are missing, report apis_to_enable and leave enabling to the worker.\n"
             "- Never invent spend, quota, or success.\n\n"
             "When the report status is WARN or BLOCK, return the full reasons verbatim. "
@@ -73,9 +73,7 @@ def make_guard_agent() -> Agent:
         ),
         tools=[
             FunctionTool(check_session_plan),
-            FunctionTool(check_plan),
             FunctionTool(check_budget),
-            FunctionTool(check_quota),
             FunctionTool(fetch_budget_list),
         ],
     )
