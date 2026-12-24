@@ -1,0 +1,51 @@
+"""Session keys owned or read by the planner. See docs/session_state.md."""
+
+from __future__ import annotations
+
+# Planner writes these on every planning turn.
+ORIGINAL_USER_REQUEST = "original_user_request"
+CONVERSATION = "conversation"
+USER_ANSWERS = "user_answers"
+NEEDS_CLARIFICATION = "needs_clarification"
+CLARIFICATION_QUESTIONS = "clarification_questions"
+CURRENT_PLAN = "current_plan"
+PLANNED_PLAN = "planned_plan"
+PLANNED_TOOL_CALLS = "planned_tool_calls"
+PLANNED_PROJECT_ID = "planned_project_id"
+CREATE_RESOURCES = "create_resources"
+APPROVED = "approved"
+PLAN_HASH = "plan_hash"
+DIAGRAM_MERMAID = "diagram_mermaid"
+REPLY_LANGUAGE = "reply_language"
+PLANNER_REPLY = "planner_reply"
+SKIPPED_ACTIONS = "skipped_actions"
+PENDING_DELETE_OFFERS = "pending_delete_offers"
+
+# Written by the worker (or a test double). Planner only reads them.
+CREATED_RESOURCES = "created_resources"
+WORKER_RESULTS = "worker_results"
+WORKER_SUMMARY = "worker_summary"
+
+# Written by the guard. Planner and orchestrator read them.
+GUARD_STATUS = "guard_status"
+GUARD_MESSAGE = "guard_message"
+
+PLANNER_KEYS = (
+    ORIGINAL_USER_REQUEST,
+    CONVERSATION,
+    USER_ANSWERS,
+    NEEDS_CLARIFICATION,
+    CLARIFICATION_QUESTIONS,
+    CURRENT_PLAN,
+    PLANNED_PLAN,
+    PLANNED_TOOL_CALLS,
+    PLANNED_PROJECT_ID,
+    CREATE_RESOURCES,
+    APPROVED,
+    PLAN_HASH,
+    DIAGRAM_MERMAID,
+    REPLY_LANGUAGE,
+    PLANNER_REPLY,
+    SKIPPED_ACTIONS,
+    PENDING_DELETE_OFFERS,
+)
