@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "cloud-orchestrator"
+version = "0.1.0"
+description = "Build a Google Cloud backend from plain English in your own project."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "pydantic>=2.11",
+]
+
+[tool.setuptools.packages.find]
+include = ["orchestrator_core", "orchestrator_core.*"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+norecursedirs = [".git", ".venv", "venv", "__pycache__", "evals", "dist", "build"]
