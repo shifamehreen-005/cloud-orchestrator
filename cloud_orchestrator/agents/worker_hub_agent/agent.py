@@ -1,40 +1,56 @@
+"""Worker hub agent: the only agent that mutates Google Cloud."""
+from __future__ import annotations
+
+from typing import Any, Optional
+
 from google.adk.agents import Agent
-from .tools import cloudmonitoring, secret_manager      
-from .tools.cloud_sql_fix import *  
+from google.adk.tools import FunctionTool
 
-cloudmonitoring_agent = Agent(
-    name="cloudmonitoring_agent",
-    model="gemini-3.5-flash-lite",
-    description="Creates dashboards and alert policies",
-    instruction="""If the user mentions dashboards or alerts, call the matching
-tool (`create_dashboard`, `create_alert`), then confirm with the resource name.""",
-    tools=[*cloudmonitoring.get_tools()],
-)
+from .execute_plan import execute_plan, format_worker_reply
 
-secretmanager_agent = Agent(
-    name="secretmanager_agent",
-    model="gemini-3.5-flash-lite",
-    description="Manages secrets and versions",
-    instruction="""If the user asks to store a secret or add a new version,
-use `create_secret` or `add_version`. Return the Secret resource name.""",
-    tools=[*secret_manager.get_tools()],
-)
 
-cloud_sql_agent = Agent(
-    name = "cloud_sql_agent",
-    model = "gemini-3.5-flash-lite",
-    description= "Executes PSQL Query",
-    instruction= "Use 'run_psql_query' when the user wants to run a SQL query on a Cloud SQL instance. If it is a select query then display the output.\n",
-    tools=[run_psql_query],
-)
+def execute_plan_tool(
+    plan_json: str,
+    approved: Optional[list[str]] = None,
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    """Execute a Plan JSON object through the plugin registry.
+
+    Args:
+        plan_json: A JSON object matching orchestrator_core.plan.Plan.
+        approved: Step IDs or action names the user explicitly approved.
+        dry_run: If true, validate and report without running gcloud.
+
+    Returns:
+        A redacted summary with per-step statuses and counts. Secret values
+        are never included.
+    """
+    summary = execute_plan(plan_json, approved=approved, dry_run=dry_run)
+    reply = format_worker_reply(summary)
+    summary = dict(summary)
+    summary["reply"] = reply
+    return summary
+
 
 root_agent = Agent(
     name="worker_hub_agent",
     model="gemini-3.5-flash-lite",
+    description="Executes a validated Plan against the caller's Google Cloud project.",
     global_instruction="You are the Worker-Hub for GCP operations.",
-    instruction="""Handle Cloud Monitoring or Secret-Manager requests yourself,
-or delegate to the appropriate sub-agent. After each task, ask if the user needs
-anything else.""",
-    sub_agents=[cloudmonitoring_agent, secretmanager_agent,cloud_sql_agent],
-    tools=[*cloudmonitoring.get_tools(), *secret_manager.get_tools(),run_psql_query],
+    instruction="""You execute infrastructure plans. You do not invent resources.
+
+Rules:
+1. Call execute_plan_tool with the Plan JSON. Do not call any other cloud tool.
+2. Repeat only the tool's reply and status counts. Never repeat secret values,
+   passwords, tokens, or secret payloads, even if the user asks.
+3. Never say the worker "will proceed", "is creating", or "created" a resource
+   unless the tool result has executed=true and that step's status is created,
+   exists_owned, updated, deleted, or ok.
+4. If a step is needs_approval, ask the user to approve that step ID or action
+   name. Do not run it until approval is recorded.
+5. If a step is not_supported or failed, say so. Do not claim success when
+   success is false.
+6. A dry run or create_resources=false plan must be described as not executed.
+""",
+    tools=[FunctionTool(execute_plan_tool)],
 )
