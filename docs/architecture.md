@@ -55,6 +55,20 @@ A run succeeds only when every step is `created`, `exists_owned`, `updated`, `de
 
 Local use is Application Default Credentials from the user's `gcloud` login. Bring-your-own-cloud means each person uses their project. This repo does not ship keys.
 
+## Prompts
+
+The chat instructions are in the agent files, not in a separate prompt document:
+
+- Planner: `cloud_orchestrator/agents/planner_agent/agent.py` and the JSON prompt in `planner.py`
+- Guard: `cloud_orchestrator/agents/guard_agent/guard.py`
+- Worker: `cloud_orchestrator/agents/worker_hub_agent/agent.py`
+
+A live user sentence is understood by Gemini using those instructions. Offline tests do not call Gemini; they use scripted replies. See [TESTING.md](TESTING.md).
+
+## Leftover agents
+
+`adk web` may also list `gke_worker_agent` and `vertex_ai_agent`. Those folders are old experimental agents. They are not part of the registry-backed planner, guard, and worker path.
+
 ## Maturity
 
 `offline_tested` means the offline tests passed. `stable` is reserved for actions that passed a live eval. `experimental` actions appear only when the user names that service.

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import pathlib
 import sys
 
@@ -10,7 +11,9 @@ if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
 from google.adk.agents import Agent
+from google.genai import types
 
+from . import session as sess
 from .tools.planner_tool import build_tool_plan, visualize_tool_plan
 
 _INSTRUCTION = """You are the Planner in the Cloud Orchestrator. You only plan and draw.
@@ -41,13 +44,26 @@ Do not claim resources already exist unless the session says they were created.
 """
 
 
+def require_planning(callback_context, llm_request) -> None:
+    """Make the model call build_tool_plan before it may reply to a new message."""
+    if callback_context.state.get(sess.PLAN_TURN_ID) == callback_context.invocation_id:
+        return
+    llm_request.config.tool_config = types.ToolConfig(
+        function_calling_config=types.FunctionCallingConfig(
+            mode=types.FunctionCallingConfigMode.ANY,
+            allowed_function_names=["build_tool_plan"],
+        )
+    )
+
+
 def make_planner_agent() -> Agent:
     return Agent(
         name="planner_agent",
-        model="gemini-3.5-flash-lite",
+        model=os.getenv("MODEL") or "gemini-3.5-flash-lite",
         description="Plans Google Cloud work from plain English and draws a Mermaid diagram.",
         instruction=_INSTRUCTION,
         tools=[build_tool_plan, visualize_tool_plan],
+        before_model_callback=require_planning,
         disallow_transfer_to_parent=True,
         disallow_transfer_to_peers=True,
     )

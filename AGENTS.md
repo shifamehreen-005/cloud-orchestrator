@@ -24,3 +24,5 @@ python -m pytest -q
 ```
 
 Do not call real Google Cloud or real Gemini in tests. Use `orchestrator_core.testing.fake_runner()`.
+
+The public app entry is `adk web cloud_orchestrator/agents`. Chat through the `orchestrator` agent. How tests work is in [docs/TESTING.md](docs/TESTING.md).

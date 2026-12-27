@@ -1,4 +1,4 @@
-"""Compute Engine actions. Default VM size is e2-micro; firewall stays closed."""
+"""Compute Engine actions. The only VM size is e2-micro; firewall stays closed."""
 from __future__ import annotations
 
 import json
@@ -16,6 +16,8 @@ API = ("compute.googleapis.com",)
 IMAGE_FAMILY = "debian-12"
 IMAGE_PROJECT = "debian-cloud"
 DEFAULT_MACHINE_TYPE = "e2-micro"
+# Cost limit: bigger sizes are refused even when the step is approved.
+ALLOWED_MACHINE_TYPES = frozenset({DEFAULT_MACHINE_TYPE})
 
 # Zone names look like us-central1-a. Frozen validate.py has no zone kind.
 _ZONE_RE = re.compile(r"[a-z]+-[a-z0-9]+-[a-z]")
@@ -149,7 +151,7 @@ def _boot_disk_name(info: dict[str, Any]) -> str:
 @action(
     "compute.create_vm",
     params=CreateVm,
-    summary="Create a Compute Engine VM (default e2-micro, Debian 12, no firewall tags)",
+    summary="Create a Compute Engine VM (e2-micro only, Debian 12, no firewall tags)",
     cost=Cost.PAID,
     maturity=Maturity.OFFLINE_TESTED,
     apis=API,
@@ -163,6 +165,11 @@ def create_vm(p: CreateVm, ctx: RunContext) -> ActionResult:
         instance = _check_instance(p.instance)
         zone = _check_zone(p.zone)
         machine_type = validate.check("resource", p.machine_type)
+        if machine_type not in ALLOWED_MACHINE_TYPES:
+            raise ValidationError(
+                f"VM size {machine_type!r} is not allowed. To limit cost, only "
+                f"{', '.join(sorted(ALLOWED_MACHINE_TYPES))} can be created."
+            )
     except ValidationError as exc:
         return _fail(action_name, getattr(p, "instance", ""), str(exc))
 

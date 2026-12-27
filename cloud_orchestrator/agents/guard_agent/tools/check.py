@@ -11,7 +11,7 @@ import os
 import re
 from typing import Any
 
-from orchestrator_core import registry, runner, validate
+from orchestrator_core import naming, registry, runner, validate
 from orchestrator_core.plan import Plan, PlanStep
 from orchestrator_core.results import redact
 from orchestrator_core.validate import ValidationError
@@ -57,15 +57,19 @@ FALLBACK_APIS = {
     "iam": ("iam.googleapis.com",),
     "secret": ("secretmanager.googleapis.com",),
     "secretmanager": ("secretmanager.googleapis.com",),
+    "secret_manager": ("secretmanager.googleapis.com",),
     "monitoring": ("monitoring.googleapis.com",),
     "bigquery": ("bigquery.googleapis.com",),
     "compute": ("compute.googleapis.com",),
     "sql": ("sqladmin.googleapis.com",),
     "cloudsql": ("sqladmin.googleapis.com",),
+    "cloud_sql": ("sqladmin.googleapis.com",),
     "run": ("run.googleapis.com",),
     "cloudrun": ("run.googleapis.com",),
+    "cloud_run": ("run.googleapis.com",),
     "artifact": ("artifactregistry.googleapis.com",),
     "artifactregistry": ("artifactregistry.googleapis.com",),
+    "artifacts": ("artifactregistry.googleapis.com", "cloudbuild.googleapis.com"),
     "cloudbuild": ("cloudbuild.googleapis.com",),
     "logging": ("logging.googleapis.com",),
     "vpc": ("compute.googleapis.com",),
@@ -101,42 +105,8 @@ PAID_NOTES = {
     "run": "Cloud Run bills for requests and allocated CPU/memory; it scales to zero when idle.",
 }
 
-NAME_PARAM_KEYS = {
-    "name",
-    "bucket",
-    "bucket_name",
-    "topic",
-    "topic_id",
-    "subscription",
-    "subscription_id",
-    "dataset",
-    "dataset_id",
-    "table",
-    "table_id",
-    "instance",
-    "instance_name",
-    "instance_id",
-    "secret",
-    "secret_id",
-    "db",
-    "database",
-    "database_id",
-    "network",
-    "network_name",
-    "subnet",
-    "subnet_name",
-    "sa",
-    "service_account",
-    "account_id",
-    "repo",
-    "repository",
-    "service",
-    "service_name",
-    "cluster",
-    "cluster_name",
-    "job_name",
-    "release",
-}
+# The planner applies the prefix from the same module, so the two agree.
+NAME_PARAM_KEYS = naming.NAME_PARAM_KEYS
 
 BILLING_ACCOUNT_RE = re.compile(r"^[0-9A-Fa-f]{6}-[0-9A-Fa-f]{6}-[0-9A-Fa-f]{6}$")
 MACHINE_FAMILY_RE = re.compile(r"^([a-z][a-z0-9]*)-")
@@ -215,7 +185,7 @@ def _lookup_action(name: str):
 def _resource_names(step: PlanStep) -> list[tuple[str, str]]:
     names: list[tuple[str, str]] = []
     for key, value in (step.params or {}).items():
-        if key not in NAME_PARAM_KEYS:
+        if not naming.is_name_param(step.action, str(key)):
             continue
         if isinstance(value, str) and value:
             names.append((key, value))
@@ -463,13 +433,13 @@ def check_plan(plan: Plan | dict[str, Any] | str) -> dict[str, Any]:
             )
         for step in parsed.steps:
             for key, value in _resource_names(step):
-                if value == "(default)":
+                if naming.has_prefix(value, key, prefix):
                     continue
-                if not value.startswith(prefix):
-                    statuses.append(BLOCK)
-                    reasons.append(
-                        f"Step {step.id} {key}={value!r} does not start with NAME_PREFIX {prefix!r}."
-                    )
+                statuses.append(BLOCK)
+                reasons.append(
+                    f"Step {step.id} {key}={value!r} does not start with NAME_PREFIX "
+                    f"{naming.normalized_prefix(key, prefix)!r}."
+                )
 
     if parsed.questions:
         statuses.append(WARN)

@@ -35,3 +35,18 @@ This file maps the findings from the project test report (summarized in [PLAN.md
 
 - README, SETUP, `.env.example`, architecture, demo script, live checklist, and optional Cloud Run + IAP guide
 - `scripts/setup.sh`, `scripts/cleanup.sh`, `scripts/gen_service_table.py`
+
+### Integration fixes
+
+These broke only after the task branches were combined, or on Windows.
+
+| What broke | Fix |
+| --- | --- |
+| Planner tests registered stub actions that collided with the real plugins. | Planner tests use the real action names and parameter names. |
+| Guard tests unregistered real plugin actions, and later tests could not find them. | Those tests leave registry plugins in place. |
+| The hygiene test still expected an empty registry. | It now expects registered services, none labeled `stable`. |
+| The README table test treated the letters `old` inside `offline_tested` as leftover placeholder text. | It checks for the old placeholder line only. |
+| Windows pytest failed because `setup.sh` had no Unix execute bit. | The execute-bit check is skipped on Windows. |
+| ADK could not import old helpers such as `open_dag_page`. | The app root is the orchestrator, and the broken imports were removed. |
+
+Details are in [docs/TESTING.md](docs/TESTING.md). No action was promoted to `stable`.

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from cloud_orchestrator.agents.orchestrator_gate import guard_cleared
+
 
 def _get(state: Any, key: str, default: Any = None) -> Any:
     if state is None:
@@ -32,9 +34,12 @@ def stages_after_planner(state: Any) -> list[str]:
 def should_run_worker(state: Any) -> bool:
     if _get(state, "needs_clarification"):
         return False
-    if str(_get(state, "guard_status") or "").upper() == "BLOCK":
+    if state is None or not guard_cleared(state):
         return False
     if _get(state, "create_resources") is not True:
         return False
     steps = _get(state, "planned_tool_calls") or []
-    return bool(steps)
+    plan = _get(state, "planned_plan") or {}
+    if steps:
+        return True
+    return bool(isinstance(plan, dict) and plan.get("steps"))

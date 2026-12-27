@@ -204,15 +204,15 @@ def test_create_vm_bad_zone_rejected():
     assert fr.commands == []
 
 
-def test_create_vm_custom_machine_type_in_command():
-    with fake_runner() as fr:
-        fr.on(*DESCRIBE_VM, returncode=1, stderr=NOT_FOUND)
-        result = compute.create_vm(
-            compute.CreateVm(instance=INSTANCE, zone=ZONE, machine_type="e2-small"),
-            CTX,
-        )
-    assert result.status == Status.CREATED
-    assert "--machine-type=e2-small" in fr.commands[1]
+def test_create_vm_refuses_bigger_sizes_before_any_cloud_call():
+    for size in ("e2-small", "n2-standard-32", "E2-MICRO", ""):
+        with fake_runner(strict=True) as fr:
+            result = compute.create_vm(
+                compute.CreateVm(instance=INSTANCE, zone=ZONE, machine_type=size),
+                CTX,
+            )
+        assert result.status == Status.FAILED, size
+        assert fr.commands == []
 
 
 # --- start_vm ---

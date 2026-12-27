@@ -117,8 +117,12 @@ def test_changelog_maps_findings_to_task_ids():
 def test_shell_scripts_are_executable_wrappers():
     for name in ("setup.sh", "cleanup.sh"):
         path = REPO / "scripts" / name
-        mode = path.stat().st_mode
-        assert mode & stat.S_IXUSR
+        assert path.is_file(), path
+        # Windows checkouts do not keep Unix execute bits. The scripts are
+        # still valid wrappers; Git Bash or `python scripts/*.py` can run them.
+        if os.name != "nt":
+            mode = path.stat().st_mode
+            assert mode & stat.S_IXUSR
         body = path.read_text(encoding="utf-8")
         assert "shell=True" not in body
 
@@ -156,7 +160,7 @@ def test_gen_service_table_empty_and_registered(tmp_path):
         )
         updated = gen_service_table.replace_table(readme.read_text(), table)
         assert "`demo.ping`" in updated
-        assert "old" not in updated
+        assert "\nold\n" not in updated
     finally:
         unregister("demo.ping")
 
@@ -350,6 +354,17 @@ def test_cleanup_list_commands_use_project_quiet_and_json():
         if cmd[0] == "bq":
             assert "--project_id=demo-proj-1" in cmd
             assert "--format=json" in cmd
+
+
+def test_cleanup_command_uses_the_project_from_env_file(monkeypatch):
+    monkeypatch.delenv("GOOGLE_CLOUD_PROJECT", raising=False)
+    monkeypatch.setattr(
+        cleanup, "load_repo_env", lambda: monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", "demo-proj-1")
+    )
+    monkeypatch.setattr(sys, "argv", ["cleanup.py", "--prefix", "demo", "--list-only"])
+    with fake_runner() as cloud:
+        assert cleanup.main() == 0
+    assert any("--project=demo-proj-1" in command for command in cloud.commands)
 
 
 def test_cleanup_cli_help():
