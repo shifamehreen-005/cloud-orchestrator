@@ -21,6 +21,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from cloud_orchestrator.load_env import load_repo_env
 from orchestrator_core import runner, validate
 from orchestrator_core.validate import ValidationError
 
@@ -519,6 +520,7 @@ def run_cleanup(argv: list[str] | None = None, prompt: Prompt = _prompt) -> int:
 
 
 def main() -> int:
+    load_repo_env()
     return run_cleanup()
 
 

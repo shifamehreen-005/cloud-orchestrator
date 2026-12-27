@@ -356,6 +356,17 @@ def test_cleanup_list_commands_use_project_quiet_and_json():
             assert "--format=json" in cmd
 
 
+def test_cleanup_command_uses_the_project_from_env_file(monkeypatch):
+    monkeypatch.delenv("GOOGLE_CLOUD_PROJECT", raising=False)
+    monkeypatch.setattr(
+        cleanup, "load_repo_env", lambda: monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", "demo-proj-1")
+    )
+    monkeypatch.setattr(sys, "argv", ["cleanup.py", "--prefix", "demo", "--list-only"])
+    with fake_runner() as cloud:
+        assert cleanup.main() == 0
+    assert any("--project=demo-proj-1" in command for command in cloud.commands)
+
+
 def test_cleanup_cli_help():
     proc = subprocess.run(
         [sys.executable, str(REPO / "scripts" / "cleanup.py"), "--help"],
