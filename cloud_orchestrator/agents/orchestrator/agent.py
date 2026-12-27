@@ -1,4 +1,4 @@
-"""Planner, then Guard, then Worker Hub. One user message, no mega provision tool."""
+"""Single-voice orchestrator: helpers run internally; only this agent speaks."""
 
 from __future__ import annotations
 
@@ -17,10 +17,15 @@ from google.adk.events.event import Event
 from google.genai import types
 from typing_extensions import override
 
+from cloud_orchestrator.agents.orchestrator.conversation import (
+    emit_phase,
+    reply_from_state,
+)
 from cloud_orchestrator.agents.orchestrator.flow import should_run_worker, stages_after_planner
 from cloud_orchestrator.agents.planner_agent import session as sess
 from cloud_orchestrator.agents.planner_agent.agent import make_planner_agent
 from orchestrator_core.devlog import attach
+from orchestrator_core.messages import error_card
 
 logger = logging.getLogger("cloud_orchestrator.orchestrator")
 
@@ -82,8 +87,33 @@ def build_sub_agents():
     return agents
 
 
+def _user_text(ctx: InvocationContext) -> str:
+    content = getattr(ctx, "user_content", None)
+    parts = getattr(content, "parts", None) or []
+    return "\n".join(part.text for part in parts if getattr(part, "text", None)).strip()
+
+
+def _speak(ctx: InvocationContext, text: str) -> Event:
+    return Event(
+        author="orchestrator",
+        invocation_id=ctx.invocation_id,
+        content=types.Content(
+            role="model",
+            parts=[types.Part(text=text)],
+        ),
+    )
+
+
+async def _run_silently(agent, ctx: InvocationContext) -> AsyncGenerator[Event, None]:
+    """Run a helper agent and keep its state writes, without chat text."""
+    async for event in agent.run_async(ctx):
+        silent = event.model_copy(deep=True)
+        silent.content = None
+        yield silent
+
+
 class Orchestrator(BaseAgent):
-    """Runs Planner, then Guard, then Worker Hub when this turn asks to create."""
+    """Runs planning, checking, and building. Speaks to the user once per turn."""
 
     @override
     async def _run_async_impl(
@@ -95,40 +125,41 @@ class Orchestrator(BaseAgent):
         by_name = {agent.name: agent for agent in self.sub_agents}
         guard = by_name.get("guard_agent_v1")
         worker = by_name.get("worker_hub_agent")
+        latest = _user_text(ctx)
 
-        async for event in planner.run_async(ctx):
+        emit_phase("Planning")
+        async for event in _run_silently(planner, ctx):
             yield event
 
         state = ctx.session.state
         if state.get(sess.PLAN_TURN_ID) != ctx.invocation_id:
             # The plan on the session is from an earlier message. Do not run it again.
-            yield Event(
-                author=self.name,
-                invocation_id=ctx.invocation_id,
-                content=types.Content(
-                    role="model",
-                    parts=[types.Part(text="This message was not planned. Nothing was created. Please send it again.")],
+            language = str(state.get(sess.REPLY_LANGUAGE) or "en")
+            yield _speak(
+                ctx,
+                error_card(
+                    "This message was not planned. Nothing was created."
+                    if language != "es"
+                    else "Este mensaje no se planificó. No se creó nada.",
+                    "Please send it again."
+                    if language != "es"
+                    else "Envíalo de nuevo, por favor.",
+                    language,
                 ),
             )
             return
         if "guard" not in stages_after_planner(state):
+            yield _speak(ctx, reply_from_state(state, latest))
             return
         if guard is not None:
-            async for event in guard.run_async(ctx):
+            emit_phase("Checking")
+            async for event in _run_silently(guard, ctx):
                 yield event
         if worker is not None and should_run_worker(ctx.session.state):
-            async for event in worker.run_async(ctx):
+            emit_phase("Building")
+            async for event in _run_silently(worker, ctx):
                 yield event
-        elif ctx.session.state.get("create_resources") is True:
-            status = ctx.session.state.get("guard_status") or "no verdict"
-            yield Event(
-                author=self.name,
-                invocation_id=ctx.invocation_id,
-                content=types.Content(
-                    role="model",
-                    parts=[types.Part(text=f"Nothing was created. Guard result: {status}.")],
-                ),
-            )
+        yield _speak(ctx, reply_from_state(ctx.session.state, latest))
 
     @override
     async def _run_live_impl(
@@ -141,8 +172,8 @@ class Orchestrator(BaseAgent):
 root_agent = attach(Orchestrator(
     name="orchestrator",
     description=(
-        "Runs Planner, then Guard, then Worker Hub once per message. "
-        "Stops when the planner asks a question or the turn is plan-only."
+        "The only agent that talks to the user. Plans, checks, and builds "
+        "Google Cloud resources from plain English."
     ),
     sub_agents=build_sub_agents(),
 ))
