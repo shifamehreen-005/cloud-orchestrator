@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Cloud Orchestrator</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header class="top">
+    <div>
+      <h1>Cloud Orchestrator</h1>
+      <p class="tagline">Describe a backend in plain English. Review the plan, then build it in your own project.</p>
+    </div>
+    <button type="button" id="reset-btn" class="ghost">New session</button>
+  </header>
+
+  <main class="layout">
+    <section class="chat-pane" aria-label="Chat">
+      <div id="empty-state" class="empty">
+        <h2>What to type</h2>
+        <p>Say what you want to run, which Google Cloud project to use, and a short name prefix. The assistant asks for anything that is missing, including a password when a database needs one. It never invents secrets.</p>
+        <p>Try one of these:</p>
+        <div class="examples" id="examples"></div>
+      </div>
+      <div id="transcript" class="transcript" hidden></div>
+      <form id="chat-form" class="composer">
+        <label class="sr-only" for="chat-input">Message</label>
+        <textarea id="chat-input" rows="3" placeholder="Describe the backend you want…" required></textarea>
+        <button type="submit" id="send-btn">Send</button>
+      </form>
+    </section>
+
+    <section class="side-pane" aria-label="Run details">
+      <nav class="tabs" role="tablist">
+        <button type="button" class="tab active" data-tab="progress" role="tab" aria-selected="true">Progress</button>
+        <button type="button" class="tab" data-tab="diagram" role="tab" aria-selected="false">Diagram</button>
+        <button type="button" class="tab" data-tab="results" role="tab" aria-selected="false">Results</button>
+        <button type="button" class="tab" data-tab="cleanup" role="tab" aria-selected="false">Cleanup</button>
+      </nav>
+
+      <div id="tab-progress" class="tab-panel" role="tabpanel">
+        <p class="hint">Live timeline of planning, checks, and build steps.</p>
+        <ol id="progress-list" class="timeline"></ol>
+        <p id="progress-empty" class="muted">No steps yet. Send a message to start.</p>
+      </div>
+
+      <div id="tab-diagram" class="tab-panel" role="tabpanel" hidden>
+        <p class="hint">Plan graph. The interactive view loads here when it is installed.</p>
+        <div id="diagram-empty" class="muted">No diagram yet. After a plan is ready, it appears here.</div>
+        <iframe id="diagram-frame" title="Plan diagram" hidden></iframe>
+        <pre id="diagram-mermaid" class="mermaid" hidden></pre>
+      </div>
+
+      <div id="tab-results" class="tab-panel" role="tabpanel" hidden>
+        <p class="hint">What was made, where to open it, and the cost tier.</p>
+        <div id="results-list" class="cards"></div>
+        <p id="results-empty" class="muted">No resources yet. Results show up after a build.</p>
+      </div>
+
+      <div id="tab-cleanup" class="tab-panel" role="tabpanel" hidden>
+        <p class="hint">Deletes resources whose names start with this session’s prefix. The script asks before it deletes.</p>
+        <div id="cleanup-empty" class="muted">A cleanup command appears after a plan sets a name prefix.</div>
+        <div id="cleanup-box" hidden>
+          <p>Prefix: <code id="cleanup-prefix"></code></p>
+          <pre id="cleanup-command"></pre>
+          <button type="button" id="copy-cleanup" class="ghost">Copy command</button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
