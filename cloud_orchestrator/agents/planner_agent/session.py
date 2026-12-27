@@ -32,6 +32,10 @@ GUARD_STATUS = "guard_status"
 GUARD_MESSAGE = "guard_message"
 GUARD_PLAN_HASH = "guard_plan_hash"
 
+# Written by build_tool_plan: which user turn was planned, and its result.
+PLAN_TURN_ID = "plan_turn_id"
+PLAN_TURN_RESULT = "plan_turn_result"
+
 PLANNER_KEYS = (
     ORIGINAL_USER_REQUEST,
     CONVERSATION,

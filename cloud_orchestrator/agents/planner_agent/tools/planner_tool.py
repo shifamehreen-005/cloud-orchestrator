@@ -15,6 +15,7 @@ if str(_REPO_ROOT) not in sys.path:
 from google.adk.tools import FunctionTool
 from google.adk.tools.tool_context import ToolContext
 
+from cloud_orchestrator.agents.planner_agent import session as sess
 from cloud_orchestrator.agents.planner_agent.planner import plan_turn, visualize_plan
 
 
@@ -24,11 +25,28 @@ def _state(tool_context: Optional[ToolContext]) -> Any:
     return tool_context.state
 
 
+def _typed_message(tool_context: Optional[ToolContext]) -> str:
+    """The text the user really sent this turn, or "" when there is none."""
+    content = getattr(tool_context, "user_content", None)
+    parts = getattr(content, "parts", None) or []
+    return "\n".join(part.text for part in parts if getattr(part, "text", None)).strip()
+
+
 @FunctionTool
 def build_tool_plan(prompt: str, tool_context: Optional[ToolContext] = None) -> dict[str, Any]:
     """Plan one user turn and store the validated Plan on the session."""
-    result = plan_turn(prompt, state=_state(tool_context))
-    return result.as_tool_dict()
+    state = _state(tool_context)
+    turn_id = getattr(tool_context, "invocation_id", None)
+    if turn_id and state.get(sess.PLAN_TURN_ID) == turn_id:
+        # Planning the same message twice would use up a "yes" or an approval.
+        return state.get(sess.PLAN_TURN_RESULT)
+    # `prompt` is the model's copy and can be reworded. Create requests and
+    # approvals must come from what the user typed.
+    result = plan_turn(_typed_message(tool_context) or prompt, state=state).as_tool_dict()
+    if turn_id:
+        state[sess.PLAN_TURN_ID] = turn_id
+        state[sess.PLAN_TURN_RESULT] = result
+    return result
 
 
 @FunctionTool

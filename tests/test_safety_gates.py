@@ -192,7 +192,9 @@ def test_missing_guard_agent_does_not_run_the_worker():
     class Stub(BaseAgent):
         async def _run_async_impl(self, ctx):
             ran.append(self.name)
-            ctx.session.state.update(create_resources=True, planned_tool_calls=[BUCKET])
+            ctx.session.state.update(
+                create_resources=True, planned_tool_calls=[BUCKET], plan_turn_id=ctx.invocation_id
+            )
             yield Event(author=self.name, invocation_id=ctx.invocation_id)
 
     async def go():
@@ -200,6 +202,93 @@ def test_missing_guard_agent_does_not_run_the_worker():
         app = InMemoryRunner(agent=root, app_name="t")
         session = await app.session_service.create_session(app_name="t", user_id="u")
         message = types.Content(role="user", parts=[types.Part(text="create")])
+        return [e async for e in app.run_async(user_id="u", session_id=session.id, new_message=message)]
+
+    events = asyncio.run(go())
+    assert ran == ["planner_agent"]
+    assert "Nothing was created" in events[-1].content.parts[0].text
+
+
+# The model relays the message, so it must not be able to change or skip it
+
+
+def _tool_context(text, state, turn):
+    from google.genai import types
+
+    content = types.Content(role="user", parts=[types.Part(text=text)])
+    return SimpleNamespace(state=state, invocation_id=turn, user_content=content)
+
+
+def _call_planner_tool(monkeypatch, typed, relayed, state, turn, steps):
+    from cloud_orchestrator.agents.planner_agent import planner
+    from cloud_orchestrator.agents.planner_agent.tools.planner_tool import build_tool_plan
+
+    monkeypatch.setattr(planner, "default_complete", _model(steps))
+    return build_tool_plan.func(relayed, _tool_context(typed, state, turn))
+
+
+def test_yes_creates_even_if_the_model_resends_the_old_message(monkeypatch):
+    state = {}
+    _call_planner_tool(monkeypatch, "Plan a bucket", "Plan a bucket", state, "t1", [BUCKET])
+    assert state[sess.CREATE_RESOURCES] is False
+    _call_planner_tool(monkeypatch, "yes", "Plan a bucket", state, "t2", [BUCKET])
+    assert state[sess.CREATE_RESOURCES] is True
+
+
+def test_model_cannot_write_an_approval_for_the_user(monkeypatch):
+    state = {}
+    _call_planner_tool(monkeypatch, "Create a VM", "Create a VM", state, "t1", [VM])
+    result = _call_planner_tool(monkeypatch, "how much is it?", "I approve s2", state, "t2", [VM])
+    assert result["needs_clarification"] is True
+    assert state[sess.CREATE_RESOURCES] is False
+
+
+def test_second_planner_call_in_one_turn_keeps_the_first_result(monkeypatch):
+    state = {}
+    _call_planner_tool(monkeypatch, "Create a VM", "Create a VM", state, "t1", [VM])
+    first = _call_planner_tool(monkeypatch, "I approve s2", "I approve s2", state, "t2", [VM])
+    second = _call_planner_tool(monkeypatch, "I approve s2", "I approve s2", state, "t2", [VM])
+    assert first["create_resources"] is True
+    assert second == first
+
+
+def test_planner_must_plan_before_it_replies():
+    from google.genai import types
+
+    from cloud_orchestrator.agents.planner_agent.agent import make_planner_agent
+
+    callback = make_planner_agent().before_model_callback
+    request = SimpleNamespace(config=types.GenerateContentConfig())
+    callback(SimpleNamespace(state={"plan_turn_id": "t1"}, invocation_id="t2"), request)
+    calling = request.config.tool_config.function_calling_config
+    assert calling.mode == types.FunctionCallingConfigMode.ANY
+    assert calling.allowed_function_names == ["build_tool_plan"]
+    request = SimpleNamespace(config=types.GenerateContentConfig())
+    callback(SimpleNamespace(state={"plan_turn_id": "t2"}, invocation_id="t2"), request)
+    assert request.config.tool_config is None
+
+
+def test_skipped_planning_does_not_rerun_the_last_plan():
+    from google.adk.agents import BaseAgent
+    from google.adk.events.event import Event
+    from google.adk.runners import InMemoryRunner
+    from google.genai import types
+
+    ran = []
+
+    class Stub(BaseAgent):
+        async def _run_async_impl(self, ctx):
+            ran.append(self.name)
+            yield Event(author=self.name, invocation_id=ctx.invocation_id)
+
+    async def go():
+        names = ["planner_agent", "guard_agent_v1", "worker_hub_agent"]
+        root = Orchestrator(name="orchestrator", sub_agents=[Stub(name=n) for n in names])
+        app = InMemoryRunner(agent=root, app_name="t")
+        old = {"create_resources": True, "planned_tool_calls": [BUCKET], "plan_turn_id": "old",
+               "guard_status": "PASS", "guard_plan_hash": "h", "plan_hash": "h"}
+        session = await app.session_service.create_session(app_name="t", user_id="u", state=old)
+        message = types.Content(role="user", parts=[types.Part(text="thanks")])
         return [e async for e in app.run_async(user_id="u", session_id=session.id, new_message=message)]
 
     events = asyncio.run(go())

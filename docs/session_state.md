@@ -29,7 +29,8 @@ keys are listed because those agents read or write the same session.
 
 | Key | Writer | When it resets |
 | --- | --- | --- |
-| `guard_status` | Guard | Written by `check_session_plan` after the guard reviews the current plan. The orchestrator reads it before the worker. A new planning turn does not clear it; the next guard run replaces it. |
+| `guard_status` | Guard | Written by `check_session_plan` after the guard reviews the current plan. The orchestrator reads it before the worker. A new planning turn clears it. |
+| `plan_turn_id`, `plan_turn_result` | Planner | Written by `build_tool_plan`. The orchestrator runs the guard and worker only if this turn was planned. |
 | `guard_message` | Guard | Same lifetime as `guard_status`. |
 
 ## Worker writes

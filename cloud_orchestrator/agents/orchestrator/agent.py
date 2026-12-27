@@ -18,6 +18,7 @@ from google.genai import types
 from typing_extensions import override
 
 from cloud_orchestrator.agents.orchestrator.flow import should_run_worker, stages_after_planner
+from cloud_orchestrator.agents.planner_agent import session as sess
 from cloud_orchestrator.agents.planner_agent.agent import make_planner_agent
 
 logger = logging.getLogger("cloud_orchestrator.orchestrator")
@@ -98,6 +99,17 @@ class Orchestrator(BaseAgent):
             yield event
 
         state = ctx.session.state
+        if state.get(sess.PLAN_TURN_ID) != ctx.invocation_id:
+            # The plan on the session is from an earlier message. Do not run it again.
+            yield Event(
+                author=self.name,
+                invocation_id=ctx.invocation_id,
+                content=types.Content(
+                    role="model",
+                    parts=[types.Part(text="This message was not planned. Nothing was created. Please send it again.")],
+                ),
+            )
+            return
         if "guard" not in stages_after_planner(state):
             return
         if guard is not None:
