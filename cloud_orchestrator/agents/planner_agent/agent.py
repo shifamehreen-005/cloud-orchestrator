@@ -13,6 +13,8 @@ if str(_REPO_ROOT) not in sys.path:
 from google.adk.agents import Agent
 from google.genai import types
 
+from orchestrator_core.devlog import attach
+
 from . import session as sess
 from .tools.planner_tool import build_tool_plan, visualize_tool_plan
 
@@ -57,7 +59,7 @@ def require_planning(callback_context, llm_request) -> None:
 
 
 def make_planner_agent() -> Agent:
-    return Agent(
+    return attach(Agent(
         name="planner_agent",
         model=os.getenv("MODEL") or "gemini-3.5-flash-lite",
         description="Plans Google Cloud work from plain English and draws a Mermaid diagram.",
@@ -66,7 +68,7 @@ def make_planner_agent() -> Agent:
         before_model_callback=require_planning,
         disallow_transfer_to_parent=True,
         disallow_transfer_to_peers=True,
-    )
+    ))
 
 
 root_agent = make_planner_agent()

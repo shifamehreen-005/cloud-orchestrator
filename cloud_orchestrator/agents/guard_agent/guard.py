@@ -16,6 +16,8 @@ try:
 except ImportError:  # pragma: no cover
     from tools.check import check_budget, check_plan, check_quota, fetch_budget_list
 
+from orchestrator_core.devlog import attach
+
 
 def _model_name() -> str:
     return os.getenv("MODEL") or "gemini-3.5-flash-lite"
@@ -56,7 +58,7 @@ def check_session_plan(tool_context: Optional[ToolContext] = None) -> dict[str, 
 
 
 def make_guard_agent() -> Agent:
-    return Agent(
+    return attach(Agent(
         name="guard_agent_v1",
         model=_model_name(),
         description=(
@@ -78,7 +80,7 @@ def make_guard_agent() -> Agent:
             FunctionTool(check_budget),
             FunctionTool(fetch_budget_list),
         ],
-    )
+    ))
 
 
 guard_agent = make_guard_agent()

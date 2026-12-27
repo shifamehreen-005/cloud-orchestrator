@@ -20,6 +20,7 @@ from typing_extensions import override
 from cloud_orchestrator.agents.orchestrator.flow import should_run_worker, stages_after_planner
 from cloud_orchestrator.agents.planner_agent import session as sess
 from cloud_orchestrator.agents.planner_agent.agent import make_planner_agent
+from orchestrator_core.devlog import attach
 
 logger = logging.getLogger("cloud_orchestrator.orchestrator")
 
@@ -137,11 +138,11 @@ class Orchestrator(BaseAgent):
             yield event
 
 
-root_agent = Orchestrator(
+root_agent = attach(Orchestrator(
     name="orchestrator",
     description=(
         "Runs Planner, then Guard, then Worker Hub once per message. "
         "Stops when the planner asks a question or the turn is plan-only."
     ),
     sub_agents=build_sub_agents(),
-)
+))

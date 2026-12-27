@@ -14,6 +14,7 @@ from google.adk.tools import FunctionTool
 from google.adk.tools.tool_context import ToolContext
 
 from cloud_orchestrator.agents.orchestrator_gate import guard_cleared
+from orchestrator_core.devlog import attach
 
 from .execute_plan import execute_plan, format_worker_reply
 
@@ -79,7 +80,7 @@ def execute_session_plan(tool_context: Optional[ToolContext] = None) -> dict[str
 
 
 def make_worker_hub_agent() -> Agent:
-    return Agent(
+    return attach(Agent(
         name="worker_hub_agent",
         model=_model_name(),
         description="Executes a validated Plan against the caller's Google Cloud project.",
@@ -100,7 +101,7 @@ Rules:
 6. A dry run or create_resources=false plan must be described as not executed.
 """,
         tools=[FunctionTool(execute_session_plan)],
-    )
+    ))
 
 
 root_agent = make_worker_hub_agent()
