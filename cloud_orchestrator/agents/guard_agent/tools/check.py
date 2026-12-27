@@ -1,336 +1,1103 @@
-import subprocess
+"""Read-only Google Cloud guard checks.
+
+Never enables APIs, never creates budgets, never prints, and never uses a shell.
+Commands go through orchestrator_core.runner.run_gcloud as argument lists.
+"""
+
+from __future__ import annotations
+
 import json
-from typing import Dict, Tuple
-from google.adk.tools.function_tool import FunctionTool
-import urllib.parse
+import os
+import re
+from typing import Any
 
-@FunctionTool
-def check_budget(project_id: str, billing_account_id: str) -> dict:
-    """
-    Verifies the project's daily/monthly spend against the active Budgets API entry.
-    Returns one of: OK / WARN / BLOCK based on spend ratio.
-    """
-    import subprocess
-    import json
+from orchestrator_core import registry, runner, validate
+from orchestrator_core.plan import Plan, PlanStep
+from orchestrator_core.results import redact
+from orchestrator_core.validate import ValidationError
 
-    try:
-        # Step 1: Resolve project number from ID
-        number_result = subprocess.run([
-            "gcloud", "projects", "describe", project_id,
-            "--format=value(projectNumber)"
-        ], check=True, stdout=subprocess.PIPE)
-        project_number = number_result.stdout.decode().strip()
-        full_project_ref = f"projects/{project_number}"
+import sys
+from pathlib import Path
 
-        # Step 2: Enable billingbudgets API (safe to re-run)
-        subprocess.run([
-            "gcloud", "services", "enable", "billingbudgets.googleapis.com",
-            "--project", project_id
-        ], check=True)
+_GUARD_DIR = str(Path(__file__).resolve().parents[1])
+if _GUARD_DIR not in sys.path:
+    sys.path.insert(0, _GUARD_DIR)
 
-        # Step 3: List budgets under billing account
-        result = subprocess.run([
-            "gcloud", "billing", "budgets", "list",
-            "--billing-account", billing_account_id,
-            "--format=json"
-        ], check=True, stdout=subprocess.PIPE)
+try:
+    from ..report import BLOCK, PASS, WARN, GuardReport, worst_status
+except ImportError:  # pragma: no cover
+    from report import BLOCK, PASS, WARN, GuardReport, worst_status
+
+# Documented Compute Engine allocation metrics with limit+usage on describe.
+# Source: https://cloud.google.com/compute/resource-usage
+# and the Compute Engine Quota.metric enum.
+COMPUTE_CPU_METRIC_BY_FAMILY = {
+    "e2": "CPUS",
+    "n1": "CPUS",
+    "f1": "CPUS",
+    "g1": "CPUS",
+    "n2": "N2_CPUS",
+    "n2d": "N2D_CPUS",
+    "t2d": "T2D_CPUS",
+    "t2a": "T2A_CPUS",
+    "m1": "M1_CPUS",
+    "m2": "M2_CPUS",
+    "m3": "M3_CPUS",
+    "c2": "C2_CPUS",
+    "c2d": "C2D_CPUS",
+    "c3": "C3_CPUS",
+}
+
+# Used only when the action is not yet in the registry (S-agents land later).
+# Each name is the public Google API service id for that product.
+FALLBACK_APIS = {
+    "storage": ("storage.googleapis.com",),
+    "pubsub": ("pubsub.googleapis.com",),
+    "firestore": ("firestore.googleapis.com",),
+    "iam": ("iam.googleapis.com",),
+    "secret": ("secretmanager.googleapis.com",),
+    "secretmanager": ("secretmanager.googleapis.com",),
+    "monitoring": ("monitoring.googleapis.com",),
+    "bigquery": ("bigquery.googleapis.com",),
+    "compute": ("compute.googleapis.com",),
+    "sql": ("sqladmin.googleapis.com",),
+    "cloudsql": ("sqladmin.googleapis.com",),
+    "run": ("run.googleapis.com",),
+    "cloudrun": ("run.googleapis.com",),
+    "artifact": ("artifactregistry.googleapis.com",),
+    "artifactregistry": ("artifactregistry.googleapis.com",),
+    "cloudbuild": ("cloudbuild.googleapis.com",),
+    "logging": ("logging.googleapis.com",),
+    "vpc": ("compute.googleapis.com",),
+    "gke": ("container.googleapis.com",),
+    "vertex": ("aiplatform.googleapis.com",),
+    "dataflow": ("dataflow.googleapis.com",),
+    "dataproc": ("dataproc.googleapis.com",),
+    "deploy": ("clouddeploy.googleapis.com",),
+}
+
+FALLBACK_PAID_PREFIXES = (
+    "compute.",
+    "sql.",
+    "cloudsql.",
+    "gke.",
+    "vertex.",
+    "dataflow.",
+    "dataproc.",
+    "deploy.",
+)
+
+PAID_NOTES = {
+    "compute": "Compute Engine VMs bill while they exist. Prefer the smallest size (e2-micro) and delete after use.",
+    "sql": "Cloud SQL instances bill while they exist. Use the smallest tier and delete after use.",
+    "cloudsql": "Cloud SQL instances bill while they exist. Use the smallest tier and delete after use.",
+    "gke": "GKE clusters bill while they exist and are expensive to leave running.",
+    "vertex": "Vertex AI training and endpoints bill while they run.",
+    "dataflow": "Dataflow jobs bill for worker time while they run.",
+    "dataproc": "Dataproc clusters and serverless batches bill while they run.",
+    "deploy": "Cloud Deploy itself is not the costly part; the workloads it rolls out can be.",
+    "vpc": "A Serverless VPC Access connector bills while it exists.",
+    "cloudbuild": "Cloud Build bills for build minutes.",
+    "run": "Cloud Run bills for requests and allocated CPU/memory; it scales to zero when idle.",
+}
+
+NAME_PARAM_KEYS = {
+    "name",
+    "bucket",
+    "bucket_name",
+    "topic",
+    "topic_id",
+    "subscription",
+    "subscription_id",
+    "dataset",
+    "dataset_id",
+    "table",
+    "table_id",
+    "instance",
+    "instance_name",
+    "instance_id",
+    "secret",
+    "secret_id",
+    "db",
+    "database",
+    "database_id",
+    "network",
+    "network_name",
+    "subnet",
+    "subnet_name",
+    "sa",
+    "service_account",
+    "account_id",
+    "repo",
+    "repository",
+    "service",
+    "service_name",
+    "cluster",
+    "cluster_name",
+    "job_name",
+    "release",
+}
+
+BILLING_ACCOUNT_RE = re.compile(r"^[0-9A-Fa-f]{6}-[0-9A-Fa-f]{6}-[0-9A-Fa-f]{6}$")
+MACHINE_FAMILY_RE = re.compile(r"^([a-z][a-z0-9]*)-")
+ZONE_SUFFIX_RE = re.compile(r"-[a-z]$")
+
+LOGIN_MARKERS = (
+    "no active account",
+    "do not currently have an active account",
+    "reauthentication",
+    "invalid_grant",
+    "please run:\n\n  $ gcloud auth login",
+    "gcloud auth login",
+)
+PERMISSION_MARKERS = (
+    "permission",
+    "forbidden",
+    "does not have",
+    "access denied",
+    "403",
+)
+NOT_FOUND_MARKERS = (
+    "not found",
+    "does not exist",
+    "could not find",
+    "404",
+)
 
 
-        budgets = json.loads(result.stdout)
-
-        if not budgets:
-            return {
-                "status": "WARN",
-                "message": f"⚠️ No budgets found for billing account '{billing_account_id}'."
-            }
-
-        # Step 4: Match budgets that apply to the project (or to all projects)
-        matched_budgets = []
-        for budget in budgets:
-            projects = budget.get("budgetFilter", {}).get("projects", [])
-            if not projects or full_project_ref in projects:
-                matched_budgets.append(budget)
-        
-        def create_budget_if_missing():
-            create_cmd = [
-                "gcloud", "billing", "budgets", "create",
-                f"--billing-account={billing_account_id}",
-                f"--display-name=AutoBudget-{project_id}",
-                f"--budget-amount=10USD",
-                f"--calendar-period=month",
-                "--format=json"
-            ]
-            subprocess.run(create_cmd, check=True)
-
-        if not matched_budgets:
-            try:
-                create_budget_if_missing()
-                return {
-                    "status": "WARN",
-                    "message": f"⚠️ No budget was found for project `{project_id}`. Auto-created a $10/day budget (billing-wide). Please review it in the GCP Console."
-                }
-            except subprocess.CalledProcessError as create_err:
-                return {
-                    "status": "ERROR",
-                    "message": (
-                        f"❌ No budget found and failed to auto-create budget.\n"
-                        f"Check permissions and ensure billingbudgets.googleapis.com is enabled.\n\n"
-                        f"Details:\n{create_err}"
-                    )
-                }
-            # Auto-create $10/day budget (scoped to billing account only)
+def _env_list(name: str) -> list[str]:
+    raw = os.environ.get(name, "") or ""
+    parts = [p.strip() for p in re.split(r"[,\s]+", raw) if p.strip()]
+    return parts
 
 
-        # Step 5: Analyze spend vs budget
-        results = []
-        for budget in matched_budgets:
-            name = budget.get("displayName", "Unnamed Budget")
-            amount = float(budget.get("amount", {}).get("specifiedAmount", {}).get("units", 0))
-            spent = float(budget.get("amountSpent", {}).get("units", 0))
-            ratio = spent / amount if amount > 0 else 0
+def _gcloud(project: str, args: list[str]) -> runner.RunResult:
+    return runner.run_gcloud([*args, f"--project={project}", "--quiet", "--format=json"])
 
-            if ratio >= 1.0:
-                results.append(f"❌ BLOCK: {name} exceeded — ${spent} / ${amount}")
-            elif ratio >= 0.9:
-                results.append(f"⚠️ WARN: {name} nearing limit — ${spent} / ${amount}")
-            else:
-                results.append(f"✅ OK: {name} usage is within limits — ${spent} / ${amount}")
 
-        status = "BLOCK" if any("BLOCK" in r for r in results) else "WARN" if any("WARN" in r for r in results) else "OK"
-        print('horse',status)
-        print('horsemen',result)
-        return {
-            "status": status,
-            "message": "\n".join(results)
-        }
+def _parse_json(text: str) -> Any:
+    if not text or not text.strip():
+        return None
+    return json.loads(text)
 
-    except subprocess.CalledProcessError as e:
-        return {
-            "status": "ERROR",
-            "message": f"❌ Failed to check budget: {e}"
-        }
 
-@FunctionTool
-def fetch_budget_list(billing_account_id: str) -> Dict[str, Tuple[float, float]]:
-    """
-    Returns a dictionary of budgets under a billing account in the form:
-    { "Budget Name": (limit_amount, spent_amount) }
+def _stderr_kind(stderr: str) -> str:
+    low = (stderr or "").lower()
+    if any(m in low for m in LOGIN_MARKERS):
+        return "login"
+    if any(m in low for m in PERMISSION_MARKERS):
+        return "permission"
+    if any(m in low for m in NOT_FOUND_MARKERS):
+        return "not_found"
+    return "error"
 
-    Uses `gcloud billing budgets list` under the hood.
-    """
-    try:
-        result = subprocess.run([
-            "gcloud", "billing", "budgets", "list",
-            f"--billing-account={billing_account_id}",
-            "--format=json"
-        ], check=True, stdout=subprocess.PIPE)
 
-        budgets = json.loads(result.stdout)
-        if not budgets:
-            return {}
+def _as_plan(plan: Plan | dict[str, Any] | str) -> Plan:
+    if isinstance(plan, Plan):
+        return plan
+    if isinstance(plan, str):
+        return Plan.model_validate_json(plan)
+    return Plan.model_validate(plan)
 
-        budget_dict = {}
-        for budget in budgets:
-            name = budget.get("displayName", "Unnamed Budget")
-            limit = float(budget.get("amount", {}).get("specifiedAmount", {}).get("units", 0))
-            spent = float(budget.get("amountSpent", {}).get("units", 0))
-            budget_dict[name] = (limit, spent)
 
-        return budget_dict
+def _service_of(action: str) -> str:
+    return action.split(".", 1)[0] if action else ""
 
-    except subprocess.CalledProcessError as e:
-        return {
-            "error": f"❌ Failed to fetch budgets: {e}"
-        }
 
-@FunctionTool
-def enable_service_api(project_id: str, service_name: str) -> dict:
-    """
-    Enables a specific GCP service API for a given project.
+def _lookup_action(name: str):
+    found = registry.get(name)
+    if found is not None:
+        return found
+    registry.discover()
+    return registry.get(name)
 
-    Args:
-        project_id: GCP project ID (e.g., "my-gcp-project")
-        service_name: API service name (e.g., "compute.googleapis.com")
 
-    Returns:
-        dict with status and a message indicating success or failure
-    """
-    try:
-        subprocess.run([
-            "gcloud", "services", "enable", service_name,
-            "--project", project_id
-        ], check=True)
-
-        return {
-            "status": "OK",
-            "message": f"✅ Successfully enabled API '{service_name}' for project '{project_id}'."
-        }
-
-    except subprocess.CalledProcessError as e:
-        return {
-            "status": "ERROR",
-            "message": f"❌ Failed to enable API '{service_name}' for project '{project_id}'. Details: {e}"
-        }
-
-def suggest_quota_increase(project_id: str, service: str, metric: str, region: str = None) -> str:
-    """
-    Builds a URL to request a quota increase in the GCP Console and returns a helpful message.
-    
-    Args:
-        project_id: The GCP project ID.
-        service: The full service name (e.g., compute.googleapis.com).
-        metric: The quota metric name (e.g., CPUS).
-        region: The region where quota is exceeded (optional).
-    
-    Returns:
-        A user-friendly message with a console link.
-    """
-    base_url = "https://console.cloud.google.com/iam-admin/quotas"
-    query_params = f"?project={project_id}&service={service}&metric={metric}"
-    if region:
-        query_params += f"&location={region}"
-
-    full_url = f"{base_url}{query_params}"
-    return (
-        f"📌 To request a quota increase for `{metric}` in `{region or 'global'}`, visit:\n"
-        f"{full_url}"
-    )
-
-def request_quota_increase(project_id: str, service: str, metric: str, region: str = None, planned: float = None) -> str:
-    """
-    Builds a Gmail-ready mailto link for requesting a quota increase.
-
-    Args:
-        project_id: The GCP project ID.
-        service: GCP service (e.g., compute.googleapis.com).
-        metric: Quota metric (e.g., CPUS).
-        region: Region name (e.g., us-central1) or None for global.
-        planned: Planned usage that caused the BLOCK, for context.
-
-    Returns:
-        A mailto link the user can click to open a pre-filled Gmail draft.
-    """
-    recipient = "cloud-quota@google.com"
-    subject = f"Quota Increase Request for {metric} in {region or 'global'} ({project_id})"
-
-    body = (
-        f"Hello Google Cloud Support,\n\n"
-        f"I would like to request a quota increase for the following resource:\n\n"
-        f"• Project ID: {project_id}\n"
-        f"• Service: {service}\n"
-        f"• Metric: {metric}\n"
-        f"• Region: {region or 'Global'}\n"
-        f"• Planned usage: {planned or '[please specify]'}\n\n"
-        f"Please let me know if you need any additional information.\n\n"
-        f"Best regards,\n"
-        f"[Your Name]"
-    )
-
-    mailto_link = (
-        f"mailto:{recipient}"
-        f"?subject={urllib.parse.quote(subject)}"
-        f"&body={urllib.parse.quote(body)}"
-    )
-
-    return f"📧 Option 2: To manually request a quota increase via email, [click here]({mailto_link}) or copy the link below:\n{mailto_link}"
-
-@FunctionTool
-def check_quota(project_id: str, planned_usage: Dict[str, Dict[str, Dict[str, float]]]) -> dict:
-    """
-    Checks if planned usage fits within quota for any GCP service using the Service Usage API.
-
-    Requires: gcloud auth application-default login
-
-    Args:
-        project_id: GCP project ID
-        planned_usage: Dict of service -> region -> metric -> planned value
-
-    Returns:
-        dict with overall status and quota comparison messages
-    """
-    import requests
-    import subprocess
-    import json
-
-    def get_access_token():
-        result = subprocess.run(
-            ["gcloud", "auth", "application-default", "print-access-token"],
-            capture_output=True, text=True, check=True
-        )
-        return result.stdout.strip()
-
-    token = get_access_token()
-    headers = {"Authorization": f"Bearer {token}"}
-    status_list = []
-    details = []
-
-    for service, region_map in planned_usage.items():
-        # Enable API
-        try:
-            subprocess.run(
-                ["gcloud", "services", "enable", service, f"--project={project_id}"],
-                check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
-            )
-            details.append(f"🔧 Enabled API for {service}")
-        except subprocess.CalledProcessError as e:
-            if "already enabled" in e.stderr.lower():
-                details.append(f"ℹ️ API {service} already enabled.")
-            else:
-                details.append(f"❌ BLOCK: Failed to enable API '{service}':\n{e.stderr}")
-                status_list.append("BLOCK")
-                continue
-
-        # Fetch quotas
-        url = f"https://serviceusage.googleapis.com/v1beta1/projects/{project_id}/services/{service}/consumerQuotaMetrics?view=FULL"
-        response = requests.get(url, headers=headers)
-        if response.status_code != 200:
-            details.append(f"❌ BLOCK: Failed to fetch quota for {service}: {response.text}")
-            status_list.append("BLOCK")
+def _resource_names(step: PlanStep) -> list[tuple[str, str]]:
+    names: list[tuple[str, str]] = []
+    for key, value in (step.params or {}).items():
+        if key not in NAME_PARAM_KEYS:
             continue
-        
-        quota_data = response.json().get("metrics", [])
+        if isinstance(value, str) and value:
+            names.append((key, value))
+    return names
 
+
+def _region_of(plan: Plan, step: PlanStep) -> str:
+    zone = step.params.get("zone")
+    if isinstance(zone, str) and ZONE_SUFFIX_RE.search(zone):
+        return ZONE_SUFFIX_RE.sub("", zone)
+    region = step.params.get("region") or plan.region
+    return region if isinstance(region, str) else ""
+
+
+def _zone_of(plan: Plan, step: PlanStep) -> str:
+    zone = step.params.get("zone")
+    if isinstance(zone, str) and zone:
+        return zone
+    region = _region_of(plan, step)
+    if region:
+        return f"{region}-a"
+    return ""
+
+
+def _machine_type(step: PlanStep) -> str:
+    value = step.params.get("machine_type") or step.params.get("machineType") or "e2-micro"
+    return value if isinstance(value, str) and value else "e2-micro"
+
+
+def _family_of(machine_type: str) -> str:
+    match = MACHINE_FAMILY_RE.match(machine_type)
+    return match.group(1) if match else ""
+
+
+def _quota_index(quotas: Any) -> dict[str, dict[str, float]]:
+    index: dict[str, dict[str, float]] = {}
+    if not isinstance(quotas, list):
+        return index
+    for item in quotas:
+        if not isinstance(item, dict):
+            continue
+        metric = item.get("metric")
+        if not isinstance(metric, str) or not metric:
+            continue
+        try:
+            limit = float(item.get("limit"))
+            usage = float(item.get("usage", 0) or 0)
+        except (TypeError, ValueError):
+            continue
+        index[metric] = {"limit": limit, "usage": usage}
+    return index
+
+
+def _quota_verdict(metric: str, location: str, planned: float, found: dict[str, float] | None) -> dict[str, Any]:
+    if found is None:
+        return {
+            "metric": metric,
+            "location": location,
+            "planned": planned,
+            "status": "unknown",
+            "reason": f"No live quota reading for {metric} in {location or 'global'}.",
+        }
+    limit = found["limit"]
+    usage = found["usage"]
+    remaining = limit - usage
+    row = {
+        "metric": metric,
+        "location": location,
+        "planned": planned,
+        "limit": limit,
+        "usage": usage,
+        "remaining": remaining,
+    }
+    if limit < 0:
+        row["status"] = "ok"
+        row["reason"] = f"{metric} in {location or 'global'} is unlimited."
+        return row
+    if planned > remaining:
+        row["status"] = "block"
+        row["reason"] = (
+            f"{metric} in {location or 'global'}: planned {planned:g} exceeds remaining {remaining:g} "
+            f"(usage {usage:g} / limit {limit:g})."
+        )
+        return row
+    if limit > 0 and (usage + planned) >= 0.9 * limit:
+        row["status"] = "warn"
+        row["reason"] = (
+            f"{metric} in {location or 'global'}: planned {planned:g} fits, but usage would reach "
+            f"{usage + planned:g} of {limit:g}."
+        )
+        return row
+    row["status"] = "ok"
+    row["reason"] = (
+        f"{metric} in {location or 'global'}: planned {planned:g} fits in remaining {remaining:g}."
+    )
+    return row
+
+
+def _enabled_services(payload: Any) -> set[str]:
+    names: set[str] = set()
+    if not isinstance(payload, list):
+        return names
+    for item in payload:
+        if not isinstance(item, dict):
+            continue
+        config = item.get("config") if isinstance(item.get("config"), dict) else {}
+        raw = config.get("name") or item.get("name") or item.get("serviceName") or ""
+        if not isinstance(raw, str) or not raw:
+            continue
+        names.add(raw.rsplit("/", 1)[-1])
+    return names
+
+
+def _billing_account_id(info: dict[str, Any]) -> str:
+    raw = str(info.get("billingAccountName") or "")
+    if raw.startswith("billingAccounts/"):
+        raw = raw.split("/", 1)[1]
+    return raw
+
+
+def _budget_projects(budget: dict[str, Any]) -> list[str]:
+    filt = budget.get("budgetFilter") if isinstance(budget.get("budgetFilter"), dict) else {}
+    projects = filt.get("projects") if isinstance(filt, dict) else None
+    if not isinstance(projects, list):
+        return []
+    return [str(p) for p in projects]
+
+
+def _budget_matches(budget: dict[str, Any], project: str, project_number: str) -> bool:
+    projects = _budget_projects(budget)
+    if not projects:
+        return True
+    wanted = {f"projects/{project}"}
+    if project_number:
+        wanted.add(f"projects/{project_number}")
+    return any(p in wanted for p in projects)
+
+
+def _budget_amount(budget: dict[str, Any]) -> float | None:
+    amount = budget.get("amount") if isinstance(budget.get("amount"), dict) else {}
+    specified = amount.get("specifiedAmount") if isinstance(amount, dict) else None
+    if not isinstance(specified, dict):
+        return None
+    units = specified.get("units")
+    nanos = specified.get("nanos") or 0
+    try:
+        return float(units or 0) + float(nanos) / 1_000_000_000
+    except (TypeError, ValueError):
+        return None
+
+
+def _budget_spend(budget: dict[str, Any]) -> float | None:
+    spent = budget.get("amountSpent")
+    if isinstance(spent, dict):
+        try:
+            return float(spent.get("units") or 0) + float(spent.get("nanos") or 0) / 1_000_000_000
+        except (TypeError, ValueError):
+            return None
+    if isinstance(spent, (int, float)):
+        return float(spent)
+    return None
+
+
+def _paid_note(action: str) -> str:
+    service = _service_of(action)
+    return PAID_NOTES.get(
+        service,
+        "This step is marked PAID and needs explicit approval before the worker runs it.",
+    )
+
+
+def _apis_for_step(step: PlanStep) -> tuple[str, ...]:
+    action = _lookup_action(step.action)
+    if action is not None and action.apis:
+        return tuple(action.apis)
+    return FALLBACK_APIS.get(_service_of(step.action), ())
+
+
+def _is_paid(step: PlanStep) -> bool:
+    action = _lookup_action(step.action)
+    if action is not None:
+        return action.cost == registry.Cost.PAID
+    return step.action.startswith(FALLBACK_PAID_PREFIXES)
+
+
+def _is_destructive(step: PlanStep) -> bool:
+    action = _lookup_action(step.action)
+    if action is not None:
+        return bool(action.destructive)
+    verb = step.action.split(".")[-1]
+    return verb.startswith("delete") or verb in {"set_public_read", "grant_role"}
+
+
+def check_plan(plan: Plan | dict[str, Any] | str) -> dict[str, Any]:
+    """Evaluate a plan. Read-only. Returns a GuardReport dict."""
+    reasons: list[str] = []
+    statuses: list[str] = [PASS]
+    quota_rows: list[dict[str, Any]] = []
+    paid_steps: list[dict[str, Any]] = []
+    apis_needed: list[str] = []
+    budget_info: dict[str, Any] = {"status": "unknown", "budgets": []}
+    project = ""
+
+    try:
+        parsed = _as_plan(plan)
+    except Exception as exc:  # pydantic validation
+        report = GuardReport(
+            status=BLOCK,
+            reasons=[f"Plan is invalid: {exc}"],
+        )
+        return redact(report.to_dict())
+
+    project = parsed.project
+    try:
+        validate.check("project", project)
+    except ValidationError as exc:
+        report = GuardReport(status=BLOCK, reasons=[str(exc)], project=project)
+        return redact(report.to_dict())
+
+    allowed = _env_list("ALLOWED_PROJECTS")
+    if allowed:
+        bad_allowed = []
+        for item in allowed:
+            try:
+                validate.check("project", item)
+            except ValidationError:
+                bad_allowed.append(item)
+        if bad_allowed:
+            statuses.append(BLOCK)
+            reasons.append(
+                "ALLOWED_PROJECTS contains invalid project ids: " + ", ".join(bad_allowed)
+            )
+        elif project not in allowed:
+            statuses.append(BLOCK)
+            reasons.append(
+                f"Project {project} is not in ALLOWED_PROJECTS ({', '.join(allowed)})."
+            )
+
+    prefix = (os.environ.get("NAME_PREFIX") or "").strip()
+    if prefix:
+        if parsed.name_prefix and parsed.name_prefix != prefix:
+            statuses.append(BLOCK)
+            reasons.append(
+                f"Plan name_prefix {parsed.name_prefix!r} does not match NAME_PREFIX {prefix!r}."
+            )
+        for step in parsed.steps:
+            for key, value in _resource_names(step):
+                if value == "(default)":
+                    continue
+                if not value.startswith(prefix):
+                    statuses.append(BLOCK)
+                    reasons.append(
+                        f"Step {step.id} {key}={value!r} does not start with NAME_PREFIX {prefix!r}."
+                    )
+
+    if parsed.questions:
+        statuses.append(WARN)
+        reasons.append("Plan still has unanswered questions: " + "; ".join(parsed.questions))
+
+    if not parsed.create_resources:
+        reasons.append("Plan is plan-only (create_resources is false). Guard still checks safety.")
+
+    # Login
+    auth = runner.run_gcloud(
+        [
+            "auth",
+            "list",
+            "--filter=status:ACTIVE",
+            f"--project={project}",
+            "--quiet",
+            "--format=json",
+        ]
+    )
+    if not auth.ok:
+        kind = _stderr_kind(auth.stderr)
+        statuses.append(BLOCK)
+        if kind == "login":
+            reasons.append("No Google Cloud login. Run gcloud auth login and gcloud auth application-default login.")
+        else:
+            reasons.append(f"Could not read gcloud login state: {(auth.stderr or auth.stdout).strip()[:300]}")
+        return redact(
+            GuardReport(
+                status=worst_status(*statuses),
+                reasons=reasons,
+                project=project,
+            ).to_dict()
+        )
+    try:
+        accounts = _parse_json(auth.stdout) or []
+    except json.JSONDecodeError:
+        accounts = []
+    if not accounts:
+        statuses.append(BLOCK)
+        reasons.append("No Google Cloud login. Run gcloud auth login and gcloud auth application-default login.")
+        return redact(
+            GuardReport(
+                status=worst_status(*statuses),
+                reasons=reasons,
+                project=project,
+            ).to_dict()
+        )
+
+    described = _gcloud(project, ["projects", "describe", project])
+    if not described.ok:
+        kind = _stderr_kind(described.stderr)
+        statuses.append(BLOCK)
+        if kind == "login":
+            reasons.append("No Google Cloud login or credentials expired. Run gcloud auth login.")
+        elif kind == "permission":
+            reasons.append(
+                f"No permission to read project {project}. Grant the caller access to that project."
+            )
+        elif kind == "not_found":
+            reasons.append(f"Project {project} does not exist or is not visible to this login.")
+        else:
+            reasons.append(
+                f"Could not describe project {project}: {(described.stderr or described.stdout).strip()[:300]}"
+            )
+        return redact(
+            GuardReport(
+                status=worst_status(*statuses),
+                reasons=reasons,
+                project=project,
+            ).to_dict()
+        )
+
+    try:
+        project_meta = _parse_json(described.stdout) or {}
+    except json.JSONDecodeError:
+        statuses.append(BLOCK)
+        reasons.append(f"Project describe for {project} did not return JSON.")
+        return redact(
+            GuardReport(status=BLOCK, reasons=reasons, project=project).to_dict()
+        )
+
+    lifecycle = str(project_meta.get("lifecycleState") or "")
+    if lifecycle and lifecycle != "ACTIVE":
+        statuses.append(BLOCK)
+        reasons.append(f"Project {project} lifecycleState is {lifecycle}, not ACTIVE.")
+
+    project_number = str(project_meta.get("projectNumber") or "")
+
+    billing = _gcloud(project, ["billing", "projects", "describe", project])
+    billing_account = ""
+    if not billing.ok:
+        kind = _stderr_kind(billing.stderr)
+        statuses.append(BLOCK)
+        if kind == "login":
+            reasons.append("No Google Cloud login while reading billing.")
+        elif kind == "permission":
+            reasons.append(
+                f"No permission to read billing for project {project}."
+            )
+        else:
+            reasons.append(
+                f"Could not read billing for project {project}: {(billing.stderr or billing.stdout).strip()[:300]}"
+            )
+    else:
+        try:
+            billing_meta = _parse_json(billing.stdout) or {}
+        except json.JSONDecodeError:
+            billing_meta = {}
+            statuses.append(BLOCK)
+            reasons.append("Billing describe did not return JSON.")
+        if billing_meta:
+            enabled = billing_meta.get("billingEnabled")
+            billing_account = _billing_account_id(billing_meta)
+            if enabled is not True:
+                statuses.append(BLOCK)
+                reasons.append(f"Billing is not enabled on project {project}.")
+            elif not billing_account or not BILLING_ACCOUNT_RE.fullmatch(billing_account):
+                statuses.append(WARN)
+                reasons.append("Billing is on, but the billing account id could not be parsed.")
+
+    # Budget: read-only. Never create.
+    if billing_account and BILLING_ACCOUNT_RE.fullmatch(billing_account):
+        listed = _gcloud(
+            project,
+            ["billing", "budgets", "list", f"--billing-account={billing_account}"],
+        )
+        if not listed.ok:
+            statuses.append(WARN)
+            reasons.append(
+                "Could not list budgets (read-only). Spend is unknown. "
+                + (listed.stderr or listed.stdout).strip()[:200]
+            )
+            budget_info = {"status": "unknown", "budgets": [], "billing_account": billing_account}
+        else:
+            try:
+                budgets = _parse_json(listed.stdout) or []
+            except json.JSONDecodeError:
+                budgets = []
+                statuses.append(WARN)
+                reasons.append("Budget list did not return JSON. Spend is unknown.")
+            if not isinstance(budgets, list):
+                budgets = []
+            matched = [
+                b for b in budgets if isinstance(b, dict) and _budget_matches(b, project, project_number)
+            ]
+            budget_rows = []
+            if not matched:
+                statuses.append(WARN)
+                reasons.append(
+                    f"No budget covers project {project}. The guard does not create budgets."
+                )
+                budget_info = {
+                    "status": "warn",
+                    "budgets": [],
+                    "billing_account": billing_account,
+                }
+            else:
+                budget_status = PASS
+                spend_known = False
+                for budget in matched:
+                    name = str(budget.get("displayName") or budget.get("name") or "unnamed")
+                    amount = _budget_amount(budget)
+                    spent = _budget_spend(budget)
+                    row = {"name": name, "amount": amount, "spent": spent}
+                    if spent is None:
+                        row["status"] = "unknown"
+                        reasons.append(
+                            f"Budget {name} limit is {amount}; current spend is not in the Budget API list response."
+                        )
+                    else:
+                        spend_known = True
+                        if amount and amount > 0 and spent >= amount:
+                            row["status"] = "block"
+                            budget_status = BLOCK
+                            reasons.append(f"Budget {name} exceeded: {spent} / {amount}.")
+                        elif amount and amount > 0 and spent >= 0.9 * amount:
+                            row["status"] = "warn"
+                            budget_status = worst_status(budget_status, WARN)
+                            reasons.append(f"Budget {name} is near its limit: {spent} / {amount}.")
+                        else:
+                            row["status"] = "ok"
+                    budget_rows.append(row)
+                if not spend_known:
+                    budget_status = worst_status(budget_status, WARN)
+                statuses.append(budget_status)
+                budget_info = {
+                    "status": budget_status.lower() if budget_status != PASS else "ok",
+                    "budgets": budget_rows,
+                    "billing_account": billing_account,
+                }
+
+    # APIs to enable: list only. Never enable.
+    needed: list[str] = []
+    for step in parsed.steps:
+        for api in _apis_for_step(step):
+            if api not in needed:
+                needed.append(api)
+    enabled_payload = runner.run_gcloud(
+        [
+            "services",
+            "list",
+            "--enabled",
+            f"--project={project}",
+            "--quiet",
+            "--format=json",
+            "--limit=1000",
+        ]
+    )
+    if enabled_payload.ok:
+        try:
+            enabled = _enabled_services(_parse_json(enabled_payload.stdout))
+        except json.JSONDecodeError:
+            enabled = set()
+            reasons.append("Enabled-services list did not return JSON; reporting every needed API.")
+            apis_needed = list(needed)
+        else:
+            apis_needed = [api for api in needed if api not in enabled]
+    else:
+        apis_needed = list(needed)
+        reasons.append(
+            "Could not list enabled APIs; reporting every API the plan needs. The guard does not enable APIs."
+        )
+
+    # PAID steps
+    for step in parsed.steps:
+        if _is_paid(step):
+            paid_steps.append(
+                {
+                    "id": step.id,
+                    "action": step.action,
+                    "note": _paid_note(step.action),
+                    "approved": step.id in parsed.approved or step.action in parsed.approved,
+                }
+            )
+        if _is_destructive(step):
+            statuses.append(WARN)
+            reasons.append(
+                f"Step {step.id} ({step.action}) is destructive and needs explicit approval."
+            )
+    if paid_steps:
+        statuses.append(WARN)
+        reasons.append(
+            "PAID steps: "
+            + "; ".join(f"{p['id']} {p['action']}: {p['note']}" for p in paid_steps)
+        )
+
+    # Quota
+    quota_rows.extend(_check_quotas(parsed, project))
+    for row in quota_rows:
+        if row.get("status") == "block":
+            statuses.append(BLOCK)
+            reasons.append(row.get("reason") or "Quota exceeded.")
+        elif row.get("status") == "warn":
+            statuses.append(WARN)
+            reasons.append(row.get("reason") or "Quota is close to the limit.")
+        elif row.get("status") == "unknown":
+            reasons.append(row.get("reason") or "Quota is unknown.")
+
+    report = GuardReport(
+        status=worst_status(*statuses),
+        reasons=reasons,
+        apis_to_enable=apis_needed,
+        paid_steps=paid_steps,
+        quota=quota_rows,
+        budget=budget_info,
+        project=project,
+        details={"plan_hash": parsed.plan_hash(), "create_resources": parsed.create_resources},
+    )
+    return redact(report.to_dict())
+
+
+def _check_quotas(plan: Plan, project: str) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    vm_steps = [s for s in plan.steps if s.action in {"compute.create_vm", "compute_engine.create_vm"}]
+    net_steps = [s for s in plan.steps if s.action in {"vpc.create_network", "compute.create_network"}]
+    subnet_steps = [s for s in plan.steps if s.action in {"vpc.create_subnet", "compute.create_subnet"}]
+    fw_steps = [s for s in plan.steps if s.action in {"vpc.create_firewall_rule", "compute.create_firewall_rule"}]
+
+    region_cache: dict[str, dict[str, dict[str, float]] | None] = {}
+    project_quotas: dict[str, dict[str, float]] | None = None
+
+    def load_region(region: str) -> dict[str, dict[str, float]] | None:
+        if region in region_cache:
+            return region_cache[region]
+        try:
+            validate.check("location", region)
+        except ValidationError:
+            region_cache[region] = None
+            return None
+        result = _gcloud(project, ["compute", "regions", "describe", region])
+        if not result.ok:
+            region_cache[region] = None
+            return None
+        try:
+            payload = _parse_json(result.stdout) or {}
+        except json.JSONDecodeError:
+            region_cache[region] = None
+            return None
+        region_cache[region] = _quota_index(payload.get("quotas") if isinstance(payload, dict) else None)
+        return region_cache[region]
+
+    def load_project_quotas() -> dict[str, dict[str, float]] | None:
+        nonlocal project_quotas
+        if project_quotas is not None:
+            return project_quotas
+        result = _gcloud(project, ["compute", "project-info", "describe"])
+        if not result.ok:
+            return None
+        try:
+            payload = _parse_json(result.stdout) or {}
+        except json.JSONDecodeError:
+            return None
+        project_quotas = _quota_index(payload.get("quotas") if isinstance(payload, dict) else None)
+        return project_quotas
+
+    planned_by_region: dict[str, dict[str, float]] = {}
+    global_cpus = 0.0
+    for step in vm_steps:
+        region = _region_of(plan, step)
+        machine = _machine_type(step)
+        family = _family_of(machine)
+        metric = COMPUTE_CPU_METRIC_BY_FAMILY.get(family)
+        zone = _zone_of(plan, step)
+        cpus = _guest_cpus(project, machine, zone)
+        bucket = planned_by_region.setdefault(region or "unknown", {"INSTANCES": 0.0})
+        bucket["INSTANCES"] = bucket.get("INSTANCES", 0.0) + 1
+        if metric and cpus is not None:
+            bucket[metric] = bucket.get(metric, 0.0) + cpus
+            if metric == "CPUS":
+                global_cpus += cpus
+        else:
+            rows.append(
+                {
+                    "service": "compute.googleapis.com",
+                    "metric": metric or "CPUS",
+                    "location": region,
+                    "planned": cpus,
+                    "status": "unknown",
+                    "reason": (
+                        f"Cannot map CPU quota for machine type {machine} on step {step.id}."
+                    ),
+                }
+            )
+
+    for region, planned in planned_by_region.items():
+        if not region or region == "unknown":
+            rows.append(
+                {
+                    "service": "compute.googleapis.com",
+                    "metric": "INSTANCES",
+                    "location": region,
+                    "status": "unknown",
+                    "reason": "VM step has no region or zone, so regional quota cannot be read.",
+                }
+            )
+            continue
+        found = load_region(region)
+        for metric, amount in planned.items():
+            row = _quota_verdict(metric, region, amount, None if found is None else found.get(metric))
+            row["service"] = "compute.googleapis.com"
+            rows.append(row)
+
+    if global_cpus:
+        found = load_project_quotas()
+        metric = "CPUS_ALL_REGIONS"
+        if found is not None and metric in found:
+            row = _quota_verdict(metric, "global", global_cpus, found.get(metric))
+            row["service"] = "compute.googleapis.com"
+            rows.append(row)
+
+    global_needed = {
+        "NETWORKS": float(len(net_steps)),
+        "SUBNETWORKS": float(len(subnet_steps)),
+        "FIREWALLS": float(len(fw_steps)),
+    }
+    if any(global_needed.values()):
+        found = load_project_quotas()
+        for metric, amount in global_needed.items():
+            if not amount:
+                continue
+            row = _quota_verdict(metric, "global", amount, None if found is None else found.get(metric))
+            row["service"] = "compute.googleapis.com"
+            rows.append(row)
+
+    mapped_actions = {
+        "compute.create_vm",
+        "compute_engine.create_vm",
+        "vpc.create_network",
+        "compute.create_network",
+        "vpc.create_subnet",
+        "compute.create_subnet",
+        "vpc.create_firewall_rule",
+        "compute.create_firewall_rule",
+        "storage.create_bucket",
+    }
+    for step in plan.steps:
+        if step.action in mapped_actions:
+            if step.action == "storage.create_bucket":
+                rows.append(
+                    {
+                        "service": "storage.googleapis.com",
+                        "metric": "buckets",
+                        "location": "global",
+                        "planned": 1,
+                        "status": "ok",
+                        "reason": (
+                            "Cloud Storage documents no per-project bucket-count limit. "
+                            "See https://cloud.google.com/storage/quotas."
+                        ),
+                    }
+                )
+            continue
+        if step.action.split(".")[-1].startswith(("delete", "get", "list", "start", "stop")):
+            continue
+        rows.append(
+            {
+                "service": _service_of(step.action),
+                "action": step.action,
+                "status": "unknown",
+                "reason": (
+                    f"No verified live quota metric mapping for {step.action}; reporting unknown."
+                ),
+            }
+        )
+    return rows
+
+
+def _guest_cpus(project: str, machine_type: str, zone: str) -> float | None:
+    documented = {
+        "e2-micro": 2.0,
+        "e2-small": 2.0,
+        "e2-medium": 2.0,
+        "f1-micro": 1.0,
+        "g1-small": 1.0,
+    }
+    if zone:
+        try:
+            validate.check("location", zone)
+            validate.check("resource", machine_type)
+        except ValidationError:
+            return documented.get(machine_type)
+        result = _gcloud(
+            project,
+            ["compute", "machine-types", "describe", machine_type, f"--zone={zone}"],
+        )
+        if result.ok:
+            try:
+                payload = _parse_json(result.stdout) or {}
+            except json.JSONDecodeError:
+                payload = {}
+            guest = payload.get("guestCpus") if isinstance(payload, dict) else None
+            try:
+                if guest is not None:
+                    return float(guest)
+            except (TypeError, ValueError):
+                pass
+    if machine_type in documented:
+        return documented[machine_type]
+    match = re.search(r"-(?:standard|highmem|highcpu)-(\d+)$", machine_type)
+    if match:
+        return float(match.group(1))
+    return None
+
+
+def check_budget(project_id: str, billing_account_id: str = "") -> dict[str, Any]:
+    """Read-only budget check. Never creates a budget."""
+    plan = {
+        "project": project_id,
+        "create_resources": False,
+        "steps": [],
+    }
+    report = check_plan(plan)
+    if billing_account_id:
+        report.setdefault("details", {})["requested_billing_account"] = billing_account_id
+    return report
+
+
+def fetch_budget_list(billing_account_id: str, project_id: str = "") -> dict[str, Any]:
+    """Read-only list of budgets. Never creates a budget."""
+    account = billing_account_id
+    if account.startswith("billingAccounts/"):
+        account = account.split("/", 1)[1]
+    if not BILLING_ACCOUNT_RE.fullmatch(account):
+        return {"status": BLOCK, "message": f"Invalid billing account id: {billing_account_id!r}"}
+    project = project_id or (os.environ.get("GOOGLE_CLOUD_PROJECT") or "")
+    if project:
+        try:
+            validate.check("project", project)
+        except ValidationError as exc:
+            return {"status": BLOCK, "message": str(exc)}
+        result = _gcloud(project, ["billing", "budgets", "list", f"--billing-account={account}"])
+    else:
+        result = runner.run_gcloud(
+            [
+                "billing",
+                "budgets",
+                "list",
+                f"--billing-account={account}",
+                "--quiet",
+                "--format=json",
+            ]
+        )
+    if not result.ok:
+        return {
+            "status": BLOCK,
+            "message": (result.stderr or result.stdout).strip()[:300] or "Failed to list budgets.",
+        }
+    try:
+        budgets = _parse_json(result.stdout) or []
+    except json.JSONDecodeError:
+        return {"status": BLOCK, "message": "Budget list did not return JSON."}
+    out: dict[str, Any] = {}
+    if isinstance(budgets, list):
+        for budget in budgets:
+            if not isinstance(budget, dict):
+                continue
+            name = str(budget.get("displayName") or budget.get("name") or "unnamed")
+            out[name] = {
+                "amount": _budget_amount(budget),
+                "spent": _budget_spend(budget),
+            }
+    return {"status": PASS, "budgets": out}
+
+
+def check_quota(project_id: str, planned_usage: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Read-only quota check for a planned-usage map. Unmapped metrics are unknown."""
+    try:
+        validate.check("project", project_id)
+    except ValidationError as exc:
+        return {"status": BLOCK, "message": str(exc), "quota": []}
+
+    planned_usage = planned_usage or {}
+    rows: list[dict[str, Any]] = []
+    statuses = [PASS]
+    for service, region_map in planned_usage.items():
+        if not isinstance(region_map, dict):
+            rows.append(
+                {
+                    "service": service,
+                    "status": "unknown",
+                    "reason": "planned usage is not a region map",
+                }
+            )
+            continue
         for region, metrics in region_map.items():
+            if not isinstance(metrics, dict):
+                continue
+            found = None
+            if service in {"compute.googleapis.com", "compute"} and region not in {"global", ""}:
+                try:
+                    validate.check("location", str(region))
+                except ValidationError:
+                    found = None
+                else:
+                    result = _gcloud(project_id, ["compute", "regions", "describe", str(region)])
+                    if result.ok:
+                        try:
+                            payload = _parse_json(result.stdout) or {}
+                        except json.JSONDecodeError:
+                            payload = {}
+                        found = _quota_index(payload.get("quotas") if isinstance(payload, dict) else None)
+            elif service in {"compute.googleapis.com", "compute"}:
+                result = _gcloud(project_id, ["compute", "project-info", "describe"])
+                if result.ok:
+                    try:
+                        payload = _parse_json(result.stdout) or {}
+                    except json.JSONDecodeError:
+                        payload = {}
+                    found = _quota_index(payload.get("quotas") if isinstance(payload, dict) else None)
             for metric, planned in metrics.items():
-                matched = False
-                for q in quota_data:
-                    normalized_qmetric = q.get("metric", "").split("/")[-1].lower()
-                    if metric.lower() == normalized_qmetric:
-                        for limit in q.get("consumerQuotaLimits", []):
-                            for bucket in limit.get("quotaBuckets", []):
-                                is_global_quota = not bucket.get("dimensions") or "region" not in bucket["dimensions"]
-                                bucket_region = bucket.get("dimensions", {}).get("region")
-                                if bucket_region == region or is_global_quota:
-                                    limit_val = float(bucket.get("effectiveLimit", 0))
-                                    usage = float(bucket.get("usage", 0)) if "usage" in bucket else 0.0
-                                    remaining = limit_val - usage
-                                    if limit_val == -1:
-                                        details.append(f"✅ OK: No enforced quota for {metric} in {region} (limit = -1)")
-                                        status_list.append("OK")
-                                    elif planned > limit_val:
-                                        details.append(f"❌ BLOCK: {planned} > limit {limit_val} for {metric} in {region}")
-                                        status_list.append("BLOCK")
-                                        details.append(f"🔗 Option 1: {suggest_quota_increase(project_id, service, metric, region)}")
-                                        details.append(request_quota_increase(project_id, service, metric, region, planned))
-                                    elif planned > remaining:
-                                        details.append(f"⚠️ WARN: {planned} > available {remaining} for {metric} in {region}")
-                                        status_list.append("WARN")
-                                    else:
-                                        details.append(f"✅ OK: {planned} ≤ available {remaining} for {metric} in {region}")
-                                        status_list.append("OK")
-
-                                    matched = True
-                                    break  # found region match, stop inner loop
-                            if matched:
-                                break  # matched one bucket, skip to next metric
-                    if matched:
-                        break
-                if not matched:
-                    details.append(f"⚠️ WARN: No match found for {metric} in {region}")
-                    status_list.append("WARN")
-
-    overall = "BLOCK" if "BLOCK" in status_list else "WARN" if "WARN" in status_list else "OK"
+                metric_name = str(metric).upper()
+                known = {
+                    "CPUS",
+                    "INSTANCES",
+                    "N2_CPUS",
+                    "N2D_CPUS",
+                    "NETWORKS",
+                    "SUBNETWORKS",
+                    "FIREWALLS",
+                    "CPUS_ALL_REGIONS",
+                    "IN_USE_ADDRESSES",
+                    "DISKS_TOTAL_GB",
+                }
+                try:
+                    amount = float(planned)
+                except (TypeError, ValueError):
+                    rows.append(
+                        {
+                            "service": service,
+                            "metric": metric_name,
+                            "status": "unknown",
+                            "reason": f"planned value for {metric} is not a number",
+                        }
+                    )
+                    continue
+                if metric_name not in known or found is None:
+                    rows.append(
+                        {
+                            "service": service,
+                            "metric": metric_name,
+                            "location": region,
+                            "planned": amount,
+                            "status": "unknown",
+                            "reason": f"No verified live quota mapping for {service} {metric_name}.",
+                        }
+                    )
+                    continue
+                row = _quota_verdict(metric_name, str(region), amount, found.get(metric_name))
+                row["service"] = service
+                rows.append(row)
+                if row["status"] == "block":
+                    statuses.append(BLOCK)
+                elif row["status"] == "warn":
+                    statuses.append(WARN)
     return {
-        "status": overall,
-        "message": "```\n" + "\n".join(details) + "\n```"
+        "status": worst_status(*statuses),
+        "quota": rows,
+        "message": "; ".join(r.get("reason", "") for r in rows if r.get("reason")),
+    }
+
+
+def enable_service_api(project_id: str, service_name: str) -> dict[str, Any]:
+    """The guard is read-only. API enabling belongs to the worker."""
+    return {
+        "status": BLOCK,
+        "message": (
+            "The guard is read-only and does not enable APIs. "
+            f"Requested {service_name} on {project_id}. The worker enables APIs on real creates."
+        ),
+        "apis_to_enable": [service_name] if service_name else [],
     }
