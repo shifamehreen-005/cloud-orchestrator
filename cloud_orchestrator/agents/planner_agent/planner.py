@@ -9,7 +9,8 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Callable, Optional
 
-from orchestrator_core.plan import Plan, PlanStep
+from orchestrator_core import naming
+from orchestrator_core.plan import Plan, PlanStep, step_fingerprint
 from orchestrator_core.registry import Maturity, get
 from orchestrator_core.results import SECRET_KEYS, redact
 from orchestrator_core.validate import ValidationError, check
@@ -55,6 +56,30 @@ _APPROVE = re.compile(
     r"\b(i approve|we approve|approve(d)?|autorizo|apruebo|aprobado)\b",
     re.I,
 )
+_NOT_NOW = re.compile(
+    r"^\s*plan\b|\b(plan first|show me (the |a )?(plan|diagram)|cancel|never mind|"
+    r"before (you )?creat(e|ing))\b|"
+    r"\b(don't|dont|do not|not|never|no)\s+(\w+\s+){0,2}"
+    r"(create|set|build|make|provision|deploy|crear|crees)\b",
+    re.I,
+)
+_CREATE_VERB = re.compile(
+    r"\b(create|make|build|deploy|provision|launch|spin up|add|store|delete|remove|"
+    r"crea|crear|haz|despliega|agrega|añade|borra|elimina)\b",
+    re.I,
+)
+_AFFIRM = re.compile(r"^\s*(yes|yep|ok|okay|sure|go ahead|do it|proceed|sí|si|dale)\b", re.I)
+# "How do I set up X" asks for information. "Can you create X?" is a request.
+_QUESTION_START = re.compile(
+    r"^\s*(and |but |so )?(how|what|why|which|when|where|who|is|are|does|did|do i|should|"
+    r"cómo|como|qué|cuánto|cuanto|cuál|por qué|dónde)\b",
+    re.I,
+)
+_NOT_APPROVED = re.compile(
+    r"\b(not|don't|dont|never|no)\s+(\w+\s+){0,2}(approve|approved|autorizo|apruebo)\b", re.I
+)
+_APPROVE_ALL = re.compile(r"\b(all|everything|todo|todos|todas)\b", re.I)
+_APPROVE_LIMIT = re.compile(r"\b(only|except|but|not|solo|excepto|menos|pero)\b", re.I)
 _BULK = re.compile(
     r"\b(\d{2,4})\s+(buckets?|vms?|instances?|topics?|secrets?)\b",
     re.I,
@@ -84,6 +109,7 @@ class PlannerResult:
     pending_delete_offers: list[str] = field(default_factory=list)
 
     def as_tool_dict(self) -> dict[str, Any]:
+        """Tool result for the model and the chat UI. Secret params are masked."""
         payload: dict[str, Any] = {
             "reply": self.reply,
             "needs_clarification": self.needs_clarification,
@@ -108,6 +134,13 @@ class PlannerResult:
                 }
                 for s in self.plan.steps
             ]
+            hidden = tuple(
+                value
+                for s in self.plan.steps
+                for key, value in s.params.items()
+                if _is_secret_param(str(key)) and isinstance(value, str) and value
+            )
+            payload = redact(payload, hidden)
         return payload
 
 
@@ -277,6 +310,8 @@ def _known_secrets(state: Any, plan_like: Any = None) -> tuple[str, ...]:
 
 def _is_secret_param(name: str) -> bool:
     lowered = (name or "").lower()
+    if lowered.endswith(("_id", "_name")):
+        return False  # secret_id names a secret; it is not the secret.
     return lowered in _SECRET_PARAM_NAMES or "password" in lowered or "secret" in lowered
 
 
@@ -292,8 +327,21 @@ def parse_model_json(raw: str) -> dict[str, Any]:
     return data
 
 
+def _prefix_rules(prefix: str, env_project: str) -> str:
+    if not prefix:
+        return '- Leave "name_prefix" empty unless the user asked for one.'
+    example = f"{prefix}-photos" if not prefix.endswith("-") else f"{prefix}photos"
+    bucket_example = f"{prefix}-{env_project}-photos" if env_project else example
+    return f"""- Set "name_prefix" to "{prefix}".
+- Every resource name must start with "{prefix}", for example "{example}".
+- Bucket names are globally unique across all of Google Cloud, so include the
+  project id: "{bucket_example}".
+- Do not ask the user for a name prefix. It is already set."""
+
+
 def _system_prompt(user_text: str, language: str) -> str:
     env_project = os.getenv("GOOGLE_CLOUD_PROJECT") or ""
+    prefix_rules = _prefix_rules(naming.env_prefix(), env_project)
     return f"""You are the Cloud Orchestrator planner.
 Return ONLY one JSON object. No markdown. No commentary.
 Use JSON true, false, and null. Never use Python True, False, or None.
@@ -315,6 +363,9 @@ JSON shape:
   "reply": "short reply in the user's language",
   "language": "{language}"
 }}
+
+Naming:
+{prefix_rules}
 
 Rules:
 - Reply in the user's language ({language}).
@@ -407,6 +458,13 @@ def _resource_label(step: PlanStep) -> str:
         "database_id",
         "secret_id",
         "account_id",
+        "instance",
+        "service",
+        "dataset",
+        "database",
+        "repository",
+        "network",
+        "sink",
         "name",
     ):
         value = (step.params or {}).get(key)
@@ -415,40 +473,70 @@ def _resource_label(step: PlanStep) -> str:
     return step.action
 
 
-def _decide_create_resources(latest: str, conversation: str, model_flag: Any) -> bool:
-    text = f"{conversation}\n{latest}"
-    if _PLAN_ONLY.search(latest or ""):
-        return False
-    if _CREATE_NOW.search(latest or ""):
+def _statements(latest: str) -> str:
+    """The message without its information questions."""
+    sentences = re.split(r"(?<=[.!?])\s+|\n+", latest or "")
+    return " ".join(s for s in sentences if s.strip() and not _QUESTION_START.search(s))
+
+
+def _create_intent(latest: str, pending: str) -> str:
+    """What this message asks for: "explicit", "verb" (the model confirms), or "".
+
+    `pending` is the intent of a request the planner is still asking about. It
+    carries over only while the user is answering those questions.
+    """
+    if _PLAN_ONLY.search(latest or "") or _NOT_NOW.search(latest or ""):
+        return ""
+    text = _statements(latest)
+    if not text.strip():
+        return ""
+    if _CREATE_NOW.search(text):
+        return "explicit"
+    if _CREATE_VERB.search(text):
+        return pending or "verb"
+    return pending
+
+
+def _decide_create_resources(latest: str, intent: str, had_plan: bool, model_flag: Any) -> bool:
+    if intent == "explicit":
         return True
-    if _PLAN_ONLY.search(text) and not _CREATE_NOW.search(latest or ""):
-        # Original asked for a plan only, and this turn did not ask to create.
-        if not _CREATE_NOW.search(text):
-            return False
-    if isinstance(model_flag, bool):
-        # Still re-decide from the latest wording when the user was explicit.
-        if _CREATE_NOW.search(text) and not _PLAN_ONLY.search(latest or ""):
-            return True
-        return bool(model_flag) and not _PLAN_ONLY.search(text)
-    return False
+    if model_flag is not True:
+        return False
+    if intent == "verb":
+        return True
+    held = _PLAN_ONLY.search(latest or "") or _NOT_NOW.search(latest or "")
+    return had_plan and not held and bool(_AFFIRM.search(latest or ""))
 
 
-def _user_approved(latest: str, plan: Plan) -> list[str]:
-    approved = list(plan.approved or [])
+def _user_approved(latest: str, plan: Plan, shown: Any, executed: bool) -> list[str]:
+    """Step ids the user approved. The model's own "approved" list is ignored.
+
+    Only a step the user has already been shown, unchanged, can be approved.
+    An approval is used up once the plan has been sent to the worker.
+    """
+    shown = shown if isinstance(shown, dict) else {}
+    seen: dict[str, str] = {}
+    for raw in shown.get("steps") or []:
+        step = PlanStep.model_validate(raw)
+        seen[step.id] = step_fingerprint(step)
+    known = [s for s in plan.steps if seen.get(s.id) == step_fingerprint(s)]
+    if _NOT_APPROVED.search(latest or ""):
+        return []
+    earlier = set() if executed else set(shown.get("approved") or [])
+    approved = [s.id for s in known if s.id in earlier]
     if not _APPROVE.search(latest or ""):
         return approved
-    lowered = (latest or "").lower()
-    if "all" in lowered or "todo" in lowered or "everything" in lowered:
-        for step in plan.steps:
-            if step.id not in approved:
-                approved.append(step.id)
-            if step.action not in approved:
-                approved.append(step.action)
-        return approved
-    for step in plan.steps:
-        if step.id.lower() in lowered or step.action.lower() in lowered:
-            if step.id not in approved:
-                approved.append(step.id)
+    text = latest or ""
+    everything = bool(_APPROVE_ALL.search(text)) and not _APPROVE_LIMIT.search(text)
+    if re.search(r"\b(except|excepto|menos|but)\b", text, re.I):
+        return approved  # Ambiguous: ask again rather than approve the exception.
+    for step in known:
+        named = any(
+            re.search(rf"(?<![\w.-]){re.escape(name)}(?![\w-])", text, re.I)
+            for name in (step.id, step.action)
+        )
+        if (everything or named) and step.id not in approved:
+            approved.append(step.id)
     return approved
 
 
@@ -609,7 +697,7 @@ def _collect_questions(
         if _needs_approval(step) and not _is_approved(step, plan.approved)
     ]
     if pending:
-        labels = ", ".join(f"{s.id} ({s.action})" for s in pending)
+        labels = ", ".join(f"{s.id} ({s.action}: {_resource_label(s)})" for s in pending)
         questions.append(
             _t(
                 language,
@@ -628,6 +716,23 @@ def _collect_questions(
             seen.add(q)
             unique.append(q)
     return unique
+
+
+def _apply_name_prefix(plan: Plan) -> None:
+    """Force the environment NAME_PREFIX onto the plan.
+
+    The guard blocks and the worker refuses any plan whose names do not carry
+    this prefix, so the planner settles it instead of trusting the model.
+    """
+    prefix = naming.env_prefix()
+    if not prefix:
+        return
+    plan.name_prefix = prefix
+    for step in plan.steps:
+        for key, value in list((step.params or {}).items()):
+            if not naming.is_name_param(step.action, str(key)):
+                continue
+            step.params[key] = naming.apply_prefix(value, str(key), prefix)
 
 
 def _plan_from_payload(data: dict[str, Any], env_project: str) -> Plan:
@@ -765,6 +870,16 @@ def plan_turn(
         )
     )
     _state_set(state, sess.REPLY_LANGUAGE, language)
+    # Read last turn's values before this turn overwrites them.
+    shown_plan = _state_get(state, sess.CURRENT_PLAN)
+    was_executed = _state_get(state, sess.CREATE_RESOURCES) is True
+    had_plan = bool(_state_get(state, sess.PLANNED_TOOL_CALLS))
+    asked = _state_get(state, sess.NEEDS_CLARIFICATION) is True
+    intent = _create_intent(latest, str(_state_get(state, sess.PENDING_CREATE) or "") if asked else "")
+    _state_set(state, sess.PENDING_CREATE, intent)
+    # An old guard verdict must never clear a new plan.
+    _state_set(state, sess.GUARD_STATUS, "")
+    _state_set(state, sess.GUARD_PLAN_HASH, "")
     combined = merge_user_context(latest, state)
     conversation = _conversation_text(state) or latest
     secrets = _known_secrets(state)
@@ -857,6 +972,9 @@ def plan_turn(
     plan.steps, skipped_fs = _drop_unasked_firestore(plan.steps, conversation)
     plan.steps, skipped_exp = _filter_experimental(plan.steps, conversation)
     skipped = skipped_fs + skipped_exp
+    # Before the questions are collected, so the prefixed names are what gets
+    # validated and what the user sees.
+    _apply_name_prefix(plan)
 
     # Drop model region questions for Pub/Sub-only plans.
     if plan.steps and all(service_of(s.action) == "pubsub" for s in plan.steps):
@@ -866,9 +984,9 @@ def plan_turn(
             # Region is unused. Keep a user-supplied region if present, else leave empty.
             pass
 
-    plan.approved = _user_approved(latest, plan)
+    plan.approved = _user_approved(latest, plan, shown_plan, was_executed)
     plan.create_resources = _decide_create_resources(
-        latest, conversation, parsed.get("create_resources")
+        latest, intent, had_plan, parsed.get("create_resources")
     )
 
     bulk = _bulk_refusal(latest, plan.steps, language)

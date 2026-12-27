@@ -23,7 +23,7 @@ if str(_REPO_ROOT) not in sys.path:
 
 from pydantic import ValidationError
 
-from orchestrator_core import runner, validate
+from orchestrator_core import naming, runner, validate
 from orchestrator_core.plan import Plan, PlanStep, step_fingerprint
 from orchestrator_core.registry import Action, RunContext, discover, get
 from orchestrator_core.results import SECRET_KEYS, ActionResult, Status, redact
@@ -169,6 +169,15 @@ def _validate_project_and_region(plan: Plan) -> None:
         raise validate.ValidationError(
             f"name_prefix is required when NAME_PREFIX={required_prefix!r} is set"
         )
+    # Last line of defense: never act on a resource outside the prefix.
+    for step in plan.steps:
+        for key, value in step.params.items():
+            if not naming.is_name_param(step.action, str(key)) or not value:
+                continue
+            if not naming.has_prefix(value, str(key), required_prefix):
+                raise validate.ValidationError(
+                    f"step {step.id} {key}={value!r} does not start with NAME_PREFIX {required_prefix!r}"
+                )
 
 
 def topo_sort(steps: list[PlanStep]) -> list[PlanStep]:
@@ -270,6 +279,17 @@ def enable_apis(apis: list[str], project: str) -> ActionResult:
         )
     stderr = (result.stderr or result.stdout or "gcloud services enable failed").strip()[:500]
     return ActionResult("worker.enable_apis", Status.FAILED, project, stderr)
+
+
+def missing_apis(apis: list[str], project: str) -> list[str]:
+    """APIs that are not enabled yet. If the list cannot be read, return them all."""
+    listed = runner.run_gcloud(
+        ["services", "list", "--enabled", f"--project={project}", "--quiet", "--format=value(config.name)"]
+    )
+    if not listed.ok:
+        return list(apis)
+    enabled = set(listed.stdout.split())
+    return [api for api in apis if api not in enabled]
 
 
 def _parse_params(action: Action, step: PlanStep):
@@ -547,6 +567,8 @@ def execute_plan(
                 )
 
     apis_enabled: list[str] = []
+    if apis_to_enable:
+        apis_to_enable = missing_apis(apis_to_enable, parsed.project)
     if apis_to_enable:
         enable_result = enable_apis(apis_to_enable, parsed.project)
         if not enable_result.ok:

@@ -47,6 +47,8 @@ def check_session_plan(tool_context: Optional[ToolContext] = None) -> dict[str, 
         report = check_plan(plan)
     if state is not None:
         state["guard_status"] = report.get("status")
+        # Ties the verdict to this plan, so it cannot clear a later one.
+        state["guard_plan_hash"] = getter("plan_hash") if callable(getter) else None
         reasons = report.get("reasons") or []
         state["guard_message"] = "; ".join(str(item) for item in reasons)
         state["apis_to_enable"] = list(report.get("apis_to_enable") or [])

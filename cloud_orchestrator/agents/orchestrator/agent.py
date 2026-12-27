@@ -14,6 +14,7 @@ if str(_REPO_ROOT) not in sys.path:
 from google.adk.agents import BaseAgent
 from google.adk.agents.invocation_context import InvocationContext
 from google.adk.events.event import Event
+from google.genai import types
 from typing_extensions import override
 
 from cloud_orchestrator.agents.orchestrator.flow import should_run_worker, stages_after_planner
@@ -87,8 +88,11 @@ class Orchestrator(BaseAgent):
         self, ctx: InvocationContext
     ) -> AsyncGenerator[Event, None]:
         planner = self.sub_agents[0]
-        guard = self.sub_agents[1] if len(self.sub_agents) > 1 else None
-        worker = self.sub_agents[2] if len(self.sub_agents) > 2 else None
+        # By name, not position: if the guard failed to load, the worker must
+        # not take its place.
+        by_name = {agent.name: agent for agent in self.sub_agents}
+        guard = by_name.get("guard_agent_v1")
+        worker = by_name.get("worker_hub_agent")
 
         async for event in planner.run_async(ctx):
             yield event
@@ -102,6 +106,16 @@ class Orchestrator(BaseAgent):
         if worker is not None and should_run_worker(ctx.session.state):
             async for event in worker.run_async(ctx):
                 yield event
+        elif ctx.session.state.get("create_resources") is True:
+            status = ctx.session.state.get("guard_status") or "no verdict"
+            yield Event(
+                author=self.name,
+                invocation_id=ctx.invocation_id,
+                content=types.Content(
+                    role="model",
+                    parts=[types.Part(text=f"Nothing was created. Guard result: {status}.")],
+                ),
+            )
 
     @override
     async def _run_live_impl(

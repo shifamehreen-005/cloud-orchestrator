@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Callable, Mapping, Optional, Sequence
 
 
@@ -21,10 +23,43 @@ class RunResult:
 Backend = Callable[[list[str], Optional[str], float, Optional[Mapping[str, str]]], RunResult]
 
 
+# Cloud SDK launchers, relative to the SDK root.
+_SDK_SCRIPTS = {"gcloud": ("lib", "gcloud.py"), "bq": ("bin", "bootstrapping", "bq.py")}
+_CMD_UNSAFE = frozenset('&|<>^%!"')
+
+
+def _is_batch(exe: str) -> bool:
+    return exe.lower().endswith((".cmd", ".bat"))
+
+
+def _batch_free_command(exe: str, argv: list[str], env):
+    """Run a Cloud SDK .cmd launcher's Python script directly.
+
+    Windows runs .cmd files through cmd.exe even with shell=False, and cmd.exe
+    treats characters such as & in an argument as syntax. Calling the bundled
+    Python skips cmd.exe. Without it, refuse arguments cmd.exe could interpret.
+    """
+    base = dict(os.environ if env is None else env)
+    root = Path(exe).resolve().parent.parent
+    script = root.joinpath(*_SDK_SCRIPTS.get(argv[0], ("missing",)))
+    python = Path(base.get("CLOUDSDK_PYTHON") or root / "platform" / "bundledpython" / "python.exe")
+    if script.is_file() and python.is_file():
+        base.pop("PYTHONHOME", None)
+        base["CLOUDSDK_ROOT_DIR"] = str(root)
+        base["PATH"] = str(root / "bin" / "sdk") + os.pathsep + base.get("PATH", "")
+        flags = [] if base.get("CLOUDSDK_PYTHON_SITEPACKAGES") else ["-S"]
+        return [str(python), *flags, str(script), *argv[1:]], base
+    if any(ch in _CMD_UNSAFE for arg in argv[1:] for ch in arg):
+        raise ValueError("argument contains a character that is unsafe for a Windows .cmd launcher")
+    return [exe, *argv[1:]], env
+
+
 def _subprocess_backend(args, stdin, timeout, env):
     argv = list(args)
     exe = shutil.which(argv[0])
-    if exe:
+    if exe and _is_batch(exe):
+        argv, env = _batch_free_command(exe, argv, env)
+    elif exe:
         argv[0] = exe
     proc = subprocess.run(
         argv,

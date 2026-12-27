@@ -1,5 +1,10 @@
 """Worker hub agent: the only agent that mutates Google Cloud."""
-from __future__ import annotations
+
+# Do not postpone annotations here. On the Vertex variant ADK 1.2.1 reads the
+# return annotation, and for a tool that takes tool_context it first rebuilds
+# the function without __annotations__. A string annotation then fails with
+# KeyError: 'return' at request time, which only shows up in a live run.
+# See cloud_orchestrator/agents/orchestrator/tests/test_tool_declarations.py.
 
 import os
 from typing import Any, Optional
@@ -8,34 +13,13 @@ from google.adk.agents import Agent
 from google.adk.tools import FunctionTool
 from google.adk.tools.tool_context import ToolContext
 
+from cloud_orchestrator.agents.orchestrator_gate import guard_cleared
+
 from .execute_plan import execute_plan, format_worker_reply
 
 
 def _model_name() -> str:
     return os.getenv("MODEL") or "gemini-3.5-flash-lite"
-
-
-def execute_plan_tool(
-    plan_json: str,
-    approved: Optional[list[str]] = None,
-    dry_run: bool = False,
-) -> dict[str, Any]:
-    """Execute a Plan JSON object through the plugin registry.
-
-    Args:
-        plan_json: A JSON object matching orchestrator_core.plan.Plan.
-        approved: Step IDs or action names the user explicitly approved.
-        dry_run: If true, validate and report without running gcloud.
-
-    Returns:
-        A redacted summary with per-step statuses and counts. Secret values
-        are never included.
-    """
-    summary = execute_plan(plan_json, approved=approved, dry_run=dry_run)
-    reply = format_worker_reply(summary)
-    summary = dict(summary)
-    summary["reply"] = reply
-    return summary
 
 
 def _created_from_summary(summary: dict[str, Any]) -> list[dict[str, Any]]:
@@ -64,6 +48,15 @@ def execute_session_plan(tool_context: Optional[ToolContext] = None) -> dict[str
             "success": False,
             "executed": False,
             "error": "No planned_plan is on the session.",
+            "results": [],
+        }
+        summary["reply"] = format_worker_reply(summary)
+        return summary
+    if getter("create_resources") is True and not guard_cleared(state):
+        summary = {
+            "success": False,
+            "executed": False,
+            "error": "The guard has not cleared this exact plan.",
             "results": [],
         }
         summary["reply"] = format_worker_reply(summary)
@@ -106,7 +99,7 @@ Rules:
    success is false.
 6. A dry run or create_resources=false plan must be described as not executed.
 """,
-        tools=[FunctionTool(execute_session_plan), FunctionTool(execute_plan_tool)],
+        tools=[FunctionTool(execute_session_plan)],
     )
 
 

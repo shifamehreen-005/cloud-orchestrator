@@ -15,6 +15,7 @@ PLANNED_PROJECT_ID = "planned_project_id"
 CREATE_RESOURCES = "create_resources"
 APPROVED = "approved"
 PLAN_HASH = "plan_hash"
+PENDING_CREATE = "pending_create"
 DIAGRAM_MERMAID = "diagram_mermaid"
 REPLY_LANGUAGE = "reply_language"
 PLANNER_REPLY = "planner_reply"
@@ -29,6 +30,7 @@ WORKER_SUMMARY = "worker_summary"
 # Written by the guard. Planner and orchestrator read them.
 GUARD_STATUS = "guard_status"
 GUARD_MESSAGE = "guard_message"
+GUARD_PLAN_HASH = "guard_plan_hash"
 
 PLANNER_KEYS = (
     ORIGINAL_USER_REQUEST,
@@ -43,6 +45,7 @@ PLANNER_KEYS = (
     CREATE_RESOURCES,
     APPROVED,
     PLAN_HASH,
+    PENDING_CREATE,
     DIAGRAM_MERMAID,
     REPLY_LANGUAGE,
     PLANNER_REPLY,

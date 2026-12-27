@@ -158,7 +158,10 @@ def _unregister_fakes() -> None:
 
 
 @pytest.fixture(autouse=True)
-def _clean_registry():
+def _clean_registry(monkeypatch):
+    monkeypatch.delenv("NAME_PREFIX", raising=False)
+    monkeypatch.delenv("ALLOWED_PROJECTS", raising=False)
+    monkeypatch.delenv("DRY_RUN", raising=False)
     reset_execution_state()
     _unregister_fakes()
     _register_fakes()
@@ -228,7 +231,8 @@ def test_depends_on_order_not_list_order():
     assert CALLS == [f"create:a:{PROJECT}", "read:b"]
     assert summary["success"] is True
     assert fr.commands == [
-        ["gcloud", "services", "enable", "example.googleapis.com", f"--project={PROJECT}", "--quiet"]
+        ["gcloud", "services", "list", "--enabled", f"--project={PROJECT}", "--quiet", "--format=value(config.name)"],
+        ["gcloud", "services", "enable", "example.googleapis.com", f"--project={PROJECT}", "--quiet"],
     ]
 
 
@@ -340,7 +344,8 @@ def test_same_hash_returns_earlier_results():
     assert second["note"].startswith("plan_hash unchanged")
     assert second["results"][0]["status"] == Status.CREATED.value
     assert CALLS == [f"create:alpha:{PROJECT}"]
-    assert len(fr.commands) == 1
+    # One services list and one enable, both from the first run.
+    assert len(fr.commands) == 2
 
 
 def test_same_hash_after_dry_run_then_create_runs():
@@ -569,6 +574,7 @@ def test_agent_instructions_are_honest():
     text = (Path(__file__).resolve().parent.parent / "agent.py").read_text()
     assert "Never repeat secret values" in text
     assert "will proceed" in text
-    assert "execute_plan_tool" in text
+    # A tool that takes a plan from the model would bypass planner and guard.
+    assert "execute_plan_tool" not in text
     assert "create_dashboard" not in text
     assert "run_psql_query" not in text

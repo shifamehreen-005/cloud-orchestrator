@@ -33,11 +33,10 @@ def build_tool_plan(prompt: str, tool_context: Optional[ToolContext] = None) -> 
 
 @FunctionTool
 def visualize_tool_plan(
-    tool_calls: Optional[list] = None,
     tool_context: Optional[ToolContext] = None,
 ) -> dict[str, Any]:
     """Return an inline Mermaid diagram. Never creates a -dag-images bucket."""
-    steps = tool_calls
-    if not steps and tool_context is not None:
+    steps = []
+    if tool_context is not None:
         steps = list(tool_context.state.get("planned_tool_calls") or [])
-    return visualize_plan(steps or [], state=_state(tool_context))
+    return visualize_plan(steps, state=_state(tool_context))
