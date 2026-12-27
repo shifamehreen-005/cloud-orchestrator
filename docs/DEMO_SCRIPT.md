@@ -16,7 +16,7 @@ python -m orchestrator_core.server
 3. Open [http://127.0.0.1:8080](http://127.0.0.1:8080). Leave the server terminal visible so the emoji-tagged logs show beside the page.
 4. Optional: `LOG_STYLE=plain` if the recording setup drops emojis.
 
-Until U2 and U4 are merged, `adk web cloud_orchestrator/agents` is the fallback chat, and the terminal will not yet print the Swarm 2 log lines.
+`adk web cloud_orchestrator/agents` remains available as the developer chat if you are not recording the web app.
 
 <!-- screenshot: split screen ready to record — empty web app on the left or top, idle terminal on the other side. Capture a real frame. Do not invent an image. -->
 

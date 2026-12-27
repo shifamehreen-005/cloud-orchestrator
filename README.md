@@ -57,15 +57,15 @@ On Windows, activate with `.venv\Scripts\activate`, then run `python scripts/set
 
 Open [http://127.0.0.1:8080](http://127.0.0.1:8080). Describe what you want. Plan-only is the default until you ask it to create resources. Paid or destructive steps need explicit approval.
 
-`python -m orchestrator_core.server` is the Swarm 2 web app (`orchestrator_core/server.py` and `web/`). Those files land when the U2 branch is merged into `swarm2/base`. Until that merge, start the developer UI instead:
+`python -m orchestrator_core.server` is the local web app (`orchestrator_core/server.py` and `web/`). Keep `adk web` for inspecting agents:
 
 ```bash
 adk web cloud_orchestrator/agents
 ```
 
-Chat through the `orchestrator` agent. After the web app is merged, keep `adk web` for inspecting agents. The two servers use different default ports (`8080` and `8000`).
+Chat through the `orchestrator` agent. The two servers use different default ports (`8080` and `8000`).
 
-Developer terminal logs (`LOG_STYLE=pretty|plain|json`) land with the U4 branch. Run the web app in one pane and watch the server terminal in another.
+Developer terminal logs use `LOG_STYLE=pretty|plain|json`. Run the web app in one pane and watch the server terminal in another.
 
 <!-- screenshot: web app empty state at http://127.0.0.1:8080 — chat on the left, Progress / Diagram / Results / Cleanup on the right. Capture a real screenshot after Swarm 2 merge. Do not invent an image. -->
 
@@ -111,7 +111,7 @@ This table is generated from the registry:
 python scripts/gen_service_table.py --write
 ```
 
-The table below is generated from the plugins on `swarm2/base`. GKE, Vertex AI, Dataflow, Dataproc, and Cloud Deploy land with Swarm 2 branches `swarm2/x1` and `swarm2/x2`. Those plugins are **experimental** and **PAID**. They are missing from this checkout, so they are not in the generated table. After those branches merge, the integrator should run `python scripts/gen_service_table.py --write` again.
+The table below is generated from the plugins on this checkout. GKE, Vertex AI, Dataflow, Dataproc, and Cloud Deploy are **experimental** and **PAID**.
 
 <!-- service-table:start -->
 | Action | Summary | Cost | Maturity | Needs approval | Docs |
@@ -124,6 +124,10 @@ The table below is generated from the plugins on `swarm2/base`. GKE, Vertex AI, 
 | `bigquery.delete_dataset` | Delete a BigQuery dataset; set recursive=true to also delete its tables | low | offline_tested | yes | [docs](https://cloud.google.com/bigquery/docs/reference/bq-cli-reference) [docs](https://cloud.google.com/bigquery/docs/managing-datasets) |
 | `bigquery.export_table_gcs` | Export a BigQuery table to a Cloud Storage URI | low | offline_tested | no | [docs](https://cloud.google.com/bigquery/docs/reference/bq-cli-reference) [docs](https://cloud.google.com/bigquery/docs/exporting-data) |
 | `bigquery.insert_json` | Insert JSON rows into a BigQuery table through bq insert stdin (testing-sized batches) | low | offline_tested | no | [docs](https://cloud.google.com/bigquery/docs/reference/bq-cli-reference) [docs](https://cloud.google.com/bigquery/docs/streaming-data-into-bigquery) |
+| `cloud_deploy.create_pipeline` | Create a Cloud Deploy delivery pipeline. Not supported yet: returns NOT_SUPPORTED. Create the pipeline outside this tool, then promote or roll back releases on that existing pipeline. | paid | experimental | yes | [docs](https://cloud.google.com/deploy/docs/create-pipeline) |
+| `cloud_deploy.list_pipelines` | List existing Cloud Deploy delivery pipelines in a region. Use this before promote release or rollback. Does not create pipelines. | paid | experimental | yes | [docs](https://cloud.google.com/sdk/gcloud/reference/deploy/delivery-pipelines/list) |
+| `cloud_deploy.promote_release` | Promote an existing Cloud Deploy release to the next target or to to_target. The delivery pipeline must already exist. PAID because the rolled-out workload can bill. | paid | experimental | yes | [docs](https://cloud.google.com/sdk/gcloud/reference/deploy/releases/promote) [docs](https://cloud.google.com/sdk/gcloud/reference/deploy/delivery-pipelines/describe) [docs](https://cloud.google.com/sdk/gcloud/reference/deploy/releases/describe) [docs](https://cloud.google.com/sdk/gcloud/reference/deploy/rollouts/list) |
+| `cloud_deploy.rollback` | Roll back a Cloud Deploy target on an existing delivery pipeline. Destructive. Uses gcloud deploy targets rollback. | paid | experimental | yes | [docs](https://cloud.google.com/sdk/gcloud/reference/deploy/targets/rollback) [docs](https://cloud.google.com/sdk/gcloud/reference/deploy/delivery-pipelines/describe) |
 | `cloud_run.delete_service` | Delete a Cloud Run service | low | offline_tested | yes | [docs](https://cloud.google.com/sdk/gcloud/reference/run/services/delete) [docs](https://cloud.google.com/run/docs/managing/services) |
 | `cloud_run.deploy_service` | Deploy a Cloud Run service from a container image (private by default) | low | offline_tested | no | [docs](https://cloud.google.com/sdk/gcloud/reference/run/deploy) [docs](https://cloud.google.com/run/docs/deploying) |
 | `cloud_run.get_url` | Read the HTTPS URL of a Cloud Run service | free | offline_tested | no | [docs](https://cloud.google.com/sdk/gcloud/reference/run/services/describe) |
@@ -140,11 +144,20 @@ The table below is generated from the plugins on `swarm2/base`. GKE, Vertex AI, 
 | `compute.snapshot_disk` | Snapshot a VM boot disk | paid | offline_tested | yes | [docs](https://cloud.google.com/sdk/gcloud/reference/compute/instances/describe) [docs](https://cloud.google.com/sdk/gcloud/reference/compute/disks/snapshot) [docs](https://cloud.google.com/sdk/gcloud/reference/compute/snapshots/describe) |
 | `compute.start_vm` | Start a stopped Compute Engine VM | paid | offline_tested | yes | [docs](https://cloud.google.com/sdk/gcloud/reference/compute/instances/start) [docs](https://cloud.google.com/sdk/gcloud/reference/compute/instances/describe) |
 | `compute.stop_vm` | Stop a running Compute Engine VM | paid | offline_tested | yes | [docs](https://cloud.google.com/sdk/gcloud/reference/compute/instances/stop) [docs](https://cloud.google.com/sdk/gcloud/reference/compute/instances/describe) |
+| `dataflow.cancel_job` | Cancel a running Dataflow job by job ID or job name. Stops a paid data pipeline. Destructive. | paid | experimental | yes | [docs](https://cloud.google.com/sdk/gcloud/reference/dataflow/jobs/cancel) [docs](https://cloud.google.com/sdk/gcloud/reference/dataflow/jobs/describe) [docs](https://cloud.google.com/sdk/gcloud/reference/dataflow/jobs/list) |
+| `dataflow.launch_flex_template` | Launch a Google-provided Dataflow Flex template for a data pipeline (Pub/Sub to BigQuery, GCS to BigQuery, and other provided templates). PAID: workers bill while the job runs. Experimental; name Dataflow to use it. | paid | experimental | yes | [docs](https://cloud.google.com/sdk/gcloud/reference/dataflow/flex-template/run) [docs](https://cloud.google.com/dataflow/docs/guides/templates/provided-templates) |
+| `dataflow.list_jobs` | List Dataflow jobs for a data pipeline in this project and region. Read-only, still marked PAID because Dataflow is a paid service. | paid | experimental | yes | [docs](https://cloud.google.com/sdk/gcloud/reference/dataflow/jobs/list) |
+| `dataproc.delete_dataproc_cluster` | Delete an existing Dataproc cluster. Does not create clusters. PAID/destructive; use this to stop cluster billing. | paid | experimental | yes | [docs](https://cloud.google.com/sdk/gcloud/reference/dataproc/clusters/delete) [docs](https://cloud.google.com/sdk/gcloud/reference/dataproc/clusters/describe) |
+| `dataproc.submit_pyspark_batch` | Submit a Dataproc Serverless PySpark batch (Spark batch job) from a gs:// .py file. No cluster to manage. PAID while the batch runs. Experimental; name Dataproc or Spark batch to use it. | paid | experimental | yes | [docs](https://cloud.google.com/sdk/gcloud/reference/dataproc/batches/submit/pyspark) [docs](https://cloud.google.com/dataproc-serverless/docs/guides/spark) [docs](https://cloud.google.com/sdk/gcloud/reference/dataproc/batches/describe) |
 | `firestore.create_db` | Create a Firestore Native database; (default) and multi-region IDs such as nam5 are allowed | low | offline_tested | no | [docs](https://cloud.google.com/sdk/gcloud/reference/firestore/databases/create) [docs](https://cloud.google.com/firestore/docs/manage-databases) [docs](https://cloud.google.com/firestore/docs/locations) |
 | `firestore.delete_db` | Delete a Firestore database, including (default) when delete protection is off | free | offline_tested | yes | [docs](https://cloud.google.com/sdk/gcloud/reference/firestore/databases/delete) [docs](https://cloud.google.com/firestore/docs/manage-databases) |
 | `firestore.export_gcs` | Export Firestore documents to a Cloud Storage bucket | low | offline_tested | no | [docs](https://cloud.google.com/sdk/gcloud/reference/firestore/export) [docs](https://cloud.google.com/firestore/docs/manage-data/export-import) |
 | `firestore.seed_docs` | Write documents with explicit IDs into a Firestore collection (idempotent set) | low | offline_tested | no | [docs](https://cloud.google.com/python/docs/reference/firestore/latest/google.cloud.firestore_v1.client.Client) [docs](https://cloud.google.com/firestore/docs/manage-data/add-data) [docs](https://firebase.google.com/docs/firestore/quotas) |
 | `firestore.set_ttl` | Enable a TTL policy on one collection-group field | low | offline_tested | no | [docs](https://cloud.google.com/sdk/gcloud/reference/firestore/fields/ttls/update) [docs](https://cloud.google.com/firestore/docs/ttl) |
+| `gke.create_autopilot_cluster` | Create a GKE Autopilot cluster to run a container cluster on Google Kubernetes Engine. PAID: clusters bill while they exist. Needs approval. Experimental. | paid | experimental | yes | [docs](https://cloud.google.com/sdk/gcloud/reference/container/clusters/create-auto) [docs](https://cloud.google.com/sdk/gcloud/reference/container/clusters/describe) |
+| `gke.delete_cluster` | Delete a GKE cluster. Destructive and PAID. Needs approval. Experimental. | paid | experimental | yes | [docs](https://cloud.google.com/sdk/gcloud/reference/container/clusters/delete) [docs](https://cloud.google.com/sdk/gcloud/reference/container/clusters/describe) |
+| `gke.helm_install` | Install a Helm chart onto a GKE cluster. Release name is separate from the chart. Supports oci:// charts and HTTPS repo charts. PAID. Needs approval. Experimental. | paid | experimental | yes | [docs](https://helm.sh/docs/helm/helm_upgrade/) [docs](https://cloud.google.com/sdk/gcloud/reference/container/clusters/get-credentials) [docs](https://helm.sh/docs/intro/install/) |
+| `gke.scale_deployment` | Scale a Kubernetes Deployment on a GKE cluster to a replica count (0-10). PAID. Needs approval. Experimental. | paid | experimental | yes | [docs](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_scale/) [docs](https://cloud.google.com/sdk/gcloud/reference/container/clusters/get-credentials) |
 | `iam.create_sa` | Create a service account in the project | free | offline_tested | no | [docs](https://cloud.google.com/sdk/gcloud/reference/iam/service-accounts/create) [docs](https://cloud.google.com/sdk/gcloud/reference/iam/service-accounts/list) [docs](https://cloud.google.com/iam/docs/service-accounts-create) |
 | `iam.delete_sa` | Delete a service account from the project | free | offline_tested | yes | [docs](https://cloud.google.com/sdk/gcloud/reference/iam/service-accounts/delete) [docs](https://cloud.google.com/sdk/gcloud/reference/iam/service-accounts/list) |
 | `iam.grant_resource_role` | Grant an IAM role on a bucket, Pub/Sub topic, or secret | free | offline_tested | no | [docs](https://cloud.google.com/sdk/gcloud/reference/storage/buckets/add-iam-policy-binding) [docs](https://cloud.google.com/sdk/gcloud/reference/storage/buckets/get-iam-policy) [docs](https://cloud.google.com/sdk/gcloud/reference/pubsub/topics/add-iam-policy-binding) [docs](https://cloud.google.com/sdk/gcloud/reference/pubsub/topics/get-iam-policy) [docs](https://cloud.google.com/sdk/gcloud/reference/secrets/add-iam-policy-binding) [docs](https://cloud.google.com/sdk/gcloud/reference/secrets/get-iam-policy) |
@@ -170,6 +183,10 @@ The table below is generated from the plugins on `swarm2/base`. GKE, Vertex AI, 
 | `storage.set_lifecycle_rule` | Set lifecycle rules that delete aged objects or extra noncurrent versions | free | offline_tested | no | [docs](https://cloud.google.com/sdk/gcloud/reference/storage/buckets/update) [docs](https://cloud.google.com/sdk/gcloud/reference/storage/buckets/describe) [docs](https://cloud.google.com/storage/docs/lifecycle) |
 | `storage.set_public_read` | Make bucket objects publicly readable (requires approval) | free | offline_tested | yes | [docs](https://cloud.google.com/sdk/gcloud/reference/storage/buckets/update) [docs](https://cloud.google.com/sdk/gcloud/reference/storage/buckets/add-iam-policy-binding) [docs](https://cloud.google.com/sdk/gcloud/reference/storage/buckets/get-iam-policy) [docs](https://cloud.google.com/storage/docs/access-control/making-data-public) [docs](https://cloud.google.com/storage/docs/public-access-prevention) |
 | `storage.upload_blob` | Upload a local file to a Cloud Storage bucket | free | offline_tested | no | [docs](https://cloud.google.com/sdk/gcloud/reference/storage/cp) [docs](https://cloud.google.com/sdk/gcloud/reference/storage/objects/describe) [docs](https://cloud.google.com/storage/docs/naming-objects) |
+| `vertex.batch_predict` | Run Vertex AI batch prediction to score a dataset and write predictions to Cloud Storage. PAID. Needs approval. Experimental. Uses the Vertex Python client because GA gcloud has no ai batch-prediction-jobs command. | paid | experimental | yes | [docs](https://cloud.google.com/vertex-ai/docs/predictions/get-batch-predictions) [docs](https://cloud.google.com/sdk/gcloud/reference/ai/models/list) |
+| `vertex.delete_endpoint` | Undeploy models and delete a Vertex AI endpoint. Destructive and PAID. Needs approval. Experimental. | paid | experimental | yes | [docs](https://cloud.google.com/sdk/gcloud/reference/ai/endpoints/describe) [docs](https://cloud.google.com/sdk/gcloud/reference/ai/endpoints/undeploy-model) [docs](https://cloud.google.com/sdk/gcloud/reference/ai/endpoints/delete) [docs](https://cloud.google.com/sdk/gcloud/reference/ai/endpoints/list) |
+| `vertex.deploy_endpoint` | Serve predictions from a Vertex AI endpoint: upload a model if needed, create the endpoint, and deploy with one replica. PAID: endpoints bill while deployed. Needs approval. Experimental. | paid | experimental | yes | [docs](https://cloud.google.com/sdk/gcloud/reference/ai/models/upload) [docs](https://cloud.google.com/sdk/gcloud/reference/ai/endpoints/create) [docs](https://cloud.google.com/sdk/gcloud/reference/ai/endpoints/deploy-model) [docs](https://cloud.google.com/sdk/gcloud/reference/ai/endpoints/describe) [docs](https://cloud.google.com/vertex-ai/docs/predictions/pre-built-containers) |
+| `vertex.train_custom` | Train a model with a Vertex AI custom job. PAID: training bills while the job runs. Needs approval. Experimental. Pass a custom container_image_uri, or python_package_uris with python_module and executor_image_uri. Does not use python_package_uri. | paid | experimental | yes | [docs](https://cloud.google.com/sdk/gcloud/reference/ai/custom-jobs/create) [docs](https://cloud.google.com/sdk/gcloud/reference/ai/custom-jobs/list) [docs](https://cloud.google.com/vertex-ai/docs/training/pre-built-containers) |
 | `vpc.create_firewall_rule` | Create a VPC firewall rule; SSH from 0.0.0.0/0 or ::/0 is refused | free | offline_tested | no | [docs](https://cloud.google.com/sdk/gcloud/reference/compute/firewall-rules/create) |
 | `vpc.create_network` | Create a VPC network (custom subnet mode by default) | free | offline_tested | no | [docs](https://cloud.google.com/sdk/gcloud/reference/compute/networks/create) [docs](https://cloud.google.com/vpc/docs/vpc) |
 | `vpc.create_serverless_connector` | Create a Serverless VPC Access connector (PAID; smallest e2-micro size) | paid | offline_tested | yes | [docs](https://cloud.google.com/sdk/gcloud/reference/compute/networks/vpc-access/connectors/create) [docs](https://cloud.google.com/vpc/docs/configure-serverless-vpc-access) |
@@ -182,20 +199,20 @@ The table below is generated from the plugins on `swarm2/base`. GKE, Vertex AI, 
 
 These services are out of the default path. The planner offers an experimental action only when you name that service. Every action below is `experimental` and `PAID`, and needs explicit approval. Writing the plugins costs $0. Live use bills your project. None of these are `stable`.
 
-| Service | Lands with | Cost | Maturity | Notes |
-| --- | --- | --- | --- | --- |
-| GKE | `swarm2/x1` | paid | experimental | Autopilot clusters, Helm, scale, delete. Clusters bill while they exist. |
-| Vertex AI | `swarm2/x1` | paid | experimental | Custom training, endpoints, batch predict, delete endpoint. |
-| Dataflow | `swarm2/x2` | paid | experimental | Google-provided Flex templates only. Custom templates are `not_supported`. |
-| Dataproc | `swarm2/x2` | paid | experimental | Serverless PySpark submit; cluster delete. Local `.py` paths are `not_supported`. |
-| Cloud Deploy | `swarm2/x2` | paid | experimental | List, promote, rollback on an existing pipeline. Creating a pipeline is `not_supported`. |
+| Service | Cost | Maturity | Notes |
+| --- | --- | --- | --- |
+| GKE | paid | experimental | Autopilot clusters, Helm, scale, delete. Clusters bill while they exist. |
+| Vertex AI | paid | experimental | Custom training, endpoints, batch predict, delete endpoint. |
+| Dataflow | paid | experimental | Google-provided Flex templates only. Custom templates are `not_supported`. |
+| Dataproc | paid | experimental | Serverless PySpark submit; cluster delete. Local `.py` paths are `not_supported`. |
+| Cloud Deploy | paid | experimental | List, promote, rollback on an existing pipeline. Creating a pipeline is `not_supported`. |
 
 ## Limits
 
 - It runs against one Google Cloud project at a time, using your login.
 - Plan-only does not create the backend. Creation is a separate, approved step.
-- Experimental services such as GKE, Vertex training, Dataflow, Dataproc, and Cloud Deploy are out of the default path. They are experimental and paid, and they land with Swarm 2.
-- The web app, conversation cards, interactive diagram, and terminal logs land with Swarm 2 branches U1–U4. This docs branch describes that experience; it does not copy those branches.
+- Experimental services such as GKE, Vertex training, Dataflow, Dataproc, and Cloud Deploy are out of the default path. They are experimental and paid.
+- The web app, conversation cards, interactive diagram, and terminal logs are part of this checkout.
 - Live pass rates: <!-- fill after live eval -->
 - Live resource checks from the last eval: <!-- fill after live eval -->
 

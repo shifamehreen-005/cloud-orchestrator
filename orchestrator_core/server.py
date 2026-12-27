@@ -545,6 +545,13 @@ def create_app(
     except Exception:
         logger.info("service discovery skipped")
 
+    try:
+        from orchestrator_core.devlog import install
+
+        install()
+    except Exception:
+        logger.info("developer terminal logs were not installed")
+
     hub = EventHub()
     chat = backend if backend is not None else AdkChatBackend()
     state = AppState(chat, hub)

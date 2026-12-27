@@ -53,7 +53,7 @@ Details are in [docs/TESTING.md](docs/TESTING.md). No action was promoted to `st
 
 ## Swarm 2 (unreleased)
 
-Swarm 2 adds one front door, a results experience, a live diagram, developer terminal logs, and Tier 3 service plugins. These items land on parallel branches and are merged later into `swarm2/base`. This docs branch does not copy that code.
+Swarm 2 adds one front door, a results experience, a live diagram, developer terminal logs, and Tier 3 service plugins. These items are merged into `swarm2/base`.
 
 Nothing in Swarm 2 is labeled `stable`. Offline work stays `offline_tested` or `experimental` until a live eval in a real project promotes an action.
 
@@ -70,4 +70,4 @@ Nothing in Swarm 2 is labeled `stable`. Offline work stays `offline_tested` or `
 
 GKE, Vertex AI, Dataflow, Dataproc, and Cloud Deploy stay off the default path. The planner offers those experimental actions only when the user names the service. Writing the plugins costs $0. Live use bills the user's project.
 
-The README services table on this branch is generated from the plugins on `swarm2/base`. After X1 and X2 merge, regenerate it with `python scripts/gen_service_table.py --write`.
+The README services table is generated from the plugins on this checkout, including the experimental paid Swarm 2 services. Regenerate it with `python scripts/gen_service_table.py --write`.

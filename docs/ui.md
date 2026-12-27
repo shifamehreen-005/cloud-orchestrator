@@ -27,7 +27,7 @@ The first screen says what to type and offers three example prompts. After you s
 | Tab | What it shows |
 | --- | --- |
 | Progress | Live timeline of planner, guard, and worker events from the event bus. |
-| Diagram | Interactive diagram when `web/dag/` is installed (`/dag-ui/`, which reads `GET /dag`). Until then, planner Mermaid text if a plan exists, otherwise an empty state. |
+| Diagram | Interactive diagram from `web/dag/` (`/dag-ui/`, which reads `GET /dag`). If no plan exists yet, the tab shows an empty state. |
 | Results | One card per resource: name, purpose, status, cost badge, console link, copy buttons. |
 | Cleanup | `python scripts/cleanup.py --prefix <prefix>` once a plan has a name prefix. The script asks before it deletes. |
 

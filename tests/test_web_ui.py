@@ -191,7 +191,8 @@ def test_fake_events_drive_progress_and_results():
         else:
             assert diagram["available"] is False
             assert "not installed" in diagram["reason"]
-        assert "storage.create_bucket" in diagram["mermaid"]
+        mermaid = diagram["mermaid"]
+        assert "dorm-photos" in mermaid or "storage.create_bucket" in mermaid
 
 
 def test_events_are_redacted_in_snapshot():

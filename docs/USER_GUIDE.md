@@ -2,7 +2,7 @@
 
 This guide is for someone running Cloud Orchestrator on their own machine, against their own Google Cloud project. It describes the Swarm 2 experience after the parallel branches are merged: one chat voice, a local web app, a live diagram, and developer terminal logs.
 
-On a checkout of `swarm2/base` alone, some of those pieces are still on sibling branches. The web app command is `python -m orchestrator_core.server` (U2). Conversation cards come from U1. The diagram comes from U3. Terminal logs come from U4. GKE, Vertex AI, Dataflow, Dataproc, and Cloud Deploy come from X1 and X2.
+The web app command is `python -m orchestrator_core.server`. Conversation cards, the diagram, and terminal logs are included. GKE, Vertex AI, Dataflow, Dataproc, and Cloud Deploy are experimental paid plugins.
 
 No live eval numbers are claimed here. Live figures stay `<!-- fill after live eval -->` until you have your own `evals/results/` file.
 
@@ -20,7 +20,7 @@ python -m orchestrator_core.server
 Optional developer surfaces:
 
 - `adk web cloud_orchestrator/agents` — raw ADK session view at [http://127.0.0.1:8000](http://127.0.0.1:8000). Chat through the `orchestrator` agent.
-- The terminal that started the web app — developer logs from the event bus, once U4 is merged. Set `LOG_STYLE=plain` if your terminal has no emojis, or `LOG_STYLE=json` for machine-readable lines.
+- The terminal that started the web app — developer logs from the event bus. Set `LOG_STYLE=plain` if your terminal has no emojis, or `LOG_STYLE=json` for machine-readable lines.
 
 This is not a public hosted app. Each person uses their own login (Application Default Credentials). Do not paste real passwords into screenshots.
 
@@ -134,7 +134,7 @@ Writing and offline-testing this repo costs $0. Live use bills **your** Google C
 | Registry cost `free` | The action is not gated as paid. Google Cloud can still bill stored data, operations, or network use. |
 | Registry cost `low` | Small ongoing or per-use charges. Examples on this tree: BigQuery, Cloud Run, Firestore, Secret Manager, Artifact Registry repos. |
 | Registry cost `paid` | Needs explicit approval. On this tree: Cloud SQL, Compute Engine VMs, Cloud Build image builds, Serverless VPC Access connectors. |
-| Swarm 2 Tier 3 | GKE, Vertex AI, Dataflow, Dataproc, and Cloud Deploy are **experimental** and **PAID**. They land with Swarm 2. Do not run them on the default live eval. If you try them, use `--include-paid` only in a project you own, then clean up immediately. |
+| Swarm 2 Tier 3 | GKE, Vertex AI, Dataflow, Dataproc, and Cloud Deploy are **experimental** and **PAID**. Do not run them on the default live eval. If you try them, use `--include-paid` only in a project you own, then clean up immediately. |
 
 Before the first live create:
 
@@ -150,7 +150,7 @@ Live pass rates: <!-- fill after live eval -->
 
 ## Terminal logs (split screen)
 
-For a demo or a debug session, put the web app in one pane and the server terminal in the other. After U4 is merged, the terminal prints lines like:
+For a demo or a debug session, put the web app in one pane and the server terminal in the other. The terminal prints lines like:
 
 ```text
 14:02:11 🧠 planner   │ asking for region and password (2 questions)

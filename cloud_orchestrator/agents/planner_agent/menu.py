@@ -28,11 +28,12 @@ _SERVICE_ALIASES: dict[str, tuple[str, ...]] = {
     "cloudbuild": ("cloud build", "cloudbuild"),
     "logging": ("cloud logging", "logging sink"),
     "vpc": ("vpc", "virtual private cloud"),
-    "gke": ("gke", "kubernetes", "autopilot"),
-    "vertex": ("vertex", "vertex ai"),
-    "dataflow": ("dataflow",),
-    "dataproc": ("dataproc",),
-    "clouddeploy": ("cloud deploy", "clouddeploy"),
+    "gke": ("gke", "kubernetes", "autopilot", "container cluster"),
+    "vertex": ("vertex", "vertex ai", "train a model", "serve predictions", "batch predict"),
+    "dataflow": ("dataflow", "flex template"),
+    "dataproc": ("dataproc", "pyspark"),
+    "clouddeploy": ("cloud deploy", "clouddeploy", "cloud_deploy"),
+    "cloud_deploy": ("cloud deploy", "clouddeploy", "cloud_deploy"),
 }
 
 

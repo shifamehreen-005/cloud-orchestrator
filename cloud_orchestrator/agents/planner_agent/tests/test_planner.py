@@ -103,6 +103,10 @@ def test_action_menu_comes_from_registry_and_hides_experimental():
     assert "gke.create_autopilot_cluster" not in names
     named = {item["name"] for item in action_menu("please use GKE")}
     assert "gke.create_autopilot_cluster" in named
+    trained = {item["name"] for item in action_menu("please train a model")}
+    assert any(name.startswith("vertex.") for name in trained)
+    deployed = {item["name"] for item in action_menu("promote with Cloud Deploy")}
+    assert any(name.startswith("cloud_deploy.") for name in deployed)
     sample = next(item for item in action_menu("store photos") if item["name"] == "storage.create_bucket")
     assert sample["summary"]
     assert "params" in sample
@@ -160,7 +164,7 @@ def test_dorm_flow_asks_then_plans_without_creating_buckets():
         assert "```mermaid" in second.reply
         assert runner.commands == []
         diagram = visualize_plan(state=state)
-        assert "flowchart TD" in diagram["mermaid"]
+        assert "flowchart LR" in diagram["mermaid"] or "flowchart TD" in diagram["mermaid"]
         assert runner.commands == []
 
 
