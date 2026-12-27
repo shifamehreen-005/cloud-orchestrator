@@ -1,149 +1,112 @@
 # Cloud Orchestrator
 
-**Last updated:** December 6, 2026
+Describe a backend in plain English. Cloud Orchestrator turns that request into a Google Cloud plan, checks the plan, and can create the resources in **your** project.
 
-You describe what you want in plain English. The agents turn that into a Google Cloud plan, check that the plan is safe to run, and can carry pieces of it out.
+This is a bring-your-own-cloud tool. You clone it, sign in with your Google account, and point it at a project you control. It is not a public hosted service that runs on someone else's cloud.
 
-The write-up is on [Medium](https://medium.com/@swapnita1205/from-cloud-confusion-to-just-ask-how-we-built-ai-agents-that-actually-understand-your-google-a8d0f2c88597). The hackathon page is on [Devpost](https://devpost.com/software/cloud-orchestrator).
+**Last updated:** December 24, 2026
 
-**Demo video:** link coming soon.
+## What it is
 
-The agents call **gemini-3.5-flash-lite** on Vertex AI. The Medium article was written when the model was Gemini 2.5 Flash. That model was shut down, so this repo uses the replacement.
+You type a request such as "I need a place for files and a mailbox for events." The planner proposes an ordered plan. The guard checks that the plan is allowed. The worker runs only the steps that passed, using the Google Cloud CLI with your login.
 
-Login, APIs, and the service-account key are in [SETUP.md](SETUP.md). Deploying is in [DEPLOYMENT.md](DEPLOYMENT.md).
+Nothing in this README claims a live success rate. Maturity labels stay honest until a live eval in a real project promotes an action.
 
-## Try it
-
-From this folder (the git repo, named `cloud-orchestrator`):
-
-```powershell
-copy .env.example .env
-adk web cloud_orchestrator/agents
-```
-
-Open http://127.0.0.1:8000/dev-ui/ and choose **planner_agent**. Paste this, and replace the project id with yours:
-
-```text
-I'm new to Google Cloud and I need help setting things up in my project YOUR_PROJECT_ID, in us-central1.
-
-I want a simple events app. Please plan a place to store the files, a mailbox that receives the events, something that listens to that mailbox, a spot to keep the event records, an account the app can use, a safe place for a password, and a page where I can see if it's working. Name everything shifa-demo so I can find it later.
-
-Please don't set up any servers or big clusters. Just show me the plan and the picture of how the pieces connect.
-```
-
-A good run answers in a few seconds with a short plan and a diagram. The diagram is saved in a bucket named `YOUR_PROJECT_ID-dag-images`. The picture link expires after about 15 minutes.
-
-That screen plans and draws. It does not create the mailbox, the database, or the page. Creating those is the worker's job, described below.
-
-## How it is built
-
-Three agents pass the work along. This is the layout from the [Medium article](https://medium.com/@swapnita1205/from-cloud-confusion-to-just-ask-how-we-built-ai-agents-that-actually-understand-your-google-a8d0f2c88597).
+## Architecture
 
 ```mermaid
 flowchart TD
-  you[You, in plain English] --> planner[Planner]
+  you[You, in plain English] --> orch[Orchestrator]
+  orch --> planner[Planner]
+  planner --> registry[Action registry]
   planner --> guard[Guard]
-  guard --> worker[Worker hub]
-  worker --> infra[Infrastructure]
-  worker --> data[Data and ML]
-  worker --> devops[DevOps]
-  worker --> ops[Operations]
+  guard --> worker[Worker]
+  worker --> registry
+  worker --> cloud[Your Google Cloud project]
 ```
 
-| Agent | What you open in the UI | What it does |
-| --- | --- | --- |
-| Planner | `planner_agent` | Reads your sentence, picks the services, orders them, and draws the diagram. Start here. |
-| Guard | `guard_agent` | Checks quota and budget before anything expensive is created. See [PLANNER_GUARD_INTEGRATION.md](cloud_orchestrator/PLANNER_GUARD_INTEGRATION.md). |
-| Worker hub | `worker_hub_agent` | Carries out work. In the local UI it can create a Secret Manager secret and a Monitoring dashboard. |
-| Vertex AI | `vertex_ai_agent` | Training and deployment requests for Vertex AI. |
-| GKE | `gke_worker_agent` | Kubernetes cluster requests. These cost money. Skip them for a first test. |
+The frozen contract lives in `orchestrator_core/`. Each Google Cloud service is a plugin under `orchestrator_core/services/`. The planner menu, the worker, and the table below all read that registry. More detail is in [docs/architecture.md](docs/architecture.md).
 
-The planner knows these areas. You do not have to name the products. Talk about files, mailboxes, records, passwords, and pages.
+## 5-minute quickstart
 
-- **Infrastructure:** virtual machines, networks, accounts, file storage, SQL databases
-- **Data and ML:** tables, model training, Spark clusters, document databases, streaming jobs
-- **DevOps:** builds, container storage, rollouts, websites, passwords
-- **Operations:** dashboards, logs, message mailboxes, budgets, quotas
+You need Python 3.11+, the [Google Cloud CLI](https://cloud.google.com/sdk/docs/install), and a Google Cloud project with billing on.
 
-How a sentence becomes that plan is in [SETUP.md](SETUP.md#2-from-a-sentence-to-google-cloud).
-
-## Project Structure
-
-```
-cloud-orchestrator/            # git repo — run commands here
-├── cloud_orchestrator/        # Python package (underscore required)
-│   └── agents/                # planner, guard, and worker agents
-├── creds/worker.json          # your key; not committed
-├── .env                       # your project id; not committed
-├── .env.example
-├── SETUP.md                   # how to log in and run
-└── requirements.txt
-```
-
-## Development Guide
-
-### Adding New Agents
-
-1. Create a new directory in `cloud_orchestrator/agents/`
-2. Implement your agent class inheriting from `google.adk.agents.Agent`
-3. Add your agent's capabilities to `capabilities.yaml`
-
-Example agent structure:
-
-```python
-from google.adk.agents import Agent
-
-class MyAgent(Agent):
-    def __init__(self, name: str):
-        super().__init__(
-            name=name,
-            description="Your agent description",
-            instruction="Your agent instructions"
-        )
-```
-
-### Adding New Tools
-
-1. Create a new tool file in the appropriate tools directory
-2. Implement your tool class inheriting from `google.adk.tools.function_tool.FunctionTool`
-3. Register your tool in the corresponding agent
-
-Example tool structure:
-
-```python
-from google.adk.tools.function_tool import FunctionTool
-
-class MyTool(FunctionTool):
-    def __init__(self):
-        super().__init__(
-            name="my_tool",
-            description="Tool description",
-            function=self.execute,
-            parameters={
-                "param1": {"type": "string"},
-                "param2": {"type": "integer"}
-            }
-        )
-
-    async def execute(self, param1: str, param2: int):
-        # Tool implementation
-        pass
-```
-
-### Testing Your Changes
-
-From the `cloud-orchestrator` repo root:
+From the git repo root:
 
 ```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+gcloud auth login
+gcloud auth application-default login
+./scripts/setup.sh --project YOUR_PROJECT_ID
 adk web cloud_orchestrator/agents
 ```
 
-Use the plain-English prompt in [Try it](#try-it). A finished planner reply has a summary, a list of steps, and a diagram link.
+`setup.sh` checks the tools and login, sets the project and quota project, writes `.env`, and asks before it enables any API. Full login notes are in [SETUP.md](SETUP.md).
 
-## Common Issues
+Open the local ADK UI and describe what you want. Plan-only is the default until you ask it to create resources. Paid or destructive steps need explicit approval.
 
-1. **Permission denied.** `GOOGLE_CLOUD_PROJECT` in the repo-root `.env` must be your project. The service account needs Vertex AI User and Storage Admin. The key file is `creds/worker.json`.
+To remove a demo later:
 
-2. **Model access.** The agents call `gemini-3.5-flash-lite` on Vertex AI with `GOOGLE_CLOUD_LOCATION=global`. Enable the Vertex AI API and billing on your project. `gemini-2.5-flash` returns 404. Do not switch the code back to it.
+```bash
+./scripts/cleanup.sh --prefix demo
+```
 
-3. **Credentials.** One `.env` and one `creds/worker.json`, both in the repo root. Sign in with `gcloud auth login` and `gcloud auth application-default login`. Details are in [SETUP.md](SETUP.md).
+## Safety model
+
+- Commands are argument lists. The worker does not build shell strings from chat text.
+- Names are checked before any create or delete.
+- `ALLOWED_PROJECTS` limits which projects this install may touch.
+- `NAME_PREFIX` keeps demo resources findable and cleanable.
+- `DRY_RUN=true` validates without creating.
+- Paid or destructive actions need approval for that step.
+- Secret values are not copied into results or logs.
+- The guard is read-only. It does not enable APIs or create budgets.
+- Local auth is Application Default Credentials. This setup does not create service-account key files.
+
+## Maturity
+
+| Label | Meaning |
+| --- | --- |
+| `stable` | Live-verified in a real Google Cloud project. |
+| `offline_tested` | Offline tests pass. Not yet proven live. |
+| `experimental` | Offered only when you name that service. Needs extra setup. |
+
+Until a live eval says otherwise, treat every action as `offline_tested` or `experimental`. Do not read `offline_tested` as "works on Google Cloud."
+
+## Services
+
+This table is generated from the registry:
+
+```bash
+python scripts/gen_service_table.py --write
+```
+
+<!-- service-table:start -->
+_No service plugins are registered in this checkout yet. After service PRs merge, run `python scripts/gen_service_table.py --write` to fill this table from the registry._
+<!-- service-table:end -->
+
+## Limits
+
+- It runs against one Google Cloud project at a time, using your login.
+- Plan-only does not create the backend. Creation is a separate, approved step.
+- Experimental services such as GKE, Vertex training, Dataflow, Dataproc, and Cloud Deploy are out of the default path.
+- Live pass rates: <!-- fill after live eval -->
+- Live resource checks from the last eval: <!-- fill after live eval -->
+
+## How it was tested
+
+Offline tests use a fake Google Cloud CLI. They do not call Gemini or a real project.
+
+Live numbers belong only in your own `evals/results/` files after you run the eval harness. This README leaves those figures blank on purpose: <!-- fill after live eval -->
+
+## More
+
+- [SETUP.md](SETUP.md) — install, login, billing, Gemini
+- [docs/architecture.md](docs/architecture.md) — components and statuses
+- [docs/DEMO_SCRIPT.md](docs/DEMO_SCRIPT.md) — short demo outline
+- [docs/LIVE_TEST_CHECKLIST.md](docs/LIVE_TEST_CHECKLIST.md) — morning live checks
+- [docs/deploy_own_cloud_run.md](docs/deploy_own_cloud_run.md) — optional Cloud Run + IAP in your project
+- [CHANGELOG.md](CHANGELOG.md) — findings mapped to the overnight tasks
+- [PLAN.md](PLAN.md) — the swarm plan
