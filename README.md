@@ -4,13 +4,15 @@ Describe a backend in plain English. Cloud Orchestrator turns that request into 
 
 This is a bring-your-own-cloud tool. You clone it, sign in with your Google account, and point it at a project you control. It is not a public hosted service that runs on someone else's cloud.
 
-**Last updated:** December 24, 2026
+**Last updated:** December 27, 2026
 
 ## What it is
 
 You type a request such as "I need a place for files and a mailbox for events." The planner proposes an ordered plan. The guard checks that the plan is allowed. The worker runs only the steps that passed, using the Google Cloud CLI with your login.
 
-Nothing in this README claims a live success rate. Maturity labels stay honest until a live eval in a real project promotes an action.
+After Swarm 2 integration, the day-to-day front door is a local web app: chat on the left, and Progress, Diagram, Results, and Cleanup on the right. The developer terminal prints emoji-tagged agent lines from the same event stream. `adk web` stays available as the developer UI.
+
+Nothing in this README claims a live success rate. Maturity labels stay honest until a live eval in a real project promotes an action. No action is labeled `stable` yet.
 
 ## Architecture
 
@@ -23,9 +25,14 @@ flowchart TD
   guard --> worker[Worker]
   worker --> registry
   worker --> cloud[Your Google Cloud project]
+  planner --> events[Event bus]
+  guard --> events
+  worker --> events
+  events --> web[Web app]
+  events --> logs[Terminal logs]
 ```
 
-The frozen contract lives in `orchestrator_core/`. Each Google Cloud service is a plugin under `orchestrator_core/services/`. The planner menu, the worker, and the table below all read that registry. More detail is in [docs/architecture.md](docs/architecture.md).
+The frozen contract lives in `orchestrator_core/`. Each Google Cloud service is a plugin under `orchestrator_core/services/`. The planner menu, the worker, and the table below all read that registry. More detail is in [docs/architecture.md](docs/architecture.md). The user-facing walkthrough is in [docs/USER_GUIDE.md](docs/USER_GUIDE.md).
 
 ## 5-minute quickstart
 
@@ -41,14 +48,32 @@ pip install -e .
 gcloud auth login
 gcloud auth application-default login
 ./scripts/setup.sh --project YOUR_PROJECT_ID
-adk web cloud_orchestrator/agents
+python -m orchestrator_core.server
 ```
 
 On Windows, activate with `.venv\Scripts\activate`, then run `python scripts/setup_cloud.py --project YOUR_PROJECT_ID` if the `.sh` wrapper is not executable.
 
 `setup.sh` checks the tools and login, sets the project and quota project, writes `.env`, and asks before it enables any API. Full login notes are in [SETUP.md](SETUP.md).
 
-Open the local ADK UI and describe what you want. Plan-only is the default until you ask it to create resources. Paid or destructive steps need explicit approval.
+Open [http://127.0.0.1:8080](http://127.0.0.1:8080). Describe what you want. Plan-only is the default until you ask it to create resources. Paid or destructive steps need explicit approval.
+
+`python -m orchestrator_core.server` is the Swarm 2 web app (`orchestrator_core/server.py` and `web/`). Those files land when the U2 branch is merged into `swarm2/base`. Until that merge, start the developer UI instead:
+
+```bash
+adk web cloud_orchestrator/agents
+```
+
+Chat through the `orchestrator` agent. After the web app is merged, keep `adk web` for inspecting agents. The two servers use different default ports (`8080` and `8000`).
+
+Developer terminal logs (`LOG_STYLE=pretty|plain|json`) land with the U4 branch. Run the web app in one pane and watch the server terminal in another.
+
+<!-- screenshot: web app empty state at http://127.0.0.1:8080 — chat on the left, Progress / Diagram / Results / Cleanup on the right. Capture a real screenshot after Swarm 2 merge. Do not invent an image. -->
+
+> Screenshot placeholder: web app UI. Add a real capture of the empty state and of a finished run (Progress, Diagram, Results). No image is committed here.
+
+<!-- screenshot: developer terminal during the same run — timestamped agent lines with secrets redacted. Capture a real screenshot after Swarm 2 merge. Do not invent an image. -->
+
+> Screenshot placeholder: terminal logs. Add a real capture of the split-screen demo (web app + terminal). No image is committed here.
 
 To remove a demo later:
 
@@ -72,7 +97,7 @@ To remove a demo later:
 
 | Label | Meaning |
 | --- | --- |
-| `stable` | Live-verified in a real Google Cloud project. |
+| `stable` | Live-verified in a real Google Cloud project. Reserved for the morning live eval. Nothing in this tree is labeled `stable`. |
 | `offline_tested` | Offline tests pass. Not yet proven live. |
 | `experimental` | Offered only when you name that service. Needs extra setup. |
 
@@ -85,6 +110,8 @@ This table is generated from the registry:
 ```bash
 python scripts/gen_service_table.py --write
 ```
+
+The table below is generated from the plugins on `swarm2/base`. GKE, Vertex AI, Dataflow, Dataproc, and Cloud Deploy land with Swarm 2 branches `swarm2/x1` and `swarm2/x2`. Those plugins are **experimental** and **PAID**. They are missing from this checkout, so they are not in the generated table. After those branches merge, the integrator should run `python scripts/gen_service_table.py --write` again.
 
 <!-- service-table:start -->
 | Action | Summary | Cost | Maturity | Needs approval | Docs |
@@ -151,11 +178,24 @@ python scripts/gen_service_table.py --write
 | `vpc.list_subnets` | List VPC subnets, optionally filtered by network and region | free | offline_tested | no | [docs](https://cloud.google.com/sdk/gcloud/reference/compute/networks/subnets/list) |
 <!-- service-table:end -->
 
+### Swarm 2 experimental paid services
+
+These services are out of the default path. The planner offers an experimental action only when you name that service. Every action below is `experimental` and `PAID`, and needs explicit approval. Writing the plugins costs $0. Live use bills your project. None of these are `stable`.
+
+| Service | Lands with | Cost | Maturity | Notes |
+| --- | --- | --- | --- | --- |
+| GKE | `swarm2/x1` | paid | experimental | Autopilot clusters, Helm, scale, delete. Clusters bill while they exist. |
+| Vertex AI | `swarm2/x1` | paid | experimental | Custom training, endpoints, batch predict, delete endpoint. |
+| Dataflow | `swarm2/x2` | paid | experimental | Google-provided Flex templates only. Custom templates are `not_supported`. |
+| Dataproc | `swarm2/x2` | paid | experimental | Serverless PySpark submit; cluster delete. Local `.py` paths are `not_supported`. |
+| Cloud Deploy | `swarm2/x2` | paid | experimental | List, promote, rollback on an existing pipeline. Creating a pipeline is `not_supported`. |
+
 ## Limits
 
 - It runs against one Google Cloud project at a time, using your login.
 - Plan-only does not create the backend. Creation is a separate, approved step.
-- Experimental services such as GKE, Vertex training, Dataflow, Dataproc, and Cloud Deploy are out of the default path.
+- Experimental services such as GKE, Vertex training, Dataflow, Dataproc, and Cloud Deploy are out of the default path. They are experimental and paid, and they land with Swarm 2.
+- The web app, conversation cards, interactive diagram, and terminal logs land with Swarm 2 branches U1–U4. This docs branch describes that experience; it does not copy those branches.
 - Live pass rates: <!-- fill after live eval -->
 - Live resource checks from the last eval: <!-- fill after live eval -->
 
@@ -167,12 +207,13 @@ Live numbers belong only in your own `evals/results/` files after you run the ev
 
 ## More
 
+- [docs/USER_GUIDE.md](docs/USER_GUIDE.md) — where to go, what you will see, results, diagram, cleanup, and cost
 - [SETUP.md](SETUP.md) — install, login, billing, Gemini
 - [docs/architecture.md](docs/architecture.md) — components and statuses
 - [docs/TESTING.md](docs/TESTING.md) — offline tests, live eval, and integration fixes
 - [docs/session_state.md](docs/session_state.md) — session keys
-- [docs/DEMO_SCRIPT.md](docs/DEMO_SCRIPT.md) — short demo outline
+- [docs/DEMO_SCRIPT.md](docs/DEMO_SCRIPT.md) — short demo outline, including the web app and terminal split screen
 - [docs/LIVE_TEST_CHECKLIST.md](docs/LIVE_TEST_CHECKLIST.md) — morning live checks
 - [docs/deploy_own_cloud_run.md](docs/deploy_own_cloud_run.md) — optional Cloud Run + IAP in your project
-- [CHANGELOG.md](CHANGELOG.md) — findings mapped to the overnight tasks
+- [CHANGELOG.md](CHANGELOG.md) — Swarm 1 findings and Swarm 2 additions
 - [PLAN.md](PLAN.md) — the swarm plan
