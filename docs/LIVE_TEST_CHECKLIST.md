@@ -14,7 +14,7 @@ Do this in a project you own, after the overnight PRs are integrated. Offline te
 - [ ] `NAME_PREFIX=demo`
 - [ ] `python -m pytest -q` passes
 - [ ] On Windows, if a `.sh` file will not run, use `python scripts/setup_cloud.py` and `python scripts/cleanup.py`
-- [ ] `adk web cloud_orchestrator/agents` starts and lists the agents
+- [ ] `adk web cloud_orchestrator/agents` starts and lists only the `orchestrator` app
 - [ ] Use the `orchestrator` agent for the chat test
 
 ## Plan-only

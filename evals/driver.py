@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from typing import Protocol
+from typing import Any, Protocol
 
 
 class ChatDriver(Protocol):
@@ -34,22 +34,24 @@ class ScriptedDriver:
 
 
 class AdkChatDriver:
-    """Drive the orchestrator through ADK 1.2.1 InMemoryRunner.run_async."""
+    """Drive the orchestrator through the ADK InMemoryRunner."""
 
     def __init__(self, agent=None, app_name: str = "cloud-orchestrator-eval"):
-        from google.adk.runners import InMemoryRunner
+        from cloud_orchestrator.adk_runtime import make_runner
 
         if agent is None:
             from cloud_orchestrator.agents import root_agent as agent
-        self._runner = InMemoryRunner(agent=agent, app_name=app_name)
+        self._runner = make_runner(agent, app_name)
         self._app_name = app_name
         self._user_id = "eval-user"
         self._session_id = ""
         self._n = 0
+        self._pending_confirmation: dict[str, Any] | None = None
 
     def start_scenario(self, scenario_id: str) -> None:
         self._n += 1
         self._session_id = f"{scenario_id}-{self._n}"
+        self._pending_confirmation = None
         asyncio.run(self._create_session())
 
     async def _create_session(self) -> None:
@@ -63,22 +65,13 @@ class AdkChatDriver:
         return asyncio.run(self._send(text))
 
     async def _send(self, text: str) -> str:
-        from google.genai import types
+        from cloud_orchestrator.adk_runtime import run_chat_turn
 
-        chunks: list[str] = []
-        message = types.Content(role="user", parts=[types.Part.from_text(text=text)])
-        async for event in self._runner.run_async(
+        reply, self._pending_confirmation = await run_chat_turn(
+            self._runner,
             user_id=self._user_id,
             session_id=self._session_id,
-            new_message=message,
-        ):
-            content = getattr(event, "content", None)
-            if not content or not getattr(content, "parts", None):
-                continue
-            if getattr(event, "author", "") == "user":
-                continue
-            for part in content.parts:
-                piece = getattr(part, "text", None)
-                if piece:
-                    chunks.append(piece)
-        return "\n".join(chunks).strip()
+            text=text,
+            pending=self._pending_confirmation,
+        )
+        return reply

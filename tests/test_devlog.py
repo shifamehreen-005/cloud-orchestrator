@@ -277,7 +277,7 @@ def test_worker_callbacks_emit_step_lines_without_secrets():
 
 
 def test_attach_keeps_planner_before_model_callback():
-    from cloud_orchestrator.agents.planner_agent.agent import make_planner_agent, require_planning
+    from cloud_orchestrator.agents.planner_agent.llm_agent import make_planner_agent, require_planning
 
     agent = make_planner_agent()
     assert agent.before_model_callback is require_planning
@@ -287,13 +287,13 @@ def test_attach_keeps_planner_before_model_callback():
     assert agent.after_tool_callback is devlog.after_tool
 
 
-def test_adk_1_2_1_callback_names_and_keywords():
+def test_adk_callback_names_and_keywords():
     from google.adk.agents.base_agent import BaseAgent
     from google.adk.agents.llm_agent import LlmAgent
     import google.adk
 
     version = getattr(google.adk, "__version__", "")
-    assert version == "1.2.1"
+    assert version == "2.17.1"
     for name in ("before_agent_callback", "after_agent_callback"):
         assert name in BaseAgent.model_fields
     for name in (
@@ -317,11 +317,13 @@ def test_adk_1_2_1_callback_names_and_keywords():
     for name in ("tool", "args", "tool_context", "tool_response"):
         assert name in after_tool_sig.parameters
 
-    # ADK invokes agent callbacks with the keyword callback_context=.
-    source = inspect.getsource(BaseAgent.run_async)
-    assert "before_agent_callback" in source or hasattr(BaseAgent, "before_agent_callback")
-    handle_src = inspect.getsource(BaseAgent._BaseAgent__handle_before_agent_callback)
-    assert "callback_context=callback_context" in handle_src
+    # ADK 2.17.1 still invokes agent callbacks with callback_context=.
+    handle_src = inspect.getsource(BaseAgent._handle_before_agent_callback)
+    agent_src = inspect.getsource(BaseAgent._handle_agent_callbacks)
+    run_src = inspect.getsource(__import__("google.adk.agents.base_agent", fromlist=["_run_callbacks"])._run_callbacks)
+    assert "callback_context=callback_context" in agent_src
+    assert "BEFORE_AGENT" in handle_src
+    assert "callback_context" in run_src
 
 
 def test_log_style_and_level_from_env(monkeypatch):

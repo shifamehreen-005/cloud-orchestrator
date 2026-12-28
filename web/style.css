@@ -82,6 +82,15 @@ h1 { margin: 0 0 0.25rem; font-size: 1.5rem; }
 .bubble.user { align-self: flex-end; background: var(--user); }
 .bubble.assistant { align-self: flex-start; background: var(--bot); border: 1px solid var(--line); }
 
+.confirm-bar {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 0.75rem;
+  margin-top: 0.75rem;
+  background: #fff8ea;
+}
+.confirm-bar p { margin: 0 0 0.5rem; }
+
 .composer {
   display: grid;
   grid-template-columns: 1fr auto;

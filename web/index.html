@@ -24,6 +24,13 @@
         <div class="examples" id="examples"></div>
       </div>
       <div id="transcript" class="transcript" hidden></div>
+      <div id="confirm-bar" class="confirm-bar" hidden>
+        <p>This step costs money or cannot be undone.</p>
+        <div class="row">
+          <button type="button" id="approve-btn">Approve</button>
+          <button type="button" id="decline-btn" class="ghost">Decline</button>
+        </div>
+      </div>
       <form id="chat-form" class="composer">
         <label class="sr-only" for="chat-input">Message</label>
         <textarea id="chat-input" rows="3" placeholder="Describe the backend you want…" required></textarea>

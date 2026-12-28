@@ -1,21 +1,18 @@
-"""Single-voice orchestrator: helpers run internally; only this agent speaks."""
+"""Single-voice orchestrator: a Workflow of helper nodes, one spoken reply."""
 
 from __future__ import annotations
 
 import logging
 import pathlib
 import sys
-from typing import AsyncGenerator
+from typing import Any
 
 _REPO_ROOT = pathlib.Path(__file__).resolve().parents[3]
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
-from google.adk.agents import BaseAgent
-from google.adk.agents.invocation_context import InvocationContext
-from google.adk.events.event import Event
-from google.genai import types
-from typing_extensions import override
+from google.adk import Event, Workflow
+from google.adk.agents.context import Context
 
 from cloud_orchestrator.agents.orchestrator.conversation import (
     emit_phase,
@@ -23,7 +20,7 @@ from cloud_orchestrator.agents.orchestrator.conversation import (
 )
 from cloud_orchestrator.agents.orchestrator.flow import should_run_worker, stages_after_planner
 from cloud_orchestrator.agents.planner_agent import session as sess
-from cloud_orchestrator.agents.planner_agent.agent import make_planner_agent
+from cloud_orchestrator.agents.planner_agent.llm_agent import make_planner_agent
 from orchestrator_core.devlog import attach
 from orchestrator_core.messages import error_card
 
@@ -38,7 +35,6 @@ def _fresh(agent):
     if parent is None:
         return agent
     clone = agent.model_copy(deep=True)
-    # A copied agent must not keep the old parent pointer.
     try:
         object.__setattr__(clone, "parent_agent", None)
     except Exception:
@@ -63,12 +59,12 @@ def _load_guard_agent():
 
 def _load_worker_agent():
     try:
-        from cloud_orchestrator.agents.worker_hub_agent.agent import make_worker_hub_agent
+        from cloud_orchestrator.agents.worker_hub_agent.hub import make_worker_hub_agent
 
         return make_worker_hub_agent()
     except Exception:
         try:
-            from cloud_orchestrator.agents.worker_hub_agent.agent import root_agent
+            from cloud_orchestrator.agents.worker_hub_agent.hub import root_agent
 
             return _fresh(root_agent)
         except Exception as exc:
@@ -87,93 +83,113 @@ def build_sub_agents():
     return agents
 
 
-def _user_text(ctx: InvocationContext) -> str:
+def _user_text(ctx: Context) -> str:
     content = getattr(ctx, "user_content", None)
     parts = getattr(content, "parts", None) or []
     return "\n".join(part.text for part in parts if getattr(part, "text", None)).strip()
 
 
-def _speak(ctx: InvocationContext, text: str) -> Event:
-    return Event(
-        author="orchestrator",
-        invocation_id=ctx.invocation_id,
-        content=types.Content(
-            role="model",
-            parts=[types.Part(text=text)],
+def _state(ctx: Context) -> Any:
+    state = getattr(ctx, "state", None)
+    if state is not None:
+        return state
+    session = getattr(ctx, "session", None)
+    return getattr(session, "state", None) or {}
+
+
+def speak(ctx: Context) -> Event:
+    """The only node that talks to the user."""
+    state = _state(ctx)
+    latest = _user_text(ctx)
+    if state.get(sess.PLAN_TURN_ID) != ctx.invocation_id:
+        language = str(state.get(sess.REPLY_LANGUAGE) or "en")
+        return Event(
+            message=error_card(
+                "This message was not planned. Nothing was created."
+                if language != "es"
+                else "Este mensaje no se planificó. No se creó nada.",
+                "Please send it again."
+                if language != "es"
+                else "Envíalo de nuevo, por favor.",
+                language,
+            )
+        )
+    return Event(message=reply_from_state(state, latest))
+
+
+def route_after_planner(ctx: Context) -> Event:
+    state = _state(ctx)
+    emit_phase("Planning")
+    if state.get(sess.PLAN_TURN_ID) != ctx.invocation_id:
+        return Event(route="SPEAK")
+    if "guard" not in stages_after_planner(state):
+        return Event(route="SPEAK")
+    return Event(route="CHECK")
+
+
+def route_after_guard(ctx: Context) -> Event:
+    state = _state(ctx)
+    emit_phase("Checking")
+    if should_run_worker(state):
+        emit_phase("Building")
+        return Event(route="BUILD")
+    return Event(route="SPEAK")
+
+
+def build_workflow(
+    planner=None,
+    guard=None,
+    worker=None,
+    *,
+    load_helpers: bool = True,
+    sub_agents=None,
+) -> Workflow:
+    """Plan, optionally check and build, then speak once."""
+    if sub_agents is not None:
+        by_name = {getattr(agent, "name", ""): agent for agent in sub_agents}
+        planner = by_name.get("planner_agent") or (sub_agents[0] if sub_agents else None)
+        guard = by_name.get("guard_agent_v1")
+        worker = by_name.get("worker_hub_agent")
+        load_helpers = False
+    if planner is None and load_helpers:
+        planner = make_planner_agent()
+    if guard is None and load_helpers:
+        guard = _load_guard_agent()
+    if worker is None and load_helpers:
+        worker = _load_worker_agent()
+
+    edges: list[Any] = [("START", planner, route_after_planner)]
+    if guard is not None:
+        edges.append((route_after_planner, {"CHECK": guard, "SPEAK": speak}))
+        if worker is not None:
+            edges.append((guard, route_after_guard))
+            edges.append((route_after_guard, {"BUILD": worker, "SPEAK": speak}))
+            edges.append((worker, speak))
+        else:
+            edges.append((guard, speak))
+    else:
+        edges.append((route_after_planner, {"SPEAK": speak, "CHECK": speak}))
+    return Workflow(
+        name="orchestrator",
+        description=(
+            "The only agent that talks to the user. Plans, checks, and builds "
+            "Google Cloud resources from plain English."
         ),
+        edges=edges,
     )
 
 
-async def _run_silently(agent, ctx: InvocationContext) -> AsyncGenerator[Event, None]:
-    """Run a helper agent and keep its state writes, without chat text."""
-    async for event in agent.run_async(ctx):
-        silent = event.model_copy(deep=True)
-        silent.content = None
-        yield silent
+def Orchestrator(name: str = "orchestrator", sub_agents=None, description: str = "", **_kwargs):
+    """Compatibility constructor used by safety tests. Returns a Workflow."""
+    del name, description
+    if sub_agents is None:
+        return attach_workflow(build_workflow())
+    return attach_workflow(build_workflow(sub_agents=sub_agents))
 
 
-class Orchestrator(BaseAgent):
-    """Runs planning, checking, and building. Speaks to the user once per turn."""
-
-    @override
-    async def _run_async_impl(
-        self, ctx: InvocationContext
-    ) -> AsyncGenerator[Event, None]:
-        planner = self.sub_agents[0]
-        # By name, not position: if the guard failed to load, the worker must
-        # not take its place.
-        by_name = {agent.name: agent for agent in self.sub_agents}
-        guard = by_name.get("guard_agent_v1")
-        worker = by_name.get("worker_hub_agent")
-        latest = _user_text(ctx)
-
-        emit_phase("Planning")
-        async for event in _run_silently(planner, ctx):
-            yield event
-
-        state = ctx.session.state
-        if state.get(sess.PLAN_TURN_ID) != ctx.invocation_id:
-            # The plan on the session is from an earlier message. Do not run it again.
-            language = str(state.get(sess.REPLY_LANGUAGE) or "en")
-            yield _speak(
-                ctx,
-                error_card(
-                    "This message was not planned. Nothing was created."
-                    if language != "es"
-                    else "Este mensaje no se planificó. No se creó nada.",
-                    "Please send it again."
-                    if language != "es"
-                    else "Envíalo de nuevo, por favor.",
-                    language,
-                ),
-            )
-            return
-        if "guard" not in stages_after_planner(state):
-            yield _speak(ctx, reply_from_state(state, latest))
-            return
-        if guard is not None:
-            emit_phase("Checking")
-            async for event in _run_silently(guard, ctx):
-                yield event
-        if worker is not None and should_run_worker(ctx.session.state):
-            emit_phase("Building")
-            async for event in _run_silently(worker, ctx):
-                yield event
-        yield _speak(ctx, reply_from_state(ctx.session.state, latest))
-
-    @override
-    async def _run_live_impl(
-        self, ctx: InvocationContext
-    ) -> AsyncGenerator[Event, None]:
-        async for event in self._run_async_impl(ctx):
-            yield event
+def attach_workflow(workflow: Workflow) -> Workflow:
+    attach(workflow)
+    return workflow
 
 
-root_agent = attach(Orchestrator(
-    name="orchestrator",
-    description=(
-        "The only agent that talks to the user. Plans, checks, and builds "
-        "Google Cloud resources from plain English."
-    ),
-    sub_agents=build_sub_agents(),
-))
+root_agent = attach_workflow(build_workflow())

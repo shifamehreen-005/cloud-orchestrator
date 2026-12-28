@@ -1,8 +1,8 @@
 """ADK tools for the planner. Planning never calls gcloud or creates buckets."""
 
-# Do not postpone annotations here. ADK 1.2.1 rebuilds the tool signature and
-# then looks up string annotations with get_type_hints(), which misses names
-# such as `prompt` after that rebuild.
+# Do not postpone annotations here. Tool declaration still rebuilds the
+# signature and looks up annotations; keep real types, not postponed strings.
+# Re-checked on google-adk 2.17.1.
 
 import pathlib
 import sys

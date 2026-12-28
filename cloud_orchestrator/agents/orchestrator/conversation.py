@@ -238,15 +238,19 @@ def reply_from_state(state: Any, latest: str = "") -> str:
     if create and not worker_results:
         status = guard_status or "not checked"
         emit_error(f"create requested but nothing ran ({status})")
-        return sanitize_user_text(
-            error_card(
+        if guard_status in {"PASS", "WARN"}:
+            message = (
+                "Nothing was created. The paid or destructive step was not approved."
+                if language != "es"
+                else "No se creó nada. El paso de pago o destructivo no fue aprobado."
+            )
+        else:
+            message = (
                 "Nothing was created. The project check did not clear this plan."
                 if language != "es"
-                else "No se creó nada. La revisión del proyecto no aprobó este plan.",
-                language=language,
-            ),
-            secrets,
-        )
+                else "No se creó nada. La revisión del proyecto no aprobó este plan."
+            )
+        return sanitize_user_text(error_card(message, language=language), secrets)
 
     card = plan_card(
         plan,

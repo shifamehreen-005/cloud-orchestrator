@@ -46,6 +46,17 @@ keys are listed because those agents read or write the same session.
 The orchestrator reads `needs_clarification`, `planned_tool_calls`, `planned_plan`,
 `create_resources`, and `guard_status`. It does not write session keys.
 
+## ADK events
+
+ADK 2 events add `node_info` and `output`. Readers ignore fields they do not use.
+User-visible chat text comes from the orchestrator speak node. Helper agents run
+in `single_turn` mode and do not supply the chat reply.
+
+When `execute_session_plan` needs confirmation, ADK pauses with a function call
+named `adk_request_confirmation`. A yes writes the pending paid or destructive
+step ids into `approved`. A no leaves the plan unexecuted. `plan.approved` stays
+the record of what the user approved.
+
 ## Rules
 
 - A question turn returns the questions and never the old executable plan.

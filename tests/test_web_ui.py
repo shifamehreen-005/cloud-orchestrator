@@ -28,25 +28,32 @@ class FakeChat:
         self.turns = list(turns or [])
         self._state: dict[str, Any] = {}
         self.sent: list[str] = []
+        self._awaiting = False
 
     async def start(self) -> None:
         return None
 
     async def reset(self) -> None:
         self._state = {}
+        self._awaiting = False
 
     async def send(self, text: str) -> str:
         self.sent.append(text)
         if not self.turns:
+            self._awaiting = False
             return "No scripted reply."
         turn = self.turns.pop(0)
         self._state.update(turn.get("state") or {})
+        self._awaiting = bool(turn.get("awaiting_confirmation"))
         for event in turn.get("events") or []:
             emit(**event)
         return str(turn.get("reply") or "")
 
     async def state(self) -> dict[str, Any]:
         return dict(self._state)
+
+    def awaiting_confirmation(self) -> bool:
+        return self._awaiting
 
 
 def _client(turns: list[dict[str, Any]] | None = None) -> TestClient:
@@ -68,8 +75,14 @@ def test_index_has_empty_state_and_static_assets():
         assert css.status_code == 200
         assert js.status_code == 200
         assert "EventSource" in js.text
+        assert "Approve" in html
+        assert "Decline" in html
+        assert "awaiting_confirmation" in js.text
+        assert 'sendMessage("yes")' in js.text
+        assert 'sendMessage("no")' in js.text
         snap = client.get("/api/snapshot").json()
         assert snap["empty"] is True
+        assert snap["awaiting_confirmation"] is False
         assert len(snap["examples"]) == 3
         assert snap["examples"] == list(EXAMPLE_PROMPTS)
 
@@ -268,6 +281,25 @@ def test_reset_clears_session_and_events():
         assert cleared["messages"] == []
         assert cleared["progress"] == []
         assert cleared["empty"] is True
+
+
+def test_confirmation_pause_exposes_approve_and_decline():
+    turns = [
+        {
+            "reply": "This step costs money or cannot be undone. Reply yes to approve it, or no to leave it unbuilt.",
+            "awaiting_confirmation": True,
+        },
+        {"reply": "Left the paid step unbuilt.", "awaiting_confirmation": False},
+    ]
+    with _client(turns) as client:
+        paused = client.post("/api/chat", json={"message": "Create the VM."}).json()
+        assert paused["awaiting_confirmation"] is True
+        assert "approve" in paused["reply"].lower() or "yes" in paused["reply"].lower()
+        declined = client.post("/api/chat", json={"message": "no"}).json()
+        assert declined["awaiting_confirmation"] is False
+        assert "unbuilt" in declined["reply"].lower()
+        snap = client.get("/api/snapshot").json()
+        assert snap["awaiting_confirmation"] is False
 
 
 def test_empty_chat_message_rejected():

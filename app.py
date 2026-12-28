@@ -3,7 +3,7 @@ import os
 import vertexai
 from vertexai.preview.reasoning_engines import AdkApp
 
-from cloud_orchestrator.agents.planner_agent import agent
+from cloud_orchestrator.agents.planner_agent import llm_agent as agent
 from cloud_orchestrator.load_env import load_repo_env
 
 load_repo_env()

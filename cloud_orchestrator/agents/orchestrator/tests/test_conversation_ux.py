@@ -133,8 +133,9 @@ def test_adk_agent_tool_is_available():
         short_ok = True
     except ImportError:
         short_ok = False
-    # google-adk 1.2.1 does not export AgentTool from google.adk.tools.
-    assert short_ok is False
+    # google-adk 2.17.1 exports AgentTool. This repo does not use it: the
+    # nested session cannot resume a confirmation pause, and helpers share state.
+    assert short_ok is True
 
 
 def test_dorm_flow_asks_then_builds_results_card(monkeypatch):

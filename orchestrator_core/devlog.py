@@ -1,7 +1,7 @@
 """Developer terminal logs for the Cloud Orchestrator event bus.
 
 Subscribe to ``orchestrator_core.events``. Do not edit that frozen module.
-ADK 1.2.1 callbacks in this file emit handoff and tool-call events; they
+ADK callbacks in this file emit handoff and tool-call events; they
 always return None so agent and tool runs are never skipped or rewritten.
 """
 
@@ -493,7 +493,7 @@ def _agent_name(ctx: Any) -> str:
 
 
 def before_agent(*, callback_context: Any) -> None:
-    """ADK 1.2.1 before_agent_callback. Parameter must be named callback_context."""
+    """ADK before_agent_callback. Parameter must be named callback_context."""
     try:
         name = _agent_name(callback_context)
         _agent_starts[canonical_agent(name)] = time.time()
@@ -509,7 +509,7 @@ def before_agent(*, callback_context: Any) -> None:
 
 
 def after_agent(*, callback_context: Any) -> None:
-    """ADK 1.2.1 after_agent_callback. Parameter must be named callback_context."""
+    """ADK after_agent_callback. Parameter must be named callback_context."""
     try:
         name = _agent_name(callback_context)
         started = _agent_starts.get(canonical_agent(name))
@@ -535,7 +535,7 @@ def _tool_key(agent: str, tool: str) -> str:
 
 
 def before_tool(*, tool: Any, args: dict[str, Any], tool_context: Any) -> None:
-    """ADK 1.2.1 before_tool_callback. Must use keywords tool, args, tool_context."""
+    """ADK before_tool_callback. Must use keywords tool, args, tool_context."""
     try:
         agent = _agent_name(tool_context)
         name = _tool_name(tool)
@@ -557,7 +557,7 @@ def before_tool(*, tool: Any, args: dict[str, Any], tool_context: Any) -> None:
 
 
 def after_tool(*, tool: Any, args: dict[str, Any], tool_context: Any, tool_response: Any) -> None:
-    """ADK 1.2.1 after_tool_callback. Returning None keeps the real tool result."""
+    """ADK after_tool_callback. Returning None keeps the real tool result."""
     try:
         agent = _agent_name(tool_context)
         name = _tool_name(tool)
