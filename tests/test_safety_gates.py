@@ -199,7 +199,7 @@ def test_missing_guard_agent_does_not_run_the_worker():
 
     async def go():
         root = Orchestrator(name="orchestrator", sub_agents=[Stub(name="planner_agent"), Stub(name="worker_hub_agent")])
-        app = InMemoryRunner(agent=root, app_name="t")
+        app = InMemoryRunner(node=root, app_name="t")
         session = await app.session_service.create_session(app_name="t", user_id="u")
         message = types.Content(role="user", parts=[types.Part(text="create")])
         return [e async for e in app.run_async(user_id="u", session_id=session.id, new_message=message)]
@@ -284,7 +284,7 @@ def test_skipped_planning_does_not_rerun_the_last_plan():
     async def go():
         names = ["planner_agent", "guard_agent_v1", "worker_hub_agent"]
         root = Orchestrator(name="orchestrator", sub_agents=[Stub(name=n) for n in names])
-        app = InMemoryRunner(agent=root, app_name="t")
+        app = InMemoryRunner(node=root, app_name="t")
         old = {"create_resources": True, "planned_tool_calls": [BUCKET], "plan_turn_id": "old",
                "guard_status": "PASS", "guard_plan_hash": "h", "plan_hash": "h"}
         session = await app.session_service.create_session(app_name="t", user_id="u", state=old)

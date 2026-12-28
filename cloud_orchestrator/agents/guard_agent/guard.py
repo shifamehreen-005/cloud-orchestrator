@@ -2,7 +2,6 @@ from google.adk.agents import Agent
 from google.adk.tools.function_tool import FunctionTool
 from google.adk.tools.tool_context import ToolContext
 
-import os
 import sys
 from pathlib import Path
 from typing import Any, Optional
@@ -16,11 +15,8 @@ try:
 except ImportError:  # pragma: no cover
     from tools.check import check_budget, check_plan, check_quota, fetch_budget_list
 
+from cloud_orchestrator.models import resolve_model
 from orchestrator_core.devlog import attach
-
-
-def _model_name() -> str:
-    return os.getenv("MODEL") or "gemini-3.5-flash-lite"
 
 
 def check_session_plan(tool_context: Optional[ToolContext] = None) -> dict[str, Any]:
@@ -60,7 +56,7 @@ def check_session_plan(tool_context: Optional[ToolContext] = None) -> dict[str, 
 def make_guard_agent() -> Agent:
     return attach(Agent(
         name="guard_agent_v1",
-        model=_model_name(),
+        model=resolve_model(),
         description=(
             "Read-only Google Cloud guard. Checks project, billing, allow-lists, "
             "budgets, quotas, and paid steps. Never enables APIs or creates budgets."
@@ -80,6 +76,7 @@ def make_guard_agent() -> Agent:
             FunctionTool(check_budget),
             FunctionTool(fetch_budget_list),
         ],
+        mode="single_turn",
     ))
 
 

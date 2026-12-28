@@ -1,10 +1,13 @@
 from google.adk.agents import Agent
+
+from cloud_orchestrator.models import resolve_model
+
 from .tools import vertex
 
 
 root_agent = Agent(
     name = "vertex_agent",
-    model = "gemini-3.5-flash-lite",
+    model = resolve_model(),
     description=(
         "A specialized agent for Google Vertex AI lifecycle tasks. "
         "It can launch custom-training jobs, deploy models to online endpoints, "

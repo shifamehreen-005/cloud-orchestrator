@@ -6,7 +6,7 @@ Cloud Orchestrator plans and, when asked, builds a backend in the user's own Goo
 
 ```mermaid
 flowchart TD
-  user[User request] --> orchestrator[Orchestrator]
+  user[User request] --> orchestrator[Orchestrator workflow]
   orchestrator --> planner[Planner]
   planner --> registry[orchestrator_core registry]
   planner --> guard[Guard]
@@ -34,9 +34,10 @@ flowchart TD
 
 | Piece | Job |
 | --- | --- |
-| Planner | Turns the request into a `Plan`. Asks when a needed value is missing. Does not invent passwords. |
-| Guard | Read-only `PASS` / `WARN` / `BLOCK`. Does not enable APIs or create budgets. |
-| Worker | Validates, checks approval, enables needed APIs on real creates, runs steps in order, redacts secrets, returns an honest summary. |
+| Orchestrator | ADK `Workflow`. Runs planner, then guard and worker when needed, then speaks once with the Swarm 2 cards. |
+| Planner | Turns the request into a `Plan`. Asks when a needed value is missing. Does not invent passwords. Runs in `single_turn` mode. |
+| Guard | Read-only `PASS` / `WARN` / `BLOCK`. Does not enable APIs or create budgets. Runs in `single_turn` mode. |
+| Worker | Validates, checks approval, enables needed APIs on real creates, runs steps in order, redacts secrets, returns an honest summary. Paid or destructive steps can pause for ADK tool confirmation. |
 
 ## Statuses
 

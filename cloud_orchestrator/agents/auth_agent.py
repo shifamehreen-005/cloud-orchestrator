@@ -6,11 +6,13 @@ imports planner helpers that were removed.
 
 from google.adk.agents import Agent
 
+from cloud_orchestrator.models import resolve_model
+
 from .planner_agent.tools.planner_tool import build_tool_plan
 
 auth_agent = Agent(
     name="cloud_auth_setup",
-    model="gemini-3.5-flash-lite",
+    model=resolve_model(),
     description="Points the user at local Google Cloud login before planning.",
     instruction=(
         "You help the user get ready to plan. You do not create resources.\n"
