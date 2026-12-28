@@ -25,7 +25,7 @@ The worker enables `aiplatform.googleapis.com` (and `storage.googleapis.com` for
 - Default serving image is `us-docker.pkg.dev/vertex-ai/prediction/sklearn-cpu.1-6:latest` ([prebuilt prediction containers](https://cloud.google.com/vertex-ai/docs/predictions/pre-built-containers)).
 - `deploy_endpoint` uploads the model if needed, creates the endpoint if needed, and deploys with min=max=1 replica.
 - Re-running train or deploy returns `exists_owned` when the job or served model is already present.
-- `gcloud ai batch-prediction-jobs` is **not** in the GA `gcloud ai` group on SDK 596.0.2, so batch prediction uses `google-cloud-aiplatform` 1.96.0. `inspect.signature` on that version: `BatchPredictionJob.create(job_display_name, model_name, ..., gcs_source=None, gcs_destination_prefix=None, machine_type=None, starting_replica_count=None, max_replica_count=None, project=None, location=None, sync=True, ...)`.
+- `gcloud ai batch-prediction-jobs` is **not** in the GA `gcloud ai` group on SDK 596.0.2, so batch prediction uses `google-cloud-aiplatform` 2.3.0. `inspect.signature` on that version: `BatchPredictionJob.create(job_display_name, model_name, ..., gcs_source=None, gcs_destination_prefix=None, machine_type=None, starting_replica_count=None, max_replica_count=None, project=None, location=None, sync=True, ...)`.
 - If `google-cloud-aiplatform` is missing, batch prediction returns `not_supported` with `pip install` steps.
 - `delete_endpoint` undeploys every deployed model, then deletes the endpoint. A missing endpoint returns `deleted`.
 - Allowed machine types are small on purpose: training `e2-standard-4` or `n1-standard-4`; serving/batch `n1-standard-2` or `n1-standard-4`.

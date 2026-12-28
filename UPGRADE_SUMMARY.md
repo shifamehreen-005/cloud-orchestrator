@@ -7,6 +7,7 @@
 | Old pin | `google-adk==1.2.1` |
 | New pin | `google-adk==2.17.1` (latest stable 2.x on PyPI on 2026-12-28) |
 | `google-genai` | 1.19.0 → 2.34.0 |
+| `google-cloud-aiplatform` | 1.96.0 → 2.3.0 (Google constraints for ADK 2.17.1; 1.96.0 requires `google-genai<2`) |
 | Python | 3.11, installed with Google's `constraints-3.11.txt` for tag `v2.17.1` |
 | Model | `gemini-3.5-flash-lite` remains a valid configured id. `MODEL` in `.env` still selects it. |
 

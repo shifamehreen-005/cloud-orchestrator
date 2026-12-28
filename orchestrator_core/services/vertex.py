@@ -64,7 +64,7 @@ DOCS_TRAIN_IMAGE = "https://cloud.google.com/vertex-ai/docs/training/pre-built-c
 
 AIPLATFORM_MISSING = (
     "google-cloud-aiplatform is not installed, so vertex.batch_predict cannot run. "
-    "Install it, then re-run this step: pip install 'google-cloud-aiplatform==1.96.0'. "
+    "Install it, then re-run this step: pip install 'google-cloud-aiplatform==2.3.0'. "
     "The GA gcloud CLI in this environment has no `gcloud ai batch-prediction-jobs` group."
 )
 
@@ -621,7 +621,7 @@ def batch_predict(p: BatchPredict, ctx: RunContext) -> ActionResult:
         return _unsupported(action_name, job_name, str(exc))
 
     try:
-        # Signature checked on google-cloud-aiplatform 1.96.0:
+        # Signature checked on google-cloud-aiplatform 2.3.0:
         # aiplatform.init(*, project=None, location=None, ...)
         client.init(project=project, location=region)
         existing = client.BatchPredictionJob.list(
@@ -640,7 +640,7 @@ def batch_predict(p: BatchPredict, ctx: RunContext) -> ActionResult:
                     "batch prediction job already exists in this project",
                     details={"job": str(getattr(job, "resource_name", "") or "")},
                 )
-        # Signature checked on google-cloud-aiplatform 1.96.0:
+        # Signature checked on google-cloud-aiplatform 2.3.0:
         # BatchPredictionJob.create(job_display_name, model_name, instances_format='jsonl',
         #   predictions_format='jsonl', gcs_source=None, gcs_destination_prefix=None,
         #   machine_type=None, starting_replica_count=None, max_replica_count=None,
