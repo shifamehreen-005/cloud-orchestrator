@@ -1,88 +1,101 @@
-#!/usr/bin/env python3
+"""Repo hygiene tests.
+
+Replaces the old scripts that imported `open_dag_page` and
+`check_quota_before_planning`, which no longer exist.
 """
-Simple test to check how open_dag_page opens the browser.
-"""
 
-import os
-import sys
+from pathlib import Path
 
-# Add the cloud_orchestrator directory to the path
-sys.path.append('cloud_orchestrator')
+from orchestrator_core.plan import Plan, PlanStep
+from orchestrator_core.results import ActionResult, Status, redact
+from orchestrator_core.testing import fake_runner
+from orchestrator_core import runner, validate
+from orchestrator_core.registry import discover
 
-from cloud_orchestrator.agents.planner_agent.tools.planner_tool import open_dag_page
 
-def test_open_dag():
-    """Test the open_dag_page function with sample tool calls."""
-    
-    print("🧪 Testing open_dag_page function")
-    print("=" * 40)
-    
-    # Sample tool calls
-    sample_tool_calls = [
-        {
-            "action": "iam.create_sa",
-            "params": {"project_id": "test-project", "display_name": "Analytics SA"}
-        },
-        {
-            "action": "pubsub.create_topic",
-            "params": {"project_id": "test-project", "topic_id": "events"}
-        },
-        {
-            "action": "dataflow.launch_flex_template",
-            "params": {
-                "project_id": "test-project",
-                "region": "us-central1",
-                "job_name": "stream-processor"
-            }
-        },
-        {
-            "action": "bigquery.create_dataset",
-            "params": {"project_id": "test-project", "dataset_id": "analytics"}
-        },
-        {
-            "action": "bigquery.create_table",
-            "params": {
-                "project_id": "test-project",
-                "dataset_id": "analytics",
-                "table_id": "events"
-            }
-        }
+REPO_ROOT = Path(__file__).resolve().parent
+
+
+def test_orchestrator_core_imports_from_repo_root():
+    import orchestrator_core
+    import orchestrator_core.services
+
+    assert orchestrator_core.__doc__
+    assert orchestrator_core.services.__doc__
+    actions = discover()
+    assert "storage.create_bucket" in actions
+    assert "pubsub.create_topic" in actions
+    assert all(action.maturity.value != "stable" for action in actions.values())
+
+
+def test_plan_hash_and_validate_and_redact():
+    plan = Plan(
+        project="demo-proj",
+        steps=[PlanStep(id="s1", action="pubsub.create_topic", params={"topic": "events"})],
+    )
+    assert len(plan.plan_hash()) == 16
+    assert validate.check("pubsub_id", "events") == "events"
+    redacted = redact({"password": "DummyPass-123", "topic": "events"})
+    assert redacted["password"] == "***"
+    assert redacted["topic"] == "events"
+    result = ActionResult("pubsub.create_topic", Status.CREATED, "events")
+    assert result.ok
+
+
+def test_fake_runner_records_commands_and_never_needs_real_gcloud():
+    with fake_runner(strict=True) as fr:
+        fr.on("gcloud", "pubsub", "topics", "list", stdout="[]")
+        result = runner.run_gcloud(
+            ["pubsub", "topics", "list", "--project=demo-proj", "--quiet", "--format=json"]
+        )
+    assert result.ok
+    assert result.stdout == "[]"
+    assert fr.commands == [
+        ["gcloud", "pubsub", "topics", "list", "--project=demo-proj", "--quiet", "--format=json"]
     ]
-    
-    print(f"📋 Testing with {len(sample_tool_calls)} tool calls:")
-    for i, tool_call in enumerate(sample_tool_calls, 1):
-        action = tool_call.get("action", "unknown")
-        service = action.split('.')[0].replace('_', ' ').title()
-        print(f"  {i}. {service} - {action}")
-    
-    print("\n🔄 Calling open_dag_page...")
-    
-    # Test the function
-    result = open_dag_page(sample_tool_calls, "test_visualization.html")
-    
-    print(f"\n📊 Result:")
-    print(f"  Status: {result.get('status', 'unknown')}")
-    print(f"  Message: {result.get('message', 'No message')}")
-    
-    if result.get('status') == 'success':
-        print("✅ Visualization created and opened successfully!")
-    elif result.get('status') == 'warning':
-        print("⚠️ Visualization created but browser couldn't be opened automatically.")
-        print("   Check the file path in the message above.")
-    else:
-        print("❌ Failed to create visualization.")
-        print("   Check the error message above.")
-    
-    return result
 
-if __name__ == "__main__":
-    print("🚀 Starting open_dag_page test")
-    
-    try:
-        result = test_open_dag()
-        print(f"\n🎉 Test completed with status: {result.get('status', 'unknown')}")
-            
-    except Exception as e:
-        print(f"\n💥 Test failed with exception: {e}")
-        import traceback
-        traceback.print_exc() 
+
+def test_agents_md_and_cursor_rule_follow_plan_section_2():
+    agents = (REPO_ROOT / "AGENTS.md").read_text()
+    rule = (REPO_ROOT / ".cursor" / "rules" / "follow-plan.mdc").read_text()
+    assert "Follow PLAN.md Section 2." in agents
+    assert "Follow PLAN.md Section 2." in rule
+    assert "pip install -e ." in agents
+
+
+def test_gitignore_covers_secrets_and_eval_results():
+    gitignore = (REPO_ROOT / ".gitignore").read_text()
+    for needle in (".env", "creds/", "evals/results/", "*-key.json", "*credentials*.json"):
+        assert needle in gitignore
+    # Blanket *.json would hide vercel.json.
+    assert "\n*.json\n" not in f"\n{gitignore}\n"
+
+
+def test_pyproject_packages_orchestrator_core():
+    text = (REPO_ROOT / "pyproject.toml").read_text()
+    assert 'include = ["orchestrator_core", "orchestrator_core.*"]' in text
+    assert 'pythonpath = ["."]' in text
+    assert 'requires-python = ">=3.11"' in text
+
+
+def test_ci_uses_python_311_and_pytest():
+    workflow = (REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text()
+    assert 'python-version: "3.11"' in workflow
+    assert "pip install -r requirements.txt" in workflow
+    assert "pip install -e ." in workflow
+    assert "python -m pytest -q" in workflow
+
+
+def test_removed_legacy_scripts_are_gone():
+    assert not (REPO_ROOT / "cloud_orchestrator" / "test_planner_guard_integration.py").exists()
+    assert not (REPO_ROOT / "cloud_orchestrator" / "test_visualization.py").exists()
+    import ast
+
+    tree = ast.parse((REPO_ROOT / "test_open_dag.py").read_text())
+    imported = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.module:
+            imported.append(node.module)
+        elif isinstance(node, ast.Import):
+            imported.extend(alias.name for alias in node.names)
+    assert "cloud_orchestrator.agents.planner_agent.tools.planner_tool" not in imported
