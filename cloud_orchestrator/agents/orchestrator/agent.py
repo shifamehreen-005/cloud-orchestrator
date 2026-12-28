@@ -20,7 +20,7 @@ from cloud_orchestrator.agents.orchestrator.conversation import (
 )
 from cloud_orchestrator.agents.orchestrator.flow import should_run_worker, stages_after_planner
 from cloud_orchestrator.agents.planner_agent import session as sess
-from cloud_orchestrator.agents.planner_agent.agent import make_planner_agent
+from cloud_orchestrator.agents.planner_agent.llm_agent import make_planner_agent
 from orchestrator_core.devlog import attach
 from orchestrator_core.messages import error_card
 
@@ -59,12 +59,12 @@ def _load_guard_agent():
 
 def _load_worker_agent():
     try:
-        from cloud_orchestrator.agents.worker_hub_agent.agent import make_worker_hub_agent
+        from cloud_orchestrator.agents.worker_hub_agent.hub import make_worker_hub_agent
 
         return make_worker_hub_agent()
     except Exception:
         try:
-            from cloud_orchestrator.agents.worker_hub_agent.agent import root_agent
+            from cloud_orchestrator.agents.worker_hub_agent.hub import root_agent
 
             return _fresh(root_agent)
         except Exception as exc:

@@ -277,7 +277,7 @@ def test_worker_callbacks_emit_step_lines_without_secrets():
 
 
 def test_attach_keeps_planner_before_model_callback():
-    from cloud_orchestrator.agents.planner_agent.agent import make_planner_agent, require_planning
+    from cloud_orchestrator.agents.planner_agent.llm_agent import make_planner_agent, require_planning
 
     agent = make_planner_agent()
     assert agent.before_model_callback is require_planning

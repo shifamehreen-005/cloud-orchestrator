@@ -60,15 +60,15 @@ Local use is Application Default Credentials from the user's `gcloud` login. Bri
 
 The chat instructions are in the agent files, not in a separate prompt document:
 
-- Planner: `cloud_orchestrator/agents/planner_agent/agent.py` and the JSON prompt in `planner.py`
+- Planner: `cloud_orchestrator/agents/planner_agent/llm_agent.py` and the JSON prompt in `planner.py`
 - Guard: `cloud_orchestrator/agents/guard_agent/guard.py`
-- Worker: `cloud_orchestrator/agents/worker_hub_agent/agent.py`
+- Worker: `cloud_orchestrator/agents/worker_hub_agent/hub.py`
 
 A live user sentence is understood by Gemini using those instructions. Offline tests do not call Gemini; they use scripted replies. See [TESTING.md](TESTING.md).
 
-## Leftover agents
+## Developer UI
 
-`adk web` may also list `gke_worker_agent` and `vertex_ai_agent`. Those folders are old experimental agents. They are not part of the registry-backed planner, guard, and worker path.
+`adk web cloud_orchestrator/agents` lists only the `orchestrator` workflow. Planner, guard, and worker stay internal helpers.
 
 ## Maturity
 

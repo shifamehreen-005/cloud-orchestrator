@@ -31,7 +31,7 @@ The first screen says what to type and offers three example prompts. After you s
 | Results | One card per resource: name, purpose, status, cost badge, console link, copy buttons. |
 | Cleanup | `python scripts/cleanup.py --prefix <prefix>` once a plan has a name prefix. The script asks before it deletes. |
 
-The backend is FastAPI. It wraps the installed ADK runner (`google.adk.runners.InMemoryRunner.run_async` in google-adk 2.17.1) and streams `orchestrator_core.events` on `GET /events` as Server-Sent Events. The chat reply is the orchestrator speak node only. A paid or destructive tool pause asks for yes or no in the same chat.
+The backend is FastAPI. It wraps the installed ADK runner (`google.adk.runners.InMemoryRunner.run_async` in google-adk 2.17.1) and streams `orchestrator_core.events` on `GET /events` as Server-Sent Events. The chat reply is the orchestrator speak node only. A paid or destructive tool pause sets `awaiting_confirmation` and the page shows Approve and Decline.
 
 Useful routes:
 
@@ -54,7 +54,7 @@ The server binds to localhost by default. Replies, snapshots, events, and logs g
 adk web cloud_orchestrator/agents
 ```
 
-ADK 2.17.1 serves that UI at [http://127.0.0.1:8000](http://127.0.0.1:8000) by default. Chat through the `orchestrator` workflow. Use this when you need the raw ADK session view. Use `python -m orchestrator_core.server` when you want progress, results cards, and the cleanup command. Set `FAKE_LLM=1` for an offline smoke check that never calls Gemini.
+ADK 2.17.1 serves that UI at [http://127.0.0.1:8000](http://127.0.0.1:8000) by default. The app list shows only `orchestrator`. Chat through that workflow. Use this when you need the raw ADK session view. Use `python -m orchestrator_core.server` when you want progress, results cards, and the cleanup command. For an offline smoke check, set `FAKE_LLM=1` in the process environment. Do not put `FAKE_LLM` in `.env`.
 
 The two servers use different default ports, so they can run together.
 

@@ -27,8 +27,8 @@ Session keys are listed in [docs/session_state.md](../docs/session_state.md). Se
 
 The chat instructions live in code:
 
-- Planner: `cloud_orchestrator/agents/planner_agent/agent.py` and `planner.py`
+- Planner: `cloud_orchestrator/agents/planner_agent/llm_agent.py` and `planner.py`
 - Guard: `cloud_orchestrator/agents/guard_agent/guard.py`
-- Worker: `cloud_orchestrator/agents/worker_hub_agent/agent.py`
+- Worker: `cloud_orchestrator/agents/worker_hub_agent/hub.py`
 
 Offline tests do not call Gemini. Live English understanding still needs a real model and a signed-in project.

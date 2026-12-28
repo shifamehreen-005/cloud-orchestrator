@@ -6,6 +6,9 @@
   const input = document.getElementById("chat-input");
   const sendBtn = document.getElementById("send-btn");
   const resetBtn = document.getElementById("reset-btn");
+  const confirmBar = document.getElementById("confirm-bar");
+  const approveBtn = document.getElementById("approve-btn");
+  const declineBtn = document.getElementById("decline-btn");
   const progressList = document.getElementById("progress-list");
   const progressEmpty = document.getElementById("progress-empty");
   const resultsList = document.getElementById("results-list");
@@ -162,6 +165,7 @@
     renderResults(snap.results);
     renderCleanup(snap.cleanup);
     renderDiagram(snap.diagram);
+    if (confirmBar) confirmBar.hidden = !snap.awaiting_confirmation;
   }
 
   async function refresh() {
@@ -208,6 +212,17 @@
     await fetch("/api/session/reset", { method: "POST" });
     await refresh();
   });
+
+  if (approveBtn) {
+    approveBtn.addEventListener("click", () => {
+      sendMessage("yes");
+    });
+  }
+  if (declineBtn) {
+    declineBtn.addEventListener("click", () => {
+      sendMessage("no");
+    });
+  }
 
   copyCleanup.addEventListener("click", async () => {
     const command = cleanupCommand.textContent || "";

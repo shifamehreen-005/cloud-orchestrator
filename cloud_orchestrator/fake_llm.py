@@ -23,15 +23,10 @@ _JSON_QUEUE: list[Any] = []
 _JSON_DEFAULT: Any = None
 
 
-def _truthy(value: str | None) -> bool:
-    return str(value or "").strip().lower() in {"1", "true", "yes", "on"}
-
-
 def fake_enabled() -> bool:
-    if _truthy(os.getenv("FAKE_LLM")):
-        return True
-    model = (os.getenv("MODEL") or "").strip().lower()
-    return model in {"fake", "fake-llm", "scripted"}
+    from cloud_orchestrator.models import fake_llm_enabled
+
+    return fake_llm_enabled()
 
 
 def set_planner_script(replies: list[Any] | None, default: Any = None) -> None:

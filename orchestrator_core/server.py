@@ -130,6 +130,8 @@ class ChatBackend(Protocol):
 
     async def state(self) -> dict[str, Any]: ...
 
+    def awaiting_confirmation(self) -> bool: ...
+
 
 def collect_secrets(obj: Any, found: Optional[list[str]] = None) -> tuple[str, ...]:
     """Pull secret-looking values out of nested data so replies can be scrubbed."""
@@ -482,6 +484,16 @@ class AdkChatBackend:
             return {}
         return dict(session.state or {})
 
+    def awaiting_confirmation(self) -> bool:
+        return self._pending_confirmation is not None
+
+
+def _awaiting(chat: ChatBackend) -> bool:
+    checker = getattr(chat, "awaiting_confirmation", None)
+    if callable(checker):
+        return bool(checker())
+    return False
+
 
 class AppState:
     def __init__(self, backend: ChatBackend, hub: EventHub) -> None:
@@ -491,7 +503,13 @@ class AppState:
         self.messages: list[dict[str, str]] = []
 
 
-def build_snapshot(state: Mapping[str, Any], hub: EventHub, messages: list[dict[str, str]]) -> dict[str, Any]:
+def build_snapshot(
+    state: Mapping[str, Any],
+    hub: EventHub,
+    messages: list[dict[str, str]],
+    *,
+    awaiting_confirmation: bool = False,
+) -> dict[str, Any]:
     secrets = collect_secrets(state)
     history = hub.history()
     prefix = _prefix_of(state)
@@ -516,6 +534,7 @@ def build_snapshot(state: Mapping[str, Any], hub: EventHub, messages: list[dict[
         "guard_status": state.get("guard_status") or "",
         "empty": not messages and not history,
         "examples": list(EXAMPLE_PROMPTS),
+        "awaiting_confirmation": bool(awaiting_confirmation),
     }
     return scrub(snap, secrets)
 
@@ -583,7 +602,12 @@ def create_app(
     @app.get("/api/snapshot")
     async def snapshot() -> dict[str, Any]:
         session_state = await chat.state()
-        return build_snapshot(session_state, hub, state.messages)
+        return build_snapshot(
+            session_state,
+            hub,
+            state.messages,
+            awaiting_confirmation=_awaiting(chat),
+        )
 
     @app.post("/api/session/reset")
     async def reset_session() -> dict[str, Any]:
@@ -592,7 +616,12 @@ def create_app(
             state.messages.clear()
             hub.clear()
         session_state = await chat.state()
-        return build_snapshot(session_state, hub, state.messages)
+        return build_snapshot(
+            session_state,
+            hub,
+            state.messages,
+            awaiting_confirmation=_awaiting(chat),
+        )
 
     @app.post("/api/chat")
     async def chat_turn(body: ChatIn) -> dict[str, Any]:
@@ -614,7 +643,12 @@ def create_app(
             safe_reply = str(scrub(reply or "", secrets) or "")
             state.messages.append({"role": "user", "text": str(scrub(text, secrets))})
             state.messages.append({"role": "assistant", "text": safe_reply})
-            snap = build_snapshot(session_state, hub, state.messages)
+            snap = build_snapshot(
+                session_state,
+                hub,
+                state.messages,
+                awaiting_confirmation=_awaiting(chat),
+            )
             snap["reply"] = safe_reply
             return snap
 

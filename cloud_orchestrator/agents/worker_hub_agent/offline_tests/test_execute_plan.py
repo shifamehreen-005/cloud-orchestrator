@@ -571,7 +571,7 @@ def test_ctx_approved_allows_paid_step():
 
 
 def test_agent_instructions_are_honest():
-    text = (Path(__file__).resolve().parent.parent / "agent.py").read_text()
+    text = (Path(__file__).resolve().parent.parent / "hub.py").read_text()
     assert "Never repeat secret values" in text
     assert "will proceed" in text
     # A tool that takes a plan from the model would bypass planner and guard.

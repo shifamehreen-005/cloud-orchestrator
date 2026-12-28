@@ -416,7 +416,7 @@ def test_tool_confirmation_decline_and_approve(monkeypatch):
     from google.adk.events.event import Event
 
     from cloud_orchestrator.agents.guard_agent.guard import make_guard_agent
-    from cloud_orchestrator.agents.worker_hub_agent.agent import make_worker_hub_agent
+    from cloud_orchestrator.agents.worker_hub_agent.hub import make_worker_hub_agent
 
     vm = {"id": "s2", "action": "compute.create_vm", "params": {"instance": "demo-vm", "zone": "us-central1-a"}, "depends_on": []}
     _prepare(monkeypatch, [])
