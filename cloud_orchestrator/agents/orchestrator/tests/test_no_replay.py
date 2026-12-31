@@ -66,7 +66,7 @@ class Cloud:
         ran = []
         for command in chat.changes[before:]:
             for kind, (_create, _delete, _yes, group, name) in KINDS.items():
-                if tuple(command[1:3]) == group and name in command:
+                if tuple(command[1:3]) == group and name in command and command[3] in ("create", "delete"):
                     ran.append((command[3], kind))
                     if command[3] == "delete":
                         self.there.discard(kind)

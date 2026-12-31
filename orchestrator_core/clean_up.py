@@ -1,24 +1,23 @@
 """Removes the pieces on the ledger, and nothing else.
 
-For each piece, newest first: look at it, make sure it is the one we made, delete it with
-the same action the chat uses, then look again. Only "not found" counts as gone. Anything
-we can't read, or that was made at another time, is left alone and named.
+For each piece, newest first: look at it, compare its mark or Google's own id with the one on the
+ledger, delete it with the same action the chat uses, then look again. Only "not found" counts as
+gone. A name or a time is no proof, so a piece without a proof is never deleted here. It is named,
+with a link, and the user looks at it.
 """
 
 from __future__ import annotations
 
-import json
 import logging
 import os
 import re
 from dataclasses import dataclass
-from datetime import datetime, timezone
 from typing import Any, Iterable, Mapping, Optional
 
-from orchestrator_core import pieces, runner
+from orchestrator_core import google_errors, pieces, runner
 from orchestrator_core.console import console_url
 from orchestrator_core.events import emit
-from orchestrator_core.ledger import Ledger, Piece, parent_id
+from orchestrator_core.ledger import Ledger, Piece, parent_place, place
 from orchestrator_core.plain_words import type_name
 from orchestrator_core.registry import RunContext, discover, get
 from orchestrator_core.results import redact
@@ -26,7 +25,6 @@ from orchestrator_core.results import redact
 logger = logging.getLogger("orchestrator_core.clean_up")
 
 COMMAND = "python scripts/cleanup.py"
-SLACK_S = 300  # How far this computer's clock and Google's may differ.
 
 _IN_USE = re.compile(r"not empty|still in use|being used|\b409\b|in use by", re.I)
 
@@ -62,15 +60,19 @@ def _words(key: str, language: str) -> str:
                   "Le pedí a Google que lo quite. Aún no termina, así que revisa en unos minutos."),
         "unsure": ("I couldn't check this one, so I left it alone. Look at it in Google Cloud.",
                    "No pude revisar esta pieza, así que no la toqué. Mírala en Google Cloud."),
-        "not_proven": ("I'm not sure I made this one, so I left it alone. Look at it in Google Cloud.",
-                       "No sé si esta la hice yo, así que no la toqué. Mírala en Google Cloud."),
+        "not_proven": ("Check this one yourself. I can't prove that I made it, so I left it alone.",
+                       "Revisa esta pieza tú. No puedo probar que la hice yo, así que no la toqué."),
+        "shared": ("It also runs a model I didn't put there, so I left it alone. Look at it in Google Cloud.",
+                   "También ejecuta un modelo que yo no puse, así que no lo toqué. Míralo en Google Cloud."),
         "partly": ("Partly set up. It's in your cloud all the same.", "Quedó a medias. Aun así está en tu nube."),
         "not_sure": ("Not sure it was made. Check Google Cloud.", "No sé si se creó. Revisa Google Cloud."),
         "other": ("This is not the one I made, so I left it alone.", "Esta no es la que yo hice, así que no la toqué."),
         "project": ("This project is not on the allowed list, so I left it alone.",
                     "Este proyecto no está en la lista permitida, así que no la toqué."),
         "practice": ("Practice mode is on, so nothing was removed.", "El modo de práctica está activo, así que no se quitó nada."),
-        "by_hand": ("I can't remove this one. Delete it in Google Cloud.", "No puedo quitar esta pieza. Bórrala en Google Cloud."),
+        "by_hand": ("Check this one yourself. I can't remove it, so delete it in Google Cloud.",
+                    "Revisa esta pieza tú. No puedo quitarla, así que bórrala en Google Cloud."),
+        "costs": ("It can cost money until you delete it.", "Puede costar dinero hasta que la borres."),
         "files": ("It still has files I didn't put there, so I left it. Delete it in Google Cloud if you don't need them.",
                   "Todavía tiene archivos que yo no puse, así que no la toqué. Bórrala en Google Cloud si no los necesitas."),
         "in_use": ("Something else still uses it, so Google kept it. Delete that first, in Google Cloud.",
@@ -79,76 +81,104 @@ def _words(key: str, language: str) -> str:
     }[key])
 
 
+def _by_place(items: Iterable[Piece]) -> dict[str, Piece]:
+    """The newest piece at each place. One we are sure of goes before one we are not."""
+    return {place(piece): piece for piece in sorted(items, key=lambda p: not p.unsure)}
+
+
 def _holder(piece: Piece, held: Mapping[str, Piece]) -> Optional[Piece]:
-    """The piece this one goes away with, when it has no delete of its own and we made both."""
-    if pieces.KINDS.get(piece.action, pieces.Kind()).delete:
-        return None
-    return held.get(parent_id(piece))
-
-
-def _by_hand(piece: Piece, held: Mapping[str, Piece]) -> bool:
+    """The piece this one goes away with, when we made both."""
     kind = pieces.KINDS.get(piece.action, pieces.Kind())
-    return _holder(piece, held) is None and not (kind.delete and piece.where)
+    if kind.delete and not kind.goes_along:
+        return None
+    return held.get(parent_place(piece))
+
+
+def _provable(piece: Piece) -> bool:
+    return pieces.can_prove(piece.action, piece.where, piece.proof)
+
+
+def _can_remove(piece: Piece, held: Mapping[str, Piece]) -> bool:
+    holder = _holder(piece, held)
+    return _provable(holder) if holder and not _provable(piece) else _provable(piece)
+
+
+def _why_by_hand(piece: Piece) -> str:
+    return "not_proven" if pieces.KINDS.get(piece.action, pieces.Kind()).delete else "by_hand"
 
 
 def standing(book: Ledger, language: str = "en") -> list[dict[str, Any]]:
-    """The pieces this session made that are still there, for the page."""
+    """The pieces this session made that are still there, for the page. One nobody is sure of is on it too."""
     items = book.pieces
-    held = {piece.id: piece for piece in items}
+    held = _by_place(items)
     rows = []
     for piece in items:
-        holder, by_hand = _holder(piece, held), _by_hand(piece, held)
-        note = _words("by_hand", language) if by_hand else ""
+        holder, can = _holder(piece, held), _can_remove(piece, held)
+        notes = []
         if piece.left:
-            note = f'{_words("partly" if piece.left == "partly" else "not_sure", language)} {note}'.strip()
-        if holder:
-            note = _t(language, f"Goes away with {holder.name}.", f"Se va junto con {holder.name}.")
+            notes.append(_words("partly" if piece.left == "partly" else "not_sure", language))
+        if holder and can:
+            notes = [_t(language, f"Goes away with {holder.name}.", f"Se va junto con {holder.name}.")]
+        elif not can:
+            notes.append(_words(_why_by_hand(piece), language))
         rows.append({
             "id": piece.id, "action": piece.action, "label": type_name(piece.action, language), "name": piece.name,
             "cost": piece.cost, "console_url": console_url(piece.action, piece.name, piece.project, piece.region),
-            "can_remove": not by_hand, "note": note, "left": piece.left,  # partly, unsure or "".
+            "can_remove": can, "note": " ".join(notes), "left": "unsure" if piece.unsure else piece.left,
+            # Nothing here will remove it, so this one is said in red.
+            "warning": _words("costs", language) if not can and piece.cost not in ("free", "low") else "",
         })
     return rows
 
 
-def _made_at(now: Mapping[str, Any], path: str) -> Optional[float]:
-    value: Any = now
-    for key in path.split("."):
-        value = value.get(key) if isinstance(value, Mapping) else None
-    text = str(value or "")
-    if text.isdigit():
-        return int(text) / 1000  # BigQuery counts milliseconds.
-    try:
-        when = datetime.fromisoformat(re.sub(r"(\.\d{6})\d+", r"\1", text).replace("Z", "+00:00"))
-    except ValueError:
-        return None
-    return (when if when.tzinfo else when.replace(tzinfo=timezone.utc)).timestamp()
+def _look(piece: Piece) -> tuple[str, Any]:
+    """gone, unsure, or there, and what Google shows."""
+    command = pieces.look_command(piece.action, piece.where, piece.project)
+    if command is None:
+        return "unsure", None
+    answer = runner.run(command)
+    if not answer.ok:
+        return ("gone" if google_errors.not_found(answer) else "unsure"), None
+    now = pieces.parsed(answer.stdout)
+    return ("there", now) if isinstance(now, dict) and now else ("unsure", None)
+
+
+def shown(piece: Piece) -> Any:
+    """What Google shows for this piece now, or None."""
+    return _look(piece)[1]
+
+
+def _judge(piece: Piece) -> tuple[str, Any]:
+    kind = pieces.KINDS.get(piece.action, pieces.Kind())
+    seen, now = _look(piece)
+    if seen != "there":
+        return seen, now
+    if kind.absent and kind.absent(now, piece.where):
+        return "gone", now
+    if kind.over and kind.over(now):
+        return "over", now
+    if not _provable(piece):
+        return "not_proven", now
+    if not pieces.proved(piece.action, piece.where, piece.proof, now):
+        return "other", now
+    if piece.unsure and kind.untouched and not kind.untouched(now):
+        return "not_proven", now  # Our command may have changed one that somebody else made.
+    return "ours", now
 
 
 def look(piece: Piece) -> str:
-    """ours, other, unsure, gone or over."""
-    kind = pieces.KINDS[piece.action]
-    command = pieces.look_command(piece.action, piece.where, piece.project)
-    if command is None:
-        return "unsure"
-    shown = runner.run(command)
-    if not shown.ok:
-        return "gone" if pieces.says_not_there(shown) else "unsure"
-    try:
-        now = json.loads(shown.stdout or "")
-    except ValueError:
-        return "unsure"
-    if not isinstance(now, dict) or not now:
-        return "unsure"
-    if kind.made:
-        made = _made_at(now, kind.made)
-        if made is None:
-            return "unsure"
-        if not piece.started - SLACK_S <= made <= piece.made + SLACK_S:
-            return "other"
-    if kind.same and not kind.same(now, {**piece.where, "project": piece.project}):
-        return "other"
-    return "over" if kind.over and kind.over(now) else "ours"
+    """ours, other (somebody else's, under the same name), not_proven, unsure, gone or over."""
+    return _judge(piece)[0]
+
+
+class _OnlyThisOne(runner.Watcher):
+    """Google refuses the delete when the piece was changed or replaced after our look."""
+
+    def __init__(self, flag: str) -> None:
+        self.flag = flag
+
+    def before(self, args: list[str]) -> list[str]:
+        return [*args, self.flag] if {"delete", "rm"} & set(args[:4]) else args
 
 
 def _why_not(piece: Piece, message: str, language: str) -> str:
@@ -159,7 +189,8 @@ def _why_not(piece: Piece, message: str, language: str) -> str:
     return f"{said}: {first}" if first else _words("crash", language)
 
 
-def _remove(piece: Piece, language: str) -> Result:
+def _remove(piece: Piece, language: str, mine: Iterable[str] = ()) -> Result:
+    """`mine` holds the ids of what we put in this piece ourselves."""
     def result(outcome: str, words: str = "") -> Result:
         return Result(piece, outcome, _words(words or outcome, language))
 
@@ -167,37 +198,44 @@ def _remove(piece: Piece, language: str) -> Result:
     if allowed and piece.project not in allowed:
         return result("left", "project")
     try:
-        seen = look(piece)
+        seen, now = _judge(piece)
     except Exception as error:  # noqa: BLE001 - a check that breaks is not a yes
         logger.warning("could not check %s: %s", piece.action, type(error).__name__)
-        seen = "unsure"
-    if seen in ("unsure", "other"):
+        seen, now = "unsure", None
+    if seen in ("unsure", "other", "not_proven"):
         return result("left", seen)
     if seen in ("gone", "over"):
         return result("gone", seen)
-    if piece.left == "unsure" and not piece.fresh:
-        return result("left", "not_proven")
+    kind = pieces.KINDS[piece.action]
+    if kind.strangers and kind.strangers(now) - set(mine):
+        return result("left", "shared")
+    flag, field = kind.guard
+    only = str(now.get(field) or "") if flag else ""
+    if flag and not only:
+        return result("left", "unsure")  # Without it the delete could take a newer one.
 
-    name = pieces.KINDS[piece.action].delete
+    name = kind.delete
     action = get(name)
     try:
         params = action.params.model_validate(pieces.delete_params(piece.action, piece.where))
-        done = action.handler(params, RunContext(piece.project, piece.region, approved=frozenset({name})))
+        with runner.watching(_OnlyThisOne(f"{flag}={only}") if flag else None):
+            done = action.handler(params, RunContext(piece.project, piece.region, approved=frozenset({name})))
         if not done.ok:
             return Result(piece, "failed", _why_not(piece, done.message, language))
         after = look(piece)
     except Exception as error:  # noqa: BLE001 - the other pieces still get their turn
         logger.warning("%s broke off: %s", name, type(error).__name__)
         return result("failed", "crash")
-    return result("removed") if after in ("gone", "over") else result("asked")
+    # "other" means ours is gone and somebody already made a new one.
+    return result("removed") if after in ("gone", "over", "other") else result("asked")
 
 
 def clean_up(book: Ledger, ids: Iterable[str], language: str = "en") -> list[Result]:
     """Removes these pieces, newest first. What is gone comes off the list, the rest stays on it."""
     discover()
     wanted, items = set(ids), book.pieces
-    held = {piece.id: piece for piece in items}
-    if wanted - set(held):
+    held = _by_place(items)
+    if wanted - {piece.id for piece in items}:
         raise NotOnTheList
     # What goes away with a piece we remove is reported too.
     doing = [p for p in reversed(items) if p.id in wanted or ((holder := _holder(p, held)) and holder.id in wanted)]
@@ -205,21 +243,43 @@ def clean_up(book: Ledger, ids: Iterable[str], language: str = "en") -> list[Res
         return [Result(piece, "left", _words("practice", language)) for piece in doing]
 
     done: dict[str, Result] = {}
+
+    def settle(piece: Piece, result: Result) -> None:
+        done[piece.id] = result
+        if result.status == "gone":
+            book.drop([piece.id])
+
+    def alone(piece: Piece) -> Result:
+        if not _provable(piece):
+            return _by_hand(piece, language)
+        emit("info", "worker", _t(language, f"Removing {piece.name}", f"Quitando {piece.name}"))
+        mine = {p.where.get("deployed_model", "") for p in items if parent_place(p) == place(piece)}
+        return _remove(piece, language, mine)
+
+    later = []
     for piece in doing:
         holder = _holder(piece, held)
         if holder and holder.id in wanted:
-            continue  # Known once its holder is done.
-        if holder or _by_hand(piece, held):
-            done[piece.id] = Result(piece, "by_hand", _words("by_hand", language))
-            continue
-        emit("info", "worker", _t(language, f"Removing {piece.name}", f"Quitando {piece.name}"))
-        done[piece.id] = _remove(piece, language)
-        if done[piece.id].status == "gone":
-            book.drop([piece.id])
-    for piece in doing:
-        if piece.id not in done:
-            holder = done[_holder(piece, held).id]
-            done[piece.id] = Result(piece, holder.outcome, holder.message)
-            if holder.status == "gone":
-                book.drop([piece.id])
+            later.append(piece)  # Known once its holder is done.
+        else:
+            settle(piece, alone(piece))
+    for piece in later:
+        holder = done[_holder(piece, held).id]
+        if holder.status == "gone" or not _provable(piece):
+            settle(piece, Result(piece, holder.outcome, holder.message))
+        else:
+            settle(piece, alone(piece))  # The holder stays, and this part of it is ours.
     return [done[piece.id] for piece in doing]
+
+
+def _by_hand(piece: Piece, language: str) -> Result:
+    """Never deleted here. It comes off the list once Google says it is gone, or finished."""
+    try:
+        seen = look(piece)
+    except Exception as error:  # noqa: BLE001 - then it stays on the list
+        logger.warning("could not check %s: %s", piece.action, type(error).__name__)
+        seen = "unsure"
+    if seen in ("gone", "over"):
+        return Result(piece, "gone", _words(seen, language))
+    message = _words(_why_by_hand(piece), language)
+    return Result(piece, "by_hand", message)

@@ -2,26 +2,34 @@
 
 import json
 import threading
-from datetime import datetime, timezone
 
 import pytest
 from fastapi.testclient import TestClient
 
-from orchestrator_core import ledger
+from orchestrator_core import ledger, pieces
 from orchestrator_core.testing import fake_runner
 
 from cloud_orchestrator.agents.orchestrator.tests.test_conversation_ux import _happy_cloud
 from test_web_ui import BUCKET_PLAN, TWO_PIECES, FakeChat, scripted_server, yes_to
 
 
+MARKED = {"cloud-orchestrator-id": "ab12"}
+
+
+@pytest.fixture(autouse=True)
+def one_mark(monkeypatch):
+    """These fakes always show the same answer, so every piece gets the same mark."""
+    monkeypatch.setattr(pieces, "new_mark", lambda _kind: "ab12")
+
+
 def made_now():
-    return json.dumps({"name": "demo-photos", "location": "US-CENTRAL1", "creation_time": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S+0000")})
+    return json.dumps({"name": "demo-photos", "location": "US-CENTRAL1", "labels": MARKED})
 
 
 def cloud_with(fr):
     _happy_cloud(fr)
     fr.on("gcloud", "storage", "buckets", "describe", stdout=made_now())
-    fr.on("gcloud", "pubsub", "topics", "describe", stdout=json.dumps({"name": "projects/demo-project/topics/demo-found"}))
+    fr.on("gcloud", "pubsub", "topics", "describe", stdout=json.dumps({"labels": MARKED}))
 
 
 def deletes(fr):

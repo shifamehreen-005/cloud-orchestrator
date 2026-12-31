@@ -78,8 +78,14 @@ def _t(language: str, english: str, spanish: str) -> str:
     return spanish if language == "es" else english
 
 
+# Pieces that one step makes on the way. They are on the list, and are no action of their own.
+_PARTS = {"vertex.upload_model": "low", "vertex.deploy_model": "paid"}
+
+
 def tier(action: str) -> str:
     """free, low, paid or unknown. Taking something away never adds a cost."""
+    if action in _PARTS:
+        return _PARTS[action]
     found = get(action) if action else None
     if found is None:
         return "unknown"
@@ -89,7 +95,7 @@ def tier(action: str) -> str:
 def removes(action: str) -> bool:
     """True when the step only takes something away, so there is no cost to talk about."""
     found = get(action) if action else None
-    return bool(found and found.destructive and re.search(r"\.(?:delete|cancel)_", action))
+    return bool(found and found.destructive and re.search(r"\.(?:delete|cancel|undeploy)_", action))
 
 
 def tier_label(name: str, language: str = "en") -> str:

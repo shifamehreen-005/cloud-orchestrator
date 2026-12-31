@@ -9,8 +9,7 @@ from fastapi.testclient import TestClient
 
 from cloud_orchestrator.agents.orchestrator.tests.test_conversation_ux import _happy_cloud
 from cloud_orchestrator.agents.worker_hub_agent.execute_plan import execute_plan
-from orchestrator_core import built, clean_up, ledger, pieces, runner
-from orchestrator_core.registry import all_actions, discover, get
+from orchestrator_core import built, clean_up, ledger, runner
 from orchestrator_core.services import cloud_sql
 from orchestrator_core.testing import fake_runner
 from test_web_ui import scripted_server, yes_to
@@ -32,6 +31,7 @@ class Google:
     def __init__(self, fr, ends="ok", made=True, first=NOT_THERE):
         self.fr, self.ends, self.made, self.first = fr, ends, made, first
         self.there = None
+        Admin.google = self
 
     def __call__(self, args, stdin, timeout, env):
         answer = self.fr(args, stdin, timeout, env)
@@ -49,13 +49,22 @@ class Google:
 
 
 class Admin:
-    """The part of Google that sets passwords. It says no."""
+    """Google's Admin API. It labels a server, and it refuses the password."""
 
-    def __getattr__(self, _name):
-        return lambda *a, **k: self
+    asked = google = None
+
+    def __getattr__(self, name):
+        def call(**more):
+            self.asked = name
+            if name == "patch":
+                Admin.google.there["settings"] = more["body"]["settings"]
+            return self
+        return call
 
     def execute(self):
-        raise RuntimeError("the password was refused")
+        if self.asked == "update":
+            raise RuntimeError("the password was refused")
+        return {"status": "DONE"}
 
 
 @pytest.fixture(autouse=True)
@@ -78,25 +87,27 @@ def deletes(fr):
     return [c for c in fr.commands if "delete" in c]
 
 
-@pytest.mark.parametrize("ends, left", [
-    ("ok", "partly"),  # Made, and then the password was refused.
-    ("timeout", "unsure"),
-    ("ERROR: Operation is taking longer than expected. The connection timed out.", "unsure"),
-    ("ERROR: (gcloud.sql.instances.create) [INTERNAL_ERROR] Failed to create subnetwork.", "partly"),  # Failed, and the server is there.
+@pytest.mark.parametrize("ends, left, ours", [
+    ("ok", "partly", True),  # Made and marked, and then the password was refused.
+    # gcloud can't mark a server while it makes it. So when the create is cut off, nothing proves it is ours.
+    ("timeout", "unsure", False),
+    ("ERROR: Operation is taking longer than expected. The connection timed out.", "unsure", False),
+    ("ERROR: (gcloud.sql.instances.create) [INTERNAL_ERROR] Failed to create subnetwork.", "unsure", False),
 ])
-def test_a_paid_server_that_exists_is_listed_said_and_removed(ends, left):
+def test_a_paid_server_that_exists_is_listed_said_and_only_removed_when_it_is_ours(ends, left, ours):
     with fake_runner() as fr:
         book, result = run(Google(fr, ends))
         assert result["status"] == "failed" and built.outcome(result) == left and result["resource"] == "demo-sql"
         [row] = clean_up.standing(book)
-        assert (row["name"], row["cost"], row["can_remove"], row["left"]) == ("demo-sql", "paid", True, left)
+        assert (row["name"], row["cost"], row["can_remove"], row["left"]) == ("demo-sql", "paid", ours, left)
         assert ("Partly set up" if left == "partly" else "Not sure") in row["note"]
         line = built.line(built.after([], [result]))
         assert "nothing yet" not in line and "demo-sql" in line and "cost money" in line
         assert ("partly set up" if left == "partly" else "not sure") in line
         assert "nada todavía" not in (es := built.line(built.after([], [result]), "es")) and "costar dinero" in es
-        assert [r.outcome for r in clean_up.clean_up(book, [row["id"]])] == ["removed"]
-        assert len(deletes(fr)) == 1 and book.pieces == []
+        assert ("Check this one yourself" in row["note"] and "cost money" in row["warning"]) is not ours
+        assert [r.outcome for r in clean_up.clean_up(book, [row["id"]])] == ["removed" if ours else "by_hand"]
+        assert len(deletes(fr)) == int(ours) and len(book.pieces) == int(not ours)
 
 
 def test_a_create_google_refused_is_not_listed():
@@ -115,7 +126,7 @@ def test_a_server_that_was_there_before_is_never_ours():
         google = Google(fr, "timeout", made=False)
         book, _ = run(google)
         google.there = {"name": "demo-sql", "createTime": stamp(-9999)}
-        assert [r.outcome for r in clean_up.clean_up(book, [book.pieces[0].id])] == ["left"]
+        assert [r.outcome for r in clean_up.clean_up(book, [book.pieces[0].id])] == ["by_hand"]
     assert deletes(fr) == []
 
 
@@ -133,8 +144,8 @@ def test_without_proof_it_was_not_there_before_it_is_left_alone():
         book, result = run(google, step)
         assert built.outcome(result) == "unsure"
         [done] = clean_up.clean_up(book, [book.pieces[0].id])
-        assert done.outcome == "left" and "not sure I made" in done.message
-        fr.on("gcloud", "storage", "buckets", "describe", returncode=1, stderr="gs://demo-photos not found: 404")
+        assert done.outcome == "by_hand" and "can't prove that I made it" in done.message
+        fr.on("gcloud", "storage", "buckets", "describe", returncode=1, stderr="ERROR: (gcloud.storage.buckets.describe) gs://demo-photos not found: 404.")
         assert [r.outcome for r in clean_up.clean_up(book, [book.pieces[0].id])] == ["gone"]
     assert deletes(fr) == [] and book.pieces == []
 
@@ -155,17 +166,8 @@ def test_an_endpoint_whose_model_did_not_load_can_be_removed():
 
         book, result = run(google, step)
     assert built.outcome(result) == "partly"
-    assert book.pieces[0].where == {"endpoint": "88", "region": "us-central1"}
-
-
-def test_every_create_that_runs_a_command_says_which_one_it_is():
-    """So that a new action can't make something nobody hears about."""
-    discover()
-    by_client = {"cloud_sql.create_user", "firestore.seed_docs", "vertex.batch_predict"}  # They say it in the result.
-    creates = {name for name in pieces.KINDS} - by_client
-    assert creates == {name for name in pieces.MAKING}
-    assert {name for name in all_actions() if get(name).creates} <= set(pieces.KINDS) | {
-        "cloud_run.update_env", "firestore.set_ttl", "secret_manager.add_version"}  # They change what is already there.
+    assert [(p.action, p.left, p.where.get("endpoint", p.where.get("model"))) for p in book.pieces] == [
+        ("vertex.upload_model", "partly", "77"), ("vertex.deploy_endpoint", "partly", "88"), ("vertex.deploy_model", "unsure", "88")]
 
 
 def test_a_job_that_may_have_started_is_not_forgotten():

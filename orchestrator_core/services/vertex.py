@@ -52,6 +52,7 @@ _ACTIVE_JOB_STATES = frozenset(
 DOCS_TRAIN = "https://cloud.google.com/sdk/gcloud/reference/ai/custom-jobs/create"
 DOCS_TRAIN_LIST = "https://cloud.google.com/sdk/gcloud/reference/ai/custom-jobs/list"
 DOCS_UPLOAD = "https://cloud.google.com/sdk/gcloud/reference/ai/models/upload"
+DOCS_MODELS_DELETE = "https://cloud.google.com/sdk/gcloud/reference/ai/models/delete"
 DOCS_MODELS_LIST = "https://cloud.google.com/sdk/gcloud/reference/ai/models/list"
 DOCS_EP_CREATE = "https://cloud.google.com/sdk/gcloud/reference/ai/endpoints/create"
 DOCS_EP_DEPLOY = "https://cloud.google.com/sdk/gcloud/reference/ai/endpoints/deploy-model"
@@ -109,6 +110,17 @@ class BatchPredict(BaseModel):
 
 class DeleteEndpoint(BaseModel):
     endpoint: str
+    region: str = ""
+
+
+class UndeployModel(BaseModel):
+    endpoint: str = Field(..., description="Endpoint id, in numbers")
+    deployed_model: str = Field(..., description="Id the model has on this endpoint, in numbers")
+    region: str = ""
+
+
+class DeleteModel(BaseModel):
+    model: str = Field(..., description="Model id, in numbers")
     region: str = ""
 
 
@@ -681,6 +693,7 @@ def batch_predict(p: BatchPredict, ctx: RunContext) -> ActionResult:
         #   machine_type=None, starting_replica_count=None, max_replica_count=None,
         #   project=None, location=None, sync=True, ...)
         asked = True
+        runner.starting()
         job = client.BatchPredictionJob.create(
             job_display_name=job_name,
             model_name=model_id,
@@ -797,3 +810,50 @@ def delete_endpoint(p: DeleteEndpoint, ctx: RunContext) -> ActionResult:
     if _not_found(_err(deleted)):
         return ActionResult(action_name, Status.DELETED, display, "endpoint already absent")
     return _fail(action_name, display, _err(deleted))
+
+
+@action(
+    "vertex.undeploy_model",
+    params=UndeployModel,
+    summary="Take one model off an endpoint and leave the endpoint and its other models. PAID. Needs approval. Experimental.",
+    cost=Cost.PAID,
+    maturity=Maturity.EXPERIMENTAL,
+    apis=("aiplatform.googleapis.com",),
+    creates=False,
+    destructive=True,
+    docs=(DOCS_EP_UNDEPLOY, DOCS_EP_DESCRIBE),
+)
+def undeploy_model(p: UndeployModel, ctx: RunContext) -> ActionResult:
+    args = ["endpoints", "undeploy-model", p.endpoint, f"--deployed-model-id={p.deployed_model}"]
+    return _take_away("vertex.undeploy_model", p.deployed_model, [p.endpoint, p.deployed_model], args, p.region, ctx)
+
+
+@action(
+    "vertex.delete_model",
+    params=DeleteModel,
+    summary="Delete one uploaded model (fails while an endpoint still serves it). Needs approval. Experimental.",
+    cost=Cost.LOW,
+    maturity=Maturity.EXPERIMENTAL,
+    apis=("aiplatform.googleapis.com",),
+    creates=False,
+    destructive=True,
+    docs=(DOCS_MODELS_DELETE,),
+)
+def delete_model(p: DeleteModel, ctx: RunContext) -> ActionResult:
+    return _take_away("vertex.delete_model", p.model, [p.model], ["models", "delete", p.model], p.region, ctx)
+
+
+def _take_away(action_name: str, resource: str, ids: list[str], args: list[str], region: str, ctx: RunContext) -> ActionResult:
+    try:
+        project = _check_project(ctx)
+        region = _region(region, ctx)
+        if wrong := [value for value in ids if not re.fullmatch(r"[0-9]{1,20}", value)]:
+            raise ValidationError(f"this needs the id in numbers, not a name: {wrong[0]!r}")
+    except ValidationError as exc:
+        return _fail(action_name, resource, str(exc))
+    gone = runner.run_gcloud(["ai", *args, f"--region={region}", f"--project={project}", "--quiet"], timeout=DEPLOY_TIMEOUT_S)
+    if gone.ok:
+        return ActionResult(action_name, Status.DELETED, resource)
+    if _not_found(_err(gone)):
+        return ActionResult(action_name, Status.DELETED, resource, "already absent")
+    return _fail(action_name, resource, _err(gone))

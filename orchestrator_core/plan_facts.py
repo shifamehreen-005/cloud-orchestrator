@@ -29,7 +29,7 @@ _SPANISH = {
     "cloud_run_service": "Servicio web", "cluster": "Clúster", "collection": "Colección",
     "collection_ids": "Colecciones", "comparison": "Comparación", "connector": "Conector",
     "container_image_uri": "Imagen", "dashboard_id": "Id de la página", "database": "Base de datos",
-    "database_version": "Versión de la base", "dataset": "Conjunto de datos", "deployment": "App",
+    "database_version": "Versión de la base", "dataset": "Conjunto de datos", "deployed_model": "Modelo en línea", "deployment": "App",
     "deps_bucket": "Depósito de dependencias", "dest_id": "Destino", "dest_project": "Proyecto de destino",
     "dest_type": "Tipo de destino", "destination": "Destino", "direction": "Dirección",
     "display_name": "Nombre visible", "documents": "Registros", "duration_seconds": "Duración en segundos",

@@ -33,6 +33,10 @@ _DATA_JOB = ("Data job", "Trabajo de datos")
 _K8S = ("Kubernetes cluster", "Clúster de Kubernetes")
 _MODEL = ("AI model job", "Trabajo de modelo de IA")
 
+_UPLOADED = ("Uploaded AI model", "Modelo de IA subido")
+_ONLINE = ("AI model that is online", "Modelo de IA en línea")
+_PARTS = {"vertex.upload_model": _UPLOADED, "vertex.deploy_model": _ONLINE}  # Made inside a bigger step.
+
 _ACTIONS: dict[str, tuple[tuple[str, str], str, str]] = {
     "artifacts.build_image": (_IMAGES, "Packs your app so it can run", "Empaqueta tu app para poder ejecutarla"),
     "artifacts.create_repo": (_IMAGES, "Keeps packed copies of your app", "Guarda copias empaquetadas de tu app"),
@@ -105,8 +109,10 @@ _ACTIONS: dict[str, tuple[tuple[str, str], str, str]] = {
     "storage.set_public_read": (_BUCKET, "Lets anyone on the internet see files", "Permite que cualquiera vea los archivos"),
     "storage.upload_blob": (_BUCKET, "Adds a file to the bucket", "Agrega un archivo al depósito"),
     "vertex.batch_predict": (_MODEL, "Runs your model on many rows", "Ejecuta tu modelo con muchas filas"),
+    "vertex.delete_model": (_UPLOADED, "Deletes the uploaded model", "Borra el modelo subido"),
     "vertex.delete_endpoint": (_MODEL, "Takes the model offline", "Saca el modelo de línea"),
     "vertex.deploy_endpoint": (_MODEL, "Puts your model online", "Pone tu modelo en línea"),
+    "vertex.undeploy_model": (_ONLINE, "Takes one model offline", "Saca un modelo de línea"),
     "vertex.train_custom": (_MODEL, "Trains your model", "Entrena tu modelo"),
     "vpc.create_firewall_rule": (("Firewall rule", "Regla de firewall"), "Controls who can reach your network", "Controla quién llega a tu red"),
     "vpc.create_network": (_NET, "Connects your machines privately", "Conecta tus máquinas en privado"),
@@ -160,7 +166,7 @@ def step_note(action: str, language: str = "en") -> str:
 
 
 def type_name(action: str, language: str = "en") -> str:
-    return _ACTIONS.get(action or "", _UNKNOWN)[0][1 if language == "es" else 0]
+    return (_PARTS.get(action or "") or _ACTIONS.get(action or "", _UNKNOWN)[0])[1 if language == "es" else 0]
 
 
 def known_actions() -> set[str]:

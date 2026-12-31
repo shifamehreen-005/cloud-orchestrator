@@ -196,7 +196,7 @@ def test_only_the_deleted_kind_leaves():
 
 
 def _refuse(cloud):
-    cloud.on("gcloud", "storage", "buckets", "create", "gs://demo-cats", returncode=1, stderr="permission denied")
+    cloud.on("gcloud", "storage", "buckets", "create", "gs://demo-cats", returncode=1, stderr="ERROR: (gcloud.x) PERMISSION_DENIED: permission denied")
 
 
 def test_a_failed_or_skipped_piece_is_not_on_the_list():

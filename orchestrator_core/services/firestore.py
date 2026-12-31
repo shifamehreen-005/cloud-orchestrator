@@ -10,7 +10,7 @@ from pydantic import BaseModel, Field
 
 from orchestrator_core import google_errors, runner, secrecy, validate
 from orchestrator_core.registry import Cost, Maturity, RunContext, action
-from orchestrator_core.results import ActionResult, Status, redact
+from orchestrator_core.results import ActionResult, Status, redact, refused
 from orchestrator_core.services._existing import compare
 from orchestrator_core.validate import ValidationError
 
@@ -338,6 +338,7 @@ def seed_docs(p: SeedDocs, ctx: RunContext) -> ActionResult:
     created_ids: list[str] = []
     updated_ids: list[str] = []
     unchanged_ids: list[str] = []
+    asked = False
     try:
         col = client.collection(collection)
         for doc_id, data in prepared:
@@ -348,6 +349,9 @@ def seed_docs(p: SeedDocs, ctx: RunContext) -> ActionResult:
             if exists and current == data:
                 unchanged_ids.append(doc_id)
                 continue
+            if not exists:
+                asked = True
+                runner.starting()
             ref.set(data)
             if exists:
                 updated_ids.append(doc_id)
@@ -358,6 +362,8 @@ def seed_docs(p: SeedDocs, ctx: RunContext) -> ActionResult:
         failed = _fail(action_name, f"{database}/{collection}", str(safe))
         if created_ids:
             failed.details["left"] = "partly"  # The first ones are saved.
+        elif asked and not refused(exc):
+            failed.details["left"] = "unsure"
         return failed
 
     details = {

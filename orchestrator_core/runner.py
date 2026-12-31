@@ -85,26 +85,48 @@ def set_backend(backend: Optional[Backend]) -> None:
     _backend = backend or _subprocess_backend
 
 
-@dataclass(frozen=True)
-class Ran:
-    """One command, and its answer. None when it was cut off, so nobody knows what it did."""
+class Watcher:
+    """Hears about each command of a block, before Google does and after. This one changes nothing."""
 
-    args: list[str]
-    result: Optional[RunResult]
+    def before(self, args: list[str]) -> list[str]:
+        """The command that will really run. It may get flags that mark or protect a piece."""
+        return args
+
+    def after(self, args: list[str], result: Optional[RunResult], started: bool = True) -> None:
+        """`result` is None when it was cut off, so nobody knows what it did, or when it never started."""
+
+    def starting(self) -> None:
+        """Google's Python client is about to make something, so there is no command to see."""
+
+    def put_mark(self, put: Callable[[str], object]) -> None:
+        """The handler can put a mark on the piece it just made, by calling `put` with it."""
 
 
-_watched: ContextVar[Optional[list[Ran]]] = ContextVar("commands_of_this_step", default=None)
+_watched: ContextVar[Optional[Watcher]] = ContextVar("who_hears_the_commands", default=None)
 
 
 @contextmanager
-def watching() -> Iterator[list[Ran]]:
-    """The commands that run inside this block, oldest first."""
-    ran: list[Ran] = []
-    mark = _watched.set(ran)
+def watching(watcher: Optional[Watcher]) -> Iterator[None]:
+    """`watcher` hears the commands that run inside this block. Nobody does inside watching(None)."""
+    mark = _watched.set(watcher)
     try:
-        yield ran
+        yield
     finally:
         _watched.reset(mark)
+
+
+def starting() -> None:
+    """Call this right before Google's Python client makes something."""
+    if watcher := _watched.get():
+        with watching(None):
+            watcher.starting()
+
+
+def put_mark(put: Callable[[str], object]) -> None:
+    """For a piece whose create command takes no mark: `put` gets one, and puts it on the piece."""
+    if watcher := _watched.get():
+        with watching(None):
+            watcher.put_mark(put)
 
 
 def run(
@@ -119,17 +141,20 @@ def run(
     for a in argv:
         if "\x00" in a or "\n" in a:
             raise ValueError("control character in argument")
-    ran = _watched.get()
-    try:
-        result = _backend(argv, stdin, timeout, env)
-    except (FileNotFoundError, PermissionError, ValueError):
-        raise  # It never started.
-    except Exception:
-        if ran is not None:
-            ran.append(Ran(argv, None))
-        raise
-    if ran is not None:
-        ran.append(Ran(argv, result))
+    watcher = _watched.get()
+    if watcher is None:
+        return _backend(argv, stdin, timeout, env)
+    with watching(None):  # What the watcher runs itself is not part of the step.
+        argv = watcher.before(argv)
+        try:
+            result = _backend(argv, stdin, timeout, env)
+        except (FileNotFoundError, PermissionError, ValueError):
+            watcher.after(argv, None, started=False)
+            raise
+        except Exception:
+            watcher.after(argv, None)
+            raise
+        watcher.after(argv, result)
     return result
 
 

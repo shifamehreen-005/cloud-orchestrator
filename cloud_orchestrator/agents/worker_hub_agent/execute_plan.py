@@ -674,12 +674,14 @@ def execute_plan(
         _tell_start(step, secrets)
         # Handlers know their action, not the step id. The approval counts for this step only.
         approved_here = {step.id, step.action} if _approved_for(step, run_ctx) else set()
-        with runner.watching() as ran:
+        called = str(redact(resource_from_step(step.model_dump()), secrets))
+        noted = ledger.current().step(step.action, params, run_ctx, called)
+        with runner.watching(noted):
             outcome = _run_handler(action, params, replace(run_ctx, approved=frozenset(approved_here)), secrets)
         if not outcome.ok and not outcome.resource:
-            outcome.resource = str(redact(resource_from_step(step.model_dump()), secrets))  # It broke off, so it gave no name.
+            outcome.resource = called  # It broke off, so it gave no name.
         try:
-            ledger.current().after_step(step.action, params, run_ctx, outcome, started, ran)
+            noted.finish(outcome)
         except Exception as exc:  # noqa: BLE001 - the piece is built whether or not we can note it
             logger.error("could not note what %s made: %s", step.action, type(exc).__name__)
         _tell_end(step, outcome, secrets, started)

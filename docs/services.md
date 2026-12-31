@@ -3,7 +3,7 @@
 - Cost is what the code declares. Google Cloud can still bill for `free` actions (storage, traffic).
 - Maturity: `offline_tested` means offline tests pass. `experimental` is offered only when you name the service. `stable` means a saved live result, and nothing has that yet.
 - `paid` and delete or public-access actions need your approval.
-- All 83 actions with docs links: `python scripts/gen_service_table.py`
+- All 85 actions with docs links: `python scripts/gen_service_table.py`
 
 | Service | What it can do | Cost note | Maturity | Not supported and limits |
 | --- | --- | --- | --- | --- |
@@ -23,5 +23,5 @@
 | `pubsub` | create_topic, create_subscription, publish, pull, delete_topic, delete_subscription | free | offline_tested | Pull subscriptions only; messages cannot contain newlines |
 | `secret_manager` | create_secret, add_version, access_secret, delete_secret | low | offline_tested | Never shows a value, only length and fingerprint; creating an existing secret adds no version |
 | `storage` | create_bucket, upload_blob, set_lifecycle_rule, set_public_read, delete_file, delete_bucket | free | offline_tested | Deletes only empty buckets; upload does not overwrite |
-| `vertex` | train_custom, deploy_endpoint, batch_predict, delete_endpoint | paid, bills while running | experimental | Small machine types only; training needs your container or package |
+| `vertex` | train_custom, deploy_endpoint, batch_predict, delete_endpoint, undeploy_model, delete_model | paid, bills while running | experimental | Small machine types only; training needs your container or package |
 | `vpc` | create_network, create_subnet, list_subnets, create_firewall_rule, create_serverless_connector, delete_subnet, delete_firewall_rule, delete_serverless_connector, delete_network | free, connector paid | offline_tested | SSH from anywhere is refused |

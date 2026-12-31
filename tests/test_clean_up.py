@@ -3,7 +3,7 @@
 import json
 import re
 import time
-from datetime import datetime, timedelta, timezone
+from dataclasses import replace
 
 import pytest
 
@@ -35,37 +35,45 @@ WHERE = {
     "storage.create_bucket": ({"bucket": "demo-photos"}, "demo-photos"),
     "storage.upload_blob": ({"bucket": "demo-photos", "file": "a/cat.png"}, "gs://demo-photos/a/cat.png"),
     "vertex.deploy_endpoint": ({"endpoint": "123", "region": "us-central1"}, "demo-model"),
+    "vertex.upload_model": ({"model": "77", "region": "us-central1"}, "demo-model"),
+    "vertex.deploy_model": ({"endpoint": "123", "deployed_model": "5", "region": "us-central1"}, "demo-model"),
     "vpc.create_network": ({"network": "demo-net"}, "demo-net"),
     "vpc.create_subnet": ({"subnet": "demo-part", "region": "us-central1"}, "demo-part"),
     "vpc.create_firewall_rule": ({"name": "demo-rule"}, "demo-rule"),
-    "vpc.create_serverless_connector": ({"connector": "demo-link", "region": "us-central1", "network": "demo-net"}, "demo-link"),
+    "vpc.create_serverless_connector": ({"connector": "demo-link", "region": "us-central1"}, "demo-link"),
 }
+REMOVED = [a for a in WHERE if a != "vpc.create_serverless_connector"]  # Nothing can prove that one.
+CONNECTOR = "vpc.create_serverless_connector"
 
 
-def piece(action, name=None, where=None, made=NOW):
+def piece(action, name=None, where=None, **more):
     known = WHERE.get(action, ({}, "demo-thing"))
     where, name = known[0] if where is None else where, name or known[1]
-    return ledger.Piece(ledger._id(PROJECT, action, where, name), action, name, PROJECT, "us-central1", where, "free", made - 5, made)
+    kind = pieces.KINDS[action]
+    proof = {"id": "4242"} if kind.uid else {"mark": "ab12"} if kind.mark else {}
+    return ledger.Piece(f"{action}:{name}:{sorted(where.items())}", action, name, PROJECT, "us-central1", where, "free", NOW - 5, NOW,
+                        **{"proof": proof, **more})
 
 
-def answer(item, made=NOW):
+def answer(item, mark="ab12", uid="4242"):
     """What Google shows for this piece, with every field a check looks at."""
     kind, where = pieces.KINDS[item.action], {**item.where, "project": PROJECT}
     now = {
-        "id": where.get("job_id"), "currentState": "JOB_STATE_RUNNING", "network": f"https://x/networks/{where.get('network')}",
+        "id": where.get("job_id") or uid, "uid": uid, "uniqueId": uid, "generation": uid, "etag": "x1", "currentState": "JOB_STATE_RUNNING", "network": f"https://x/networks/{where.get('network')}",
         "email": item.name, "name": item.name, "topic": f"projects/{PROJECT}/topics/{where.get('topic')}",
     }
-    if item.action.startswith("pubsub."):
-        now["name"] = f"projects/{PROJECT}/{'topics' if 'topic' in item.action else 'subscriptions'}/{item.name}"
-    stamp = datetime.fromtimestamp(made, timezone.utc)
-    if kind.made == "creationTime":  # BigQuery counts milliseconds.
-        now["creationTime"] = str(int(made * 1000))
-    elif kind.made:
-        *outer, last = kind.made.split(".")
+    if item.action.startswith("vertex."):
+        now["name"] = f"projects/1/locations/us-central1/endpoints/{where.get('endpoint')}"
+    if item.action == "vertex.deploy_model":
+        now["deployedModels"] = [{"id": where["deployed_model"]}]
+    if kind.mark == "description":
+        now["description"] = f"for the team (cloud-orchestrator-id={mark})"
+    elif kind.mark:
+        *outer, last = kind.mark.split(".")
         spot = now
         for key in outer:
             spot = spot.setdefault(key, {})
-        spot[last] = stamp.strftime("%Y-%m-%dT%H:%M:%S.123456789Z" if last == "createTime" else "%Y-%m-%dT%H:%M:%S+0000")
+        spot[last] = {"cloud-orchestrator-id": mark}
     return now
 
 
@@ -86,16 +94,16 @@ class Cloud:
                 return RunResult(args, 0, shown, "")  # The delete action takes its own look.
             if self.deletes(args, item):
                 if item.id in self.refuse:
-                    return RunResult(args, 1, "", "ERROR: 409 it is not empty")
+                    return RunResult(args, 1, "", "ERROR: (gcloud.x) HTTPError 409: it is not empty")
                 if item.id not in self.slow:
                     del self.there[item.id]
                 return RunResult(args, 0, "", "")
         if {"delete", "rm", "cancel"} & set(args):
-            return RunResult(args, 1, "", "HTTPError 404: NOT_FOUND")
+            return RunResult(args, 1, "", "ERROR: (gcloud.x) HTTPError 404: gone")
         if "list" in args:
             accounts = [{"email": i.name} for i, _ in self.there.values() if i.action == "iam.create_sa"]
             return RunResult(args, 0, json.dumps(accounts), "")
-        return RunResult(args, 1, "", "NOT_FOUND: Not found: HTTPError 404: it was not found")
+        return RunResult(args, 1, "", "BigQuery error in show operation: Not found: Table a" if args[0] == "bq" else "ERROR: (gcloud.x) NOT_FOUND: gone")
 
     @staticmethod
     def names(args, item):
@@ -110,7 +118,7 @@ class Cloud:
             word in (names[0], item.name) or word.endswith((f"/{names[-1]}", f".{names[-1]}")) for word in words)
 
     def deletes(self, args, item):
-        return bool({"delete", "rm", "cancel"} & set(args)) and self.names(args, item)
+        return bool({"delete", "rm", "cancel", "undeploy-model"} & set(args)) and self.names(args, item)
 
     @property
     def deleted(self):
@@ -141,7 +149,7 @@ def said(results):
 # --- every kind ---
 
 
-@pytest.mark.parametrize("action", WHERE)
+@pytest.mark.parametrize("action", REMOVED)
 def test_each_kind_is_removed_and_checked(cloud, action):
     mine = piece(action)
     google, book = cloud(mine), ledger.Ledger(None, [mine])
@@ -160,7 +168,7 @@ def test_each_kind_can_be_gone_already(cloud, action):
     assert book.pieces == [] and google.deleted == []
 
 
-@pytest.mark.parametrize("words", ["PERMISSION_DENIED: Permission denied (or it may not exist)", "bq: command not found", "HTTPError 403: not found or no access", "You do not currently have an active account"])
+@pytest.mark.parametrize("words", ["ERROR: (gcloud.x) PERMISSION_DENIED: Permission denied (or it may not exist)", "bq: command not found", "ERROR: (gcloud.x) HTTPError 403: not found or no access", "ERROR: (gcloud.x) You do not currently have an active account selected."])
 @pytest.mark.parametrize("action", ["storage.create_bucket", "pubsub.create_topic", "bigquery.create_table"])
 def test_a_piece_we_cannot_check_is_left_alone(cloud, action, words):
     mine = piece(action)
@@ -171,14 +179,26 @@ def test_a_piece_we_cannot_check_is_left_alone(cloud, action, words):
     assert google.deleted == [] and book.pieces == [mine]
 
 
-@pytest.mark.parametrize("action", [a for a in WHERE if pieces.KINDS[a].made])
+@pytest.mark.parametrize("action", [a for a in REMOVED if not pieces.KINDS[a].itself])
 def test_a_piece_someone_else_made_under_the_same_name_is_left_alone(cloud, action):
     mine = piece(action)
     google, book = cloud(mine), ledger.Ledger(None, [mine])
-    google.there[mine.id] = (mine, json.dumps(answer(mine, NOW - timedelta(days=30).total_seconds())))
+    google.there[mine.id] = (mine, json.dumps(answer(mine, "cd34", "4343")))
     [result] = remove(book)
     assert (result.status, result.outcome) == ("failed", "left") and "not the one I made" in result.message
     assert google.deleted == [] and book.pieces == [mine]
+
+
+def test_a_piece_without_a_proof_is_never_deleted(cloud):
+    items = [piece(CONNECTOR), *(piece(a, proof={}) for a in REMOVED if not pieces.KINDS[a].itself)]
+    google, book = cloud(*items), ledger.Ledger(None, items)
+    assert {r.outcome for r in remove(book)} == {"by_hand"} and google.deleted == [] and len(book.pieces) == len(items)
+    assert all("Check this one yourself" in row["note"] and not row["can_remove"] for row in clean_up.standing(book))
+
+
+def test_one_that_can_cost_money_and_has_no_proof_is_said_in_red():
+    rows = clean_up.standing(ledger.Ledger(None, [replace(piece(CONNECTOR), cost="paid"), piece("pubsub.create_topic", proof={}), SERVER]))
+    assert [bool(row["warning"]) for row in rows] == [True, False, False]
 
 
 @pytest.mark.parametrize("shown", ["", "[]", "{}", "not json"])
@@ -192,10 +212,10 @@ def test_an_answer_that_shows_nothing_is_not_a_yes(cloud, shown):
 
 def test_every_action_that_makes_something_is_known_here():
     makes = {name for name, action in discover().items() if action.creates}
-    changes = {"cloud_run.update_env", "firestore.set_ttl", "secret_manager.add_version"}  # These never answer "created".
+    changes = {"cloud_run.update_env", "firestore.set_ttl"}  # They change a setting. Nothing new is made.
     assert makes - changes <= set(pieces.KINDS)
     for name, kind in pieces.KINDS.items():
-        assert get(name) and (not kind.delete or (get(kind.delete).destructive and kind.look)), name
+        assert (get(name) or name in pieces.PARTS["vertex.deploy_endpoint"]) and (not kind.delete or (get(kind.delete).destructive and kind.look)), name
         assert not kind.delete or name in WHERE, f"{name} has no test here"
 
 
@@ -254,7 +274,7 @@ def test_a_delete_google_has_not_finished_is_not_called_gone(cloud):
 def test_a_crash_on_one_piece_does_not_stop_the_rest(cloud, monkeypatch):
     topic, bucket = piece("pubsub.create_topic"), piece("storage.create_bucket")
     cloud(topic)
-    monkeypatch.setitem(pieces.KINDS, "storage.create_bucket", pieces.Kind(("bucket",), "storage.delete_bucket", look=lambda _w: 1 / 0, made="x"))
+    monkeypatch.setitem(pieces.KINDS, "storage.create_bucket", pieces.Kind(("bucket",), "storage.delete_bucket", look=lambda _w: ["x"] if _w["project"] == "x" else 1 / 0, mark="labels"))
     results = remove(ledger.Ledger(None, [topic, bucket]))
     assert [r.outcome for r in results] == ["left", "removed"]
 

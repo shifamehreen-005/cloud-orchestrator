@@ -11,6 +11,7 @@ from typing import Any, Callable, Optional
 from pydantic import BaseModel, Field, SecretStr
 
 from orchestrator_core import google_errors, runner, secret_box, validate
+from orchestrator_core.pieces import MARK
 from orchestrator_core.registry import Cost, Maturity, RunContext, action
 from orchestrator_core.results import ActionResult, Status, redact, refused
 from orchestrator_core.services._existing import Check, compare, different, parsed
@@ -339,6 +340,13 @@ def _set_user_password(service: Any, project: str, instance: str, username: str,
     _wait_admin_op(service, project, op)
 
 
+def _label(service: Any, project: str, instance: str, mark: str) -> None:
+    """Marks the server, so that clean-up can tell it from a later one with the same name. gcloud can't."""
+    # instances.patch(project=..., instance=..., body=...)
+    body = {"settings": {"userLabels": {MARK: mark}}}
+    _wait_admin_op(service, project, service.instances().patch(project=project, instance=instance, body=body).execute())
+
+
 def _insert_user(service: Any, project: str, instance: str, username: str, password: str, host: str) -> None:
     body = {"name": username, "password": password, "type": "BUILT_IN"}
     if host:
@@ -360,6 +368,7 @@ def _insert_user(service: Any, project: str, instance: str, username: str, passw
         "https://cloud.google.com/sdk/gcloud/reference/sql/instances/create",
         "https://cloud.google.com/sql/docs/postgres/admin-api/rest/v1/users/update",
         "https://cloud.google.com/sql/docs/postgres/instance-settings",
+        "https://cloud.google.com/sql/docs/mysql/admin-api/rest/v1/instances/patch",
     ),
 )
 def create_instance(p: CreateInstance, ctx: RunContext) -> ActionResult:
@@ -414,6 +423,7 @@ def create_instance(p: CreateInstance, ctx: RunContext) -> ActionResult:
                 return _existing_instance(name, instance, version, region, again.stdout)
         return _fail(name, instance, created.stderr, secrets)
 
+    runner.put_mark(lambda mark: _label(service, project, instance, mark))
     try:
         _set_user_password(
             service,
@@ -556,6 +566,7 @@ def create_user(p: CreateUser, ctx: RunContext) -> ActionResult:
     try:
         service = _sqladmin()
         asked = True
+        runner.starting()
         _insert_user(service, project, instance, username, password, host)
     except Exception as exc:
         err = _admin_error(exc)

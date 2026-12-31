@@ -1,7 +1,6 @@
 """python scripts/cleanup.py without a prefix: only what this tool made, and only after a yes."""
 
 import json
-from datetime import datetime, timezone
 
 import pytest
 
@@ -14,12 +13,11 @@ from scripts import cleanup
 def one_bucket(monkeypatch):
     monkeypatch.setattr(terminal, "own_language", lambda: "en")
     ledger.default_path().unlink(missing_ok=True)
-    now = datetime.now(timezone.utc)
     ledger.saved().add(ledger.Piece(
         "id1", "storage.create_bucket", "demo-photos", "demo-project", "us-central1", {"bucket": "demo-photos"}, "free",
-        now.timestamp(), now.timestamp()))
+        1.0, 2.0, proof={"mark": "ab12"}))
     with fake_runner() as fr:
-        fr.on("gcloud", "storage", "buckets", "describe", stdout=json.dumps({"creation_time": now.strftime("%Y-%m-%dT%H:%M:%S+0000")}))
+        fr.on("gcloud", "storage", "buckets", "describe", stdout=json.dumps({"labels": {"cloud-orchestrator-id": "ab12"}}))
         yield fr
     ledger.default_path().unlink(missing_ok=True)
 
@@ -48,7 +46,7 @@ def test_a_yes_removes_the_list_and_reports_each_piece(one_bucket, capsys):
     out = capsys.readouterr().out
     assert len(deletes(one_bucket)) == 1 and "gs://demo-photos" in deletes(one_bucket)[0]
     assert "Asked Google to remove it" in out and "https://console.cloud.google.com/" in out
-    one_bucket.on("gcloud", "storage", "buckets", "describe", returncode=1, stderr="not found: 404")
+    one_bucket.on("gcloud", "storage", "buckets", "describe", returncode=1, stderr="ERROR: (gcloud.storage.buckets.describe) gs://demo-photos not found: 404.")
     assert cleanup.run_cleanup([], prompt=lambda _m: "yes") == 0
     assert ledger.saved().pieces == []
     assert cleanup.run_cleanup([], prompt=lambda _m: "yes") == 0

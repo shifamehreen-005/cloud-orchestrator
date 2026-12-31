@@ -644,4 +644,4 @@ def test_the_same_name_for_something_else_is_not_a_dependency(_real_actions):
 def test_delete_then_create_keeps_its_order(_real_actions):
     delete = {"id": "d", "action": "storage.delete_bucket", "params": {"bucket": "demo-a"}}
     _results, commands = _failing(delete, BUCKET, fail=("nothing",))
-    assert [c[3] for c in commands if c[:3] == ["gcloud", "storage", "buckets"]] == ["delete", "create"]
+    assert [c[3] for c in commands if c[:3] == ["gcloud", "storage", "buckets"]] == ["delete", "create", "update"]  # The update marks it as ours.
