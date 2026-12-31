@@ -26,7 +26,7 @@ def ask(typed: str, member: str, **kw) -> Chat:
 
 
 def is_asked(chat: Chat) -> bool:
-    asked = "Who should get access?" in chat.reply or "¿Quién debe tener acceso?" in chat.reply
+    asked = any(q in chat.reply for q in ("Who should get access?", "What is their email address?", "¿Quién debe tener acceso?", "¿Cuál es su dirección de correo?"))
     assert asked == (consent.waiting_plan(chat.state) is None), chat.reply
     return asked
 

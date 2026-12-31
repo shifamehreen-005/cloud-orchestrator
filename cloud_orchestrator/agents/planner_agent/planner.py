@@ -23,7 +23,7 @@ from cloud_orchestrator.agents import consent
 from .access import member_to_use
 from .diagram import diagram_payload
 from .menu import load_registry, menu_json, service_of, user_named_service
-from . import replies
+from . import public, replies
 from . import state_questions
 from . import session as sess
 
@@ -139,33 +139,39 @@ class PlannerResult:
         return payload
 
 
-def detect_language(text: str) -> str:
-    sample = f" {(text or '').lower()} "
-    spanish_hits = sum(
-        1
-        for word in (
-            " el ",
-            " la ",
-            " los ",
-            " las ",
-            " quiero ",
-            " por favor ",
-            " crear ",
-            " región ",
-            " region ",
-            " necesito ",
-            " también ",
-            " tambien ",
-            " suscripción ",
-            " suscripcion ",
-            " contraseña ",
-            " cubo ",
-        )
-        if word in sample
-    )
-    if spanish_hits >= 2 or "¿" in (text or "") or "¡" in (text or ""):
+# Words that only one of the two languages has. "No", "a", "me" and "plan" are in both.
+_SPANISH_WORDS = frozenset(
+    "el la los las un una unos unas de del al en con para por que qué y o mi mis tu tus su sus es está están esta este esto eso esa "
+    "ese quiero quieres necesito necesita puedo puedes puede pueden quisiera hola gracias favor sí si también tambien pero como cómo cuanto cuánto "
+    "cuesta cuestan donde dónde cuando cuándo quien quién cual cuál crear crea creame créame haz hazme hacer dame dale deja borra "
+    "borrar elimina quita guarda guardar guarde comparte compartir agrega agregar añade pon ponle abre abrir subo subir sube usa usar "
+    "lugar fotos foto archivos archivo lista listo base datos cubo cubos depósito deposito servidor computadora ordenador máquina maquina "
+    "sitio página pagina tienda correo contraseña clave secreto región suscripción suscripcion cola mensajes amigo amiga jefe jefa "
+    "público publico pública privado nada todo todos algo hay ya ahora solo sólo muy más mas gratis barato región "
+    "llámalo llamalo gatos llamado llamada tengo tienes tiene sirve funciona pago pagar mes ver vea vean".split()
+)
+_ENGLISH_WORDS = frozenset(
+    "the an and or of to for in on with my your our it is are was be this that these those i i'm im you we they he she do does did don't dont "
+    "can could will would should want need make build create give let get put keep save store how what why when where who which "
+    "much many please thanks thank hello hi yes not have has had there here some any somewhere something place file files "
+    "photos pictures bucket website online computer cloud run delete remove add change instead called name actually cost pay each".split()
+)
+
+
+def _said_in(text: str) -> str:
+    """"es", "en", or "" when the words could be either, such as a name or "ok"."""
+    # Names, addresses and code say nothing about the language.
+    words = re.findall(r"(?<![\w@./-])[^\W\d_]+(?:'[a-z]+)?(?![\w@/-]|\.\w)", (text or "").lower().replace("’", "'"))
+    spanish = sum(word in _SPANISH_WORDS for word in words)
+    english = sum(word in _ENGLISH_WORDS for word in words)
+    if re.search(r"[¿¡]", text or "") or spanish > english:
         return "es"
-    return "en"
+    return "en" if english else ""
+
+
+def detect_language(text: str, before: str = "") -> str:
+    """The language of this message. `before` decides when the message alone doesn't show it."""
+    return _said_in(text) or (before if before in ("en", "es") else _said_in(before)) or "en"
 
 
 def _t(language: str, english: str, spanish: str) -> str:
@@ -359,6 +365,8 @@ Rules:
 - Never ask for a region. If the user did not name one, use "{replies.default_region()}". Copy a region the user typed exactly, even if it looks wrong.
 - Choose short resource names yourself. Do not ask for them.
 - Nothing is built while you plan. Never write "I am creating" or "I have created".
+- Sharing with a person or a group is iam.grant_resource_role. Ask "What is their email address?" when it was not given. Never use storage.set_public_read for that.
+- Set "public" to true, or use storage.set_public_read, only when the user said public, everyone or anyone.
 - Ask only for what THIS request needs. Do not add Firestore unless the user asked for a database, records, or documents.
 - Pub/Sub is global. Do not ask for a region when the plan is only Pub/Sub topics or subscriptions.
 - Never ask for a password or secret, and never write one. When a step needs one, the user types it in a box on the plan.
@@ -647,6 +655,7 @@ def _collect_questions(
     plan: Plan,
     conversation: str,
     language: str,
+    latest: str = "",
 ) -> list[str]:
     questions: list[str] = []
     if not plan.project:
@@ -678,7 +687,7 @@ def _collect_questions(
             if not empty:
                 continue
             if req == "member":
-                questions.append(replies.who_gets_access(language))
+                questions.append(replies.their_email(language) if public.names_a_person([latest]) else replies.who_gets_access(language))
             else:
                 questions.append(replies.missing_detail(step, req, language))
         for problem in _validate_step_names(step):
@@ -868,8 +877,16 @@ def _only_asks_settled_facts(parsed: dict[str, Any], kept: list[str], asked_prod
     )
 
 
-def _step_whys(parsed: dict[str, Any], plan: Plan, conversation: str, secrets: tuple[str, ...]) -> dict[str, str]:
-    """The model's reasons that are fit to show. Risky steps keep our own wording."""
+def _words_for_the_user(parsed: dict[str, Any]) -> str:
+    """The model's text that may be shown as it is, in an answer or a question."""
+    kind = replies.reply_kind(parsed)
+    if kind == "question":
+        return " ".join(map(str, _questions_of(parsed)))
+    return str(parsed.get("reply") or "") if kind == "answer" else ""
+
+
+def _step_whys(parsed: dict[str, Any], plan: Plan, conversation: str, secrets: tuple[str, ...], language: str) -> dict[str, str]:
+    """The model's reasons that are fit to show. Risky steps, and reasons in the wrong language, keep our own wording."""
     # The steps were just numbered in this order.
     whys = {
         f"s{index}": clean_why(raw.get("why"), conversation, secrets)
@@ -879,7 +896,7 @@ def _step_whys(parsed: dict[str, Any], plan: Plan, conversation: str, secrets: t
     return {
         step.id: whys[step.id]
         for step in plan.steps
-        if whys.get(step.id) and not _needs_approval(step) and not replies.claims_work(whys[step.id])
+        if whys.get(step.id) and (_said_in(whys[step.id]) or language) == language and not _needs_approval(step) and not replies.claims_work(whys[step.id])
     }
 
 
@@ -1054,8 +1071,7 @@ def plan_turn(
     prompt = secrecy.hide_typed(prompt, state)
     _state_set(state, sess.HID_SOMETHING, secrecy.why_hidden(prompt, state))
     if secrecy.GOOGLE_KEY in prompt:
-        stored = str(_state_get(state, sess.REPLY_LANGUAGE) or "en")
-        language = "es" if "es" in (stored, detect_language(prompt)) else "en"
+        language = detect_language(prompt.replace(secrecy.GOOGLE_KEY, " "), str(_state_get(state, sess.REPLY_LANGUAGE) or ""))
         return _say(state, replies.keys_go_elsewhere(language), language)
     decision = consent.decide(prompt, state)
     _start_turn(state)
@@ -1076,14 +1092,7 @@ def _model_turn(prompt: str, state: Any, complete_fn: Optional[CompleteFn]) -> P
     waiting_steps, waiting_project = (plan.steps, plan.project) if (plan := consent.waiting_plan(state)) else ([], "")
     _state_set(state, consent.WAITING, None)
     latest = (prompt or "").strip()
-    language = detect_language(
-        " ".join(
-            [
-                latest,
-                str(_state_get(state, sess.ORIGINAL_USER_REQUEST) or ""),
-            ]
-        )
-    )
+    language = detect_language(latest, str(_state_get(state, sess.REPLY_LANGUAGE) or ""))
     unsafe = _unsafe_requested_names(latest)
     if unsafe:
         reply = _t(
@@ -1159,6 +1168,17 @@ def _model_turn(prompt: str, state: Any, complete_fn: Optional[CompleteFn]) -> P
             raise
         except Exception as error:
             logger.info("planner retry failed: %s", type(error).__name__)
+
+    if language == "es" and _said_in(_words_for_the_user(parsed)) == "en":
+        try:
+            again, raw_again = _once("\n\nThe user writes in Spanish. Return the same JSON object with every text in Spanish.")
+            if replies.reply_kind(again) == replies.reply_kind(parsed):
+                parsed, raw = again, raw_again
+                model_questions, asked_product = replies.plain_questions(_questions_of(parsed), conversation, truth)
+        except busy.GoogleBusy:
+            raise
+        except Exception as error:
+            logger.info("planner retry in Spanish failed: %s", type(error).__name__)
 
     kind = replies.reply_kind(parsed)
     # The model's words are kept for a general question only. When it asks something back, a question about
@@ -1242,8 +1262,12 @@ def _model_turn(prompt: str, state: Any, complete_fn: Optional[CompleteFn]) -> P
     region_question = replies.settle_region(
         plan, any(_step_needs_region(s) for s in plan.steps), latest, conversation, language
     )
-    _check_access(plan, [*conversation.split("\n"), latest])  # The latest message has the last word.
-    whys = _step_whys(parsed, plan, conversation, secrets)
+    messages = [*conversation.split("\n"), latest]  # The latest message has the last word.
+    who_may_open, closed_vm = public.settle(plan, messages)
+    if closed_vm:
+        notes.append(replies.no_public_address(language))
+    _check_access(plan, messages)
+    whys = _step_whys(parsed, plan, conversation, secrets, language)
     numbers = _number_steps(plan)  # Again, because some steps were left out or added.
     _state_set(state, sess.STEP_WHYS, {numbers[old]: why for old, why in whys.items()})
 
@@ -1259,7 +1283,8 @@ def _model_turn(prompt: str, state: Any, complete_fn: Optional[CompleteFn]) -> P
 
     questions = list(model_questions) + ([region_question] if region_question else [])
     questions.extend(_secrets_in_settings(plan, language))
-    questions.extend(_collect_questions(plan, conversation, language))
+    questions.extend(replies.who_may_open(who_may_open, language))
+    questions.extend(_collect_questions(plan, conversation, language, latest))
     questions.extend(_check_sign_in(plan, latest, conversation, language))
     # Unique
     seen = set()

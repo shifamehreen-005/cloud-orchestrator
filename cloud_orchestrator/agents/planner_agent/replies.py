@@ -619,6 +619,35 @@ def who_gets_access(language: str) -> str:
     )
 
 
+def their_email(language: str) -> str:
+    return _t(language, "What is their email address?", "¿Cuál es su dirección de correo?")
+
+
+_WHO_MAY_OPEN = {
+    "who": (
+        'Who should be able to open it? Say "everyone" or "only people I choose".',
+        "¿Quién debe poder abrirlo? Di «todo el mundo» o «solo la gente que yo elija».",
+    ),
+    "reach": (
+        'Who should be able to reach it? Say "everyone", or give one address, such as 203.0.113.7.',
+        "¿Quién debe poder llegar? Di «todo el mundo», o da una dirección, como 203.0.113.7.",
+    ),
+}
+
+
+def who_may_open(asked: Iterable[str], language: str) -> list[str]:
+    """One question for each thing the plan would open without being asked to."""
+    return [their_email(language) if what == "email" else _t(language, *_WHO_MAY_OPEN[what]) for what in sorted(asked)]
+
+
+def no_public_address(language: str) -> str:
+    return _t(
+        language,
+        'Does your program need the internet, like a chat bot does? Say "give it a public address". Then anyone on the internet can try to reach it.',
+        "¿Tu programa necesita internet, como un bot de chat? Di «dale una dirección pública». Entonces cualquiera en internet puede intentar llegar a ella.",
+    )
+
+
 def where_from(username: str, language: str) -> str:
     return _t(
         language,

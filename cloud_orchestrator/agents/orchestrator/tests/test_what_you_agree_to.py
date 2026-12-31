@@ -50,7 +50,8 @@ def test_the_chat_and_the_page_say_the_same_risk(name, language):
     raw, *said = RISKY[name]
     fact = said[language == "es"]
     chat = Chat()
-    ask = f"please set up my records for {EMAIL}" if language == "en" else f"¿puedes guardar registros para {EMAIL}?"
+    # Only the user's own words open something to the internet, so they say so here.
+    ask = f"please set up my records for {EMAIL}. Everyone can open it" if language == "en" else f"¿puedes guardar registros para {EMAIL}? Todo el mundo puede verlo"
     reply = chat.say(ask, plan(raw))
     [piece] = plan_view(chat.state)["plan_steps"]
     assert any(fact in f for f in piece["facts"])
@@ -63,7 +64,7 @@ def test_the_chat_and_the_page_say_the_same_risk(name, language):
 def test_a_risky_step_needs_its_own_approval(name):
     raw = RISKY[name][0]
     chat = Chat()
-    chat.say(f"set up my records for {EMAIL}", plan(raw))
+    chat.say(f"set up my records for {EMAIL}. Everyone can open it", plan(raw))
     for text in ("yes", "yes, I accept the cost"):
         assert "needs its own approval" in chat.say(text)
         assert chat.changes == []
@@ -164,7 +165,7 @@ def test_settings_show_names_and_never_values():
 def test_an_address_the_user_did_not_type_is_never_used(typed):
     chat = Chat()
     reply = chat.say(typed, plan(OWNER))
-    assert "Who should get access? Type their full email address." in reply
+    assert "Who should get access? Type their full email address." in reply or reply == "What is their email address?"
     assert "roles/owner" not in reply and EMAIL not in reply.replace(typed, "")
     assert EMAIL not in json.dumps(chat.state[sess.CURRENT_PLAN])
     chat.say("yes", plan(OWNER))
