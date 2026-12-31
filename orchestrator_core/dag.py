@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections import defaultdict, deque
 from dataclasses import dataclass, field
-from typing import Any, Iterable, Mapping, Sequence
+from typing import Any, Callable, Iterable, Mapping, Sequence
 
 from orchestrator_core.costs import removes, tier, tier_label
 from orchestrator_core.plan import Plan, PlanStep
@@ -416,6 +416,55 @@ def topo_ids(steps: Sequence[PlanStep]) -> list[str]:
     if len(ordered) != len(steps):
         raise DagError("cycle in depends_on")
     return ordered
+
+
+def _without_shortcuts(steps: Sequence[PlanStep], order: Sequence[str]) -> dict[str, list[str]]:
+    """What each step needs, without what it already gets through another need: with a -> b -> c, a -> c says nothing new."""
+    given = {step.id: list(dict.fromkeys(step.depends_on)) for step in steps}
+    before: dict[str, set[str]] = {}
+    for step_id in order:
+        before[step_id] = set(given[step_id]).union(*(before[need] for need in given[step_id]))
+    return {
+        step_id: [need for need in needs if not any(need in before[other] for other in needs)]
+        for step_id, needs in given.items()
+    }
+
+
+def first_to_last(steps: Sequence[PlanStep]) -> dict[str, Any]:
+    """The steps in the order they run, and an arrow from each one to what needs it.
+
+    Give it the steps as the worker runs them (with_real_dependencies). Empty when they can't run.
+    """
+    try:
+        order = topo_ids(steps)
+    except DagError:
+        return {"order": [], "edges": []}
+    needs = _without_shortcuts(steps, order)
+    return {"order": order, "edges": [DagEdge(need, step_id).to_dict() for step_id in order for need in needs[step_id]]}
+
+
+def text_tree(steps: Sequence[PlanStep], words: Callable[[PlanStep], str]) -> list[str]:
+    """The same graph as lines of text. Each step is there once, under the last one it needs."""
+    graph = first_to_last(steps)
+    said = {step.id: words(step) for step in steps}
+    place = {step_id: at for at, step_id in enumerate(graph["order"])}
+    needs: dict[str, list[str]] = {step_id: [] for step_id in graph["order"]}
+    for edge in graph["edges"]:
+        needs[edge["target"]].append(edge["source"])
+    under: dict[str, list[str]] = defaultdict(list)
+    for step_id, wanted in needs.items():
+        wanted.sort(key=place.__getitem__)
+        under[wanted[-1] if wanted else ""].append(step_id)
+
+    def lines(parent: str, depth: int) -> list[str]:
+        out = []
+        for step_id in under[parent]:
+            also = ", ".join(said[need] for need in needs[step_id][:-1])
+            mark = "|  " * (depth - 1) + "|- " if depth else ""
+            out += [f"{mark}{said[step_id]}{f' (also needs {also})' if also else ''}", *lines(step_id, depth + 1)]
+        return out
+
+    return lines("", 0)
 
 
 def _status_color(status: str) -> str:

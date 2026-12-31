@@ -253,7 +253,8 @@ def before_build(steps: Iterable[Any]) -> None:
     """The cost of each piece, while the plan waits for a yes."""
     from orchestrator_core.messages import resource_from_step  # It is large, and the exit list has no use for it.
 
-    lines = []
+    steps = list(steps)
+    lines = _tree(steps)
     for step in steps:
         cost = costs.cost_text(step.action)
         if not cost:
@@ -264,6 +265,20 @@ def before_build(steps: Iterable[Any]) -> None:
         lines.append(f"💰 {type_name(step.action)}{f' {name}' if name else ''}: {cost}.{own}")
     if lines:
         _say(lines, _reminder())
+
+
+def _tree(steps: list[Any]) -> list[str]:
+    """What gets built first, when one piece needs another."""
+    from cloud_orchestrator.agents.worker_hub_agent.execute_plan import with_real_dependencies
+    from orchestrator_core.dag import text_tree
+    from orchestrator_core.messages import resource_from_step
+
+    def words(step: Any) -> str:
+        name = resource_from_step(step.model_dump())
+        return _piece(step.action, "" if name == step.action else plain(name))
+
+    tree = text_tree(with_real_dependencies(steps), words)
+    return ["🗺️ What gets built first:", *tree] if any(line.startswith("|") for line in tree) else []
 
 
 def _reminder() -> str:

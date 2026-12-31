@@ -166,6 +166,11 @@ def _action_meta(action_name: str) -> dict[str, str]:
     }
 
 
+def _outcome(said: str, status: str, why: Any) -> str:
+    """The worker's word for how a step ended, or "blocked" when it never ran because one it needs failed."""
+    return said or ("blocked" if status == "failed" and str(why or "").startswith("blocked by ") else "")
+
+
 def resource_cards(state: Mapping[str, Any], history: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Build result cards from worker session state and step_end events."""
     project = _project_of(state)
@@ -190,14 +195,15 @@ def resource_cards(state: Mapping[str, Any], history: list[dict[str, Any]]) -> l
             return
         seen.add(key)
         meta = _action_meta(action)
+        became = _outcome(built.outcome(item), status, item.get("message"))
         card = {
             "action": action,
             "label": type_name(action),  # The same words as on the plan.
             "resource": resource,
             "status": status,
             "message": str(item.get("message") or ""),
-            "note": notes.note(item),  # What the user must know, or "".
-            "outcome": built.outcome(item),  # removed, gone, asked, not_saved or "".
+            "note": "" if became == "blocked" else notes.note(item),  # What the user must know, or "".
+            "outcome": became,  # removed, gone, asked, not_saved, blocked or "".
             "took": took.get((action, resource), []),
             "purpose": meta["purpose"],
             "cost": meta["cost"] or str(item.get("cost") or ""),
@@ -240,7 +246,7 @@ def progress_items(history: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 "step_id": event.get("step_id") or "",
                 "action": event.get("action") or "",
                 "status": event.get("status") or "",
-                "outcome": data.get("outcome") or "",
+                "outcome": _outcome(data.get("outcome") or "", event.get("status") or "", data.get("why")),
                 "ts": event.get("ts") or 0,
             }
         )

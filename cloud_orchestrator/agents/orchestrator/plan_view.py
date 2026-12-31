@@ -7,7 +7,9 @@ from typing import Any
 from cloud_orchestrator.agents import consent
 from cloud_orchestrator.agents.orchestrator.blocked import blocked_code, blocked_words, warning_words
 from cloud_orchestrator.agents.planner_agent import session as sess
+from cloud_orchestrator.agents.worker_hub_agent.execute_plan import with_real_dependencies
 from orchestrator_core import costs, plan_facts, secret_box
+from orchestrator_core.dag import first_to_last
 from orchestrator_core.messages import resource_from_step
 from orchestrator_core.plain_words import purpose, step_note, type_name
 from orchestrator_core.registry import get, secret_fields
@@ -20,7 +22,7 @@ def waiting_reasons(state: Any) -> list[str]:
 
 def no_plan() -> dict[str, Any]:
     return {
-        "plan_steps": [], "cost_line": "", "notes": [], "warnings": [], "agree_text": "", "plan_id": "", "plan_hash": "", "blocked": None,
+        "plan_steps": [], "plan_graph": first_to_last([]), "cost_line": "", "notes": [], "warnings": [], "agree_text": "", "plan_id": "", "plan_hash": "", "blocked": None,
     }
 
 
@@ -66,6 +68,7 @@ def plan_view(state: Any) -> dict[str, Any]:
         blocked = {"code": blocked_code(status, message), "reason": reason, "next": then}
     return {
         "plan_steps": steps,
+        "plan_graph": first_to_last(with_real_dependencies(plan.steps)),
         "cost_line": costs.cost_line(plan.steps),
         "notes": list((state[consent.WAITING].get("notes") if waiting else state.get(sess.PLAN_NOTES)) or []),  # What is not in it.
         "warnings": warning_words(waiting_reasons(state)) if waiting else [],
