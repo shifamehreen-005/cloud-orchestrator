@@ -231,11 +231,10 @@ def test_callbacks_return_none_and_emit_handoff_and_tool_events():
 
 
 def test_the_worker_says_each_piece_as_it_happens(monkeypatch):
-    from cloud_orchestrator.agents.worker_hub_agent.execute_plan import execute_plan, reset_execution_state
+    from cloud_orchestrator.agents.worker_hub_agent.execute_plan import execute_plan
 
     monkeypatch.delenv("DRY_RUN", raising=False)
     monkeypatch.delenv("NAME_PREFIX", raising=False)
-    reset_execution_state()
     plan = {
         "project": "demo-project",
         "region": "us-central1",
@@ -253,7 +252,6 @@ def test_the_worker_says_each_piece_as_it_happens(monkeypatch):
             execute_plan(plan, dry_run=True)
     finally:
         unsub()
-        reset_execution_state()
     assert PASSWORD not in json.dumps([ev.to_dict() for ev in seen], default=str)
     said = [(ev.kind, ev.step_id) for ev in seen]
     assert said == [

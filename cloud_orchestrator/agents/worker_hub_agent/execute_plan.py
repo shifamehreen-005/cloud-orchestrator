@@ -4,6 +4,9 @@ The worker is the only component that mutates Google Cloud. It parses and
 validates the Plan, honors approval and dry-run, enables APIs once for real
 creates, runs steps in dependency order, redacts secrets, and reports honest
 per-status counts.
+
+Nothing is kept between runs. Every run calls the handlers, and they look at
+what exists now. A second click on the same yes is stopped in consent.py.
 """
 from __future__ import annotations
 
@@ -27,7 +30,7 @@ from pydantic import ValidationError
 from orchestrator_core import naming, runner, validate
 from orchestrator_core.events import emit
 from orchestrator_core.messages import resource_from_step
-from orchestrator_core.plan import Plan, PlanStep, step_fingerprint
+from orchestrator_core.plan import Plan, PlanStep
 from orchestrator_core.registry import Action, RunContext, discover, get
 from orchestrator_core.results import SECRET_KEYS, ActionResult, Status, redact
 
@@ -37,17 +40,8 @@ _API_NAME = re.compile(r"^[a-z][a-z0-9.-]{0,62}\.googleapis\.com$")
 _TRUTHY = {"1", "true", "yes", "on"}
 _READ_VERBS = {"list", "get", "pull", "access", "describe", "read", "get_url", "get_external_ip", "list_sinks", "list_subnets"}
 
-# In-process idempotency store. Tests call reset_execution_state().
-_STATE: dict[str, Any] = {
-    "by_hash": {},
-    "last": None,
-}
-
-
-def reset_execution_state() -> None:
-    """Clear plan-hash memory. Tests only."""
-    _STATE["by_hash"] = {}
-    _STATE["last"] = None
+# Handlers say "deleted" with these words in the message when there was nothing to delete.
+_ALREADY_GONE = re.compile(r"\balready absent\b", re.I)
 
 
 @dataclass
@@ -347,6 +341,8 @@ def _run_handler(action: Action, params: Any, ctx: RunContext, secrets: tuple[st
         secrets,
     )
     status = outcome.status if isinstance(outcome.status, Status) else Status.FAILED
+    if status == Status.DELETED and _ALREADY_GONE.search(outcome.message or ""):
+        status = Status.OK  # Nothing was deleted in this run.
     return ActionResult(
         action=str(redacted.get("action") or action.name),
         status=status,
@@ -356,48 +352,17 @@ def _run_handler(action: Action, params: Any, ctx: RunContext, secrets: tuple[st
     )
 
 
-def _snapshot_results(results: list[ActionResult]) -> list[dict[str, Any]]:
-    return [
-        {
-            "action": r.action,
-            "status": r.status.value,
-            "resource": r.resource,
-            "message": r.message,
-            "details": dict(r.details),
-            "ok": r.ok,
-        }
-        for r in results
-    ]
-
-
-def _restore_result(payload: Mapping[str, Any]) -> ActionResult:
-    status_value = payload.get("status", Status.FAILED.value)
-    try:
-        status = Status(status_value)
-    except ValueError:
-        status = Status.FAILED
-    return ActionResult(
-        action=str(payload.get("action") or ""),
-        status=status,
-        resource=str(payload.get("resource") or ""),
-        message=str(payload.get("message") or ""),
-        details=dict(payload.get("details") or {}),
-    )
-
-
 def execute_plan(
     plan: Any,
     ctx: Optional[RunContext] = None,
     *,
     approved: Optional[list[str]] = None,
     dry_run: Optional[bool] = None,
-    state: Optional[dict[str, Any]] = None,
 ) -> dict[str, Any]:
     """Parse, validate, and optionally execute a Plan.
 
     Returns a redacted summary dict. Never raises to the caller.
     """
-    store = state if state is not None else _STATE
     secrets: tuple[str, ...] = ()
     try:
         parsed = parse_plan(plan)
@@ -445,62 +410,11 @@ def execute_plan(
         )
         return summary
 
-    previous = store.get("by_hash", {}).get(plan_hash)
-    last = store.get("last")
-    if (
-        previous
-        and previous.get("executed")
-        and previous.get("success")
-        and not run_ctx.dry_run
-        and previous.get("project") == parsed.project
-    ):
-        note = "plan_hash unchanged; returning earlier results"
-        restored = [_restore_result(item) for item in previous.get("results_raw", [])]
-        for step, result in zip(ordered, restored):
-            _tell_end(step, result, secrets)
-        return _build_summary(
-            plan_hash,
-            restored,
-            secrets,
-            executed=True,
-            dry_run=False,
-            note=note,
-            apis_enabled=list(previous.get("apis_enabled") or []),
-        )
-
-    previous_by_id: dict[str, dict[str, Any]] = {}
-    previous_rerun_ids: set[str] = set()
-    # Reuse only results from a real execution. Dry-run OK statuses must not
-    # skip a later create with the same step fingerprints.
-    if (
-        last
-        and last.get("project") == parsed.project
-        and last.get("executed")
-        and not run_ctx.dry_run
-    ):
-        previous_by_id = dict(last.get("by_id") or {})
-
     # Decide which steps need work before enabling APIs or calling handlers.
     work: list[tuple[PlanStep, Optional[Action], Any, Optional[ActionResult]]] = []
-    # tuple: step, action or None, parsed params or None, reused/precomputed result or None
+    # tuple: step, action or None, parsed params or None, a result known without running, or None
 
     for step in ordered:
-        fingerprint = step_fingerprint(step)
-        reused = None
-        prior = previous_by_id.get(step.id)
-        deps_rerun = any(dep in previous_rerun_ids for dep in step.depends_on)
-        if (
-            prior
-            and prior.get("fingerprint") == fingerprint
-            and prior.get("ok")
-            and not deps_rerun
-            and list(prior.get("depends_on") or []) == list(step.depends_on)
-        ):
-            reused = _restore_result(prior["result"])
-            work.append((step, None, None, reused))
-            continue
-
-        previous_rerun_ids.add(step.id)
         action = get(step.action)
         if action is None:
             work.append(
@@ -579,7 +493,6 @@ def execute_plan(
             dry_run=True,
             note="dry run: nothing ran",
         )
-        _remember(store, parsed, plan_hash, summary, results, ordered, executed=False)
         return summary
 
     apis_to_enable: list[str] = []
@@ -622,7 +535,6 @@ def execute_plan(
                 dry_run=False,
                 note=enable_result.message,
             )
-            _remember(store, parsed, plan_hash, summary, results, ordered, executed=False)
             return summary
         apis_enabled = list(apis_to_enable)
 
@@ -653,7 +565,6 @@ def execute_plan(
         dry_run=False,
         apis_enabled=apis_enabled,
     )
-    _remember(store, parsed, plan_hash, summary, results, ordered, executed=executed_any)
     return summary
 
 
@@ -707,50 +618,6 @@ def _build_summary(
     return payload
 
 
-def _remember(
-    store: dict[str, Any],
-    plan: Plan,
-    plan_hash: str,
-    summary: Mapping[str, Any],
-    results: list[ActionResult],
-    ordered: list[PlanStep],
-    *,
-    executed: bool,
-) -> None:
-    by_id: dict[str, Any] = {}
-    # results follow `ordered` only when we built them in that order.
-    result_by_step_id: dict[str, ActionResult] = {}
-    if len(results) == len(ordered):
-        result_by_step_id = {step.id: result for step, result in zip(ordered, results)}
-    for step in plan.steps:
-        result = result_by_step_id.get(step.id)
-        if result is None:
-            continue
-        by_id[step.id] = {
-            "fingerprint": step_fingerprint(step),
-            "depends_on": list(step.depends_on),
-            "ok": result.ok,
-            "result": {
-                "action": result.action,
-                "status": result.status.value,
-                "resource": result.resource,
-                "message": result.message,
-                "details": dict(result.details),
-            },
-        }
-    record = {
-        "plan_hash": plan_hash,
-        "project": plan.project,
-        "executed": executed,
-        "success": bool(summary.get("success")),
-        "results_raw": _snapshot_results(results),
-        "apis_enabled": list(summary.get("apis_enabled") or []),
-        "by_id": by_id,
-    }
-    store.setdefault("by_hash", {})[plan_hash] = record
-    store["last"] = record
-
-
 def format_worker_reply(summary: Mapping[str, Any], secrets: tuple[str, ...] = ()) -> str:
     """Honest user-facing text. Never includes secret values or a false 'will proceed'."""
     data = redact(dict(summary), secrets)
@@ -761,8 +628,6 @@ def format_worker_reply(summary: Mapping[str, Any], secrets: tuple[str, ...] = (
 
     if data.get("dry_run"):
         lines.append("Dry run only. No Google Cloud commands were executed.")
-    elif data.get("note") and "plan_hash unchanged" in str(data.get("note")):
-        lines.append("This plan already ran. Returning the earlier results.")
     elif data.get("executed"):
         lines.append("The worker ran the plan.")
     else:

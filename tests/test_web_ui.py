@@ -62,7 +62,6 @@ TWO_PIECES = {"kind": "plan", "steps": [BUCKET, TOPIC]}
 def scripted_server(monkeypatch, planner_replies: list[Any]) -> Any:
     """The real server and agents, with scripted planner answers. Use it inside fake_runner()."""
     from cloud_orchestrator.agents.orchestrator.agent import build_workflow
-    from cloud_orchestrator.agents.worker_hub_agent.execute_plan import reset_execution_state
     from cloud_orchestrator.fake_llm import install_fake_llm
 
     monkeypatch.setenv("FAKE_LLM", "1")
@@ -70,7 +69,6 @@ def scripted_server(monkeypatch, planner_replies: list[Any]) -> Any:
     monkeypatch.setenv("NAME_PREFIX", "demo")
     for name in ("ALLOWED_PROJECTS", "DRY_RUN", "GOOGLE_CLOUD_LOCATION"):
         monkeypatch.delenv(name, raising=False)
-    reset_execution_state()
     install_fake_llm(planner_replies)
     return create_app(AdkChatBackend(build_workflow()), load_env=False)
 

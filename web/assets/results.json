@@ -1,5 +1,5 @@
 {
-  "summary": "Automated tests on 30 December 2026: all 1142 passed. They use a fake Gemini and a fake Google Cloud, so they cost nothing to run.",
+  "summary": "Automated tests on 30 December 2026: all 1261 passed. They use a fake Gemini and a fake Google Cloud, so they cost nothing to run.",
   "parts": [
     {
       "name": "Real chats",
@@ -17,9 +17,9 @@
     },
     {
       "name": "Planner",
-      "tag": "23 tests",
+      "tag": "131 tests",
       "how": "We gave it scripted AI answers, good and bad, and checked the plan that came out.",
-      "what": "All 23 passed.",
+      "what": "All 131 passed.",
       "gap": "How often real Gemini picks the right pieces."
     },
     {
@@ -38,9 +38,9 @@
     },
     {
       "name": "Chat replies",
-      "tag": "116 tests",
+      "tag": "127 tests",
       "how": "We checked that replies are short, plain and never claim something was built when it wasn't.",
-      "what": "All 116 passed.",
+      "what": "All 127 passed.",
       "gap": "Every way a person might ask."
     },
     {

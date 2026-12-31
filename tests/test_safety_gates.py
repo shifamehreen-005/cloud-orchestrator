@@ -17,7 +17,7 @@ from cloud_orchestrator.agents.orchestrator.tests.test_consent import shown
 from cloud_orchestrator.agents.planner_agent import session as sess
 from cloud_orchestrator.agents.planner_agent.planner import plan_turn
 from cloud_orchestrator.agents.worker_hub_agent import hub as worker_agent
-from cloud_orchestrator.agents.worker_hub_agent.execute_plan import execute_plan, reset_execution_state
+from cloud_orchestrator.agents.worker_hub_agent.execute_plan import execute_plan
 from orchestrator_core import runner
 from orchestrator_core.registry import discover
 from orchestrator_core.testing import fake_runner
@@ -31,13 +31,11 @@ VM2 = {"id": "s3", "action": "compute.create_vm", "params": {"instance": "demo-o
 @pytest.fixture(autouse=True)
 def _env(monkeypatch):
     discover()
-    reset_execution_state()
     monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", PROJECT)
     monkeypatch.setenv("ALLOWED_PROJECTS", PROJECT)
     monkeypatch.setenv("NAME_PREFIX", "demo")
     monkeypatch.setenv("DRY_RUN", "false")
     yield
-    reset_execution_state()
 
 
 def _model(steps, create=True, **extra):

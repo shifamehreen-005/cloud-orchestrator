@@ -119,6 +119,106 @@ _ASKING = re.compile(
     re.I,
 )
 
+# Model text may explain things. It may not speak of a piece as something the user has now.
+# Things we build. "Your bucket" with any verb says that it exists.
+_PIECE = (
+    r"(?:buckets?|storage|databases?|db|vms?|virtual machines?|machines?|servers?|instances?|topics?|queues?|"
+    r"subscriptions?|secrets?|alerts?|dashboards?|networks?|clusters?|endpoints?|datasets?|tables?|repositor(?:y|ies)|"
+    r"pipelines?|cubos?|dep[óo]sitos?|almacenamiento|bases? de datos|m[áa]quinas?(?: virtual(?:es)?)?|servidor(?:es)?|"
+    r"instancias?|temas?|colas?|suscripci(?:ón|ones)|secretos?|alertas?|panel(?:es)?|red(?:es)?|cl[úu]ster(?:es)?|tablas?)"
+)
+# Things the user may have had before us, so only words such as "online" are a claim.
+_APP = (
+    r"(?:web ?sites?|sites?|web ?pages?|pages?|apps?|applications?|services?|apis?|functions?|jobs?|urls?|links?|systems?|"
+    r"resources?|infrastructure|environment|sitios?(?: web)?|p[áa]ginas?(?: web)?|webs?|aplicaci(?:ón|ones)|servicios?|"
+    r"enlaces?|sistemas?|recursos?|infraestructura|entorno)"
+)
+_WORK = (
+    r"(?:deployment|deploy|build|set-?up|launch|installation|creation|provisioning|rollout|"
+    r"despliegue|instalaci[óo]n|creaci[óo]n|configuraci[óo]n|lanzamiento|construcci[óo]n)"
+)
+_THE = r"(?:the|your|our|this|that|all|el|la|los|las|tus?|este|esta|todos los|todas las)"
+_YOURS = r"(?:your|tus?)"
+_KIND = r"(?:(?!(?:for|to|in|of|from|with|your|the|an?|para|en|de|con|tus?|el|la|una?)\b)[\w/-]+\s+){0,2}"  # "new storage" in "your new storage bucket"
+_NAME = r"(?:\s+\w+(?:-\w+)+)?"  # demo-photos
+_START = r"(?:^|[,;:.!?()–—]|\s-\s|\b(?:and|but|so|because|now|then|that|y|pero|porque|ahora|ya|que)\s)[^\w,;:.!?]*"
+_LIVE = (
+    r"(?:up|online|on ?line|active|live|deployed|working|running|ready|available|open|operational|healthy|in place|"
+    r"reachable|accessible|successful|a success|finished|complete|turned on|"
+    r"yours|here|gone|stopped|shut down|turned off|no longer \w+|"
+    r"activ[oa]s?|en l[íi]nea|disponibles?|funcionando|en marcha|operativ[oa]s?|operacional(?:es)?|abiert[oa]s?|"
+    r"encendid[oa]s?|arriba|en vivo|en producci[óo]n|exitos[oa]s?|un éxito|accesibles?|list[oa]s?)"
+)
+# "Active only when someone visits", "available in many regions", "open source".
+_LIMITED = (
+    r"(?!\s+(?:only|when|while|if|unless|until|source|solo|cuando|mientras|si)\b)"
+    r"(?!\s+(?:worldwide\s+)?(?:in|en)\s+(?:many|most|all|every|several|over|more|\d+|muchas|todas|varias|más|casi)\b)"
+)
+_IS = (
+    r"(?:is|are|was|were|has been|have been|went|goes|came|comes|got|looks|seems|"
+    r"(?:ya |ahora )?est[áa]n?|estuvo|(?:ya )?qued[óo]|quedaron|fue|fueron|sigue|siguen|ya)"
+)
+_HAPPENED = (
+    r"(?:succeeded|worked|finished|completed|passed|landed|launched|started|exists?|went (?:through|well|fine|smoothly|perfectly)|"
+    r"ya funcionan?|termin[óo]|terminaron|finaliz[óo]|funcion[óo]|concluy[óo]|acab[óo]|arranc[óo]|sali[óo] (?:bien|perfecto)|"
+    r"tuvo éxito|existen?)"
+)
+_LITTLE = r"(?:(?:now|just|already|all|back|fully|officially|finally|currently|ya|ahora|todo|completamente|por fin)\s+)*"
+# "Buckets are online" and "los cubos están disponibles" are facts about buckets in general.
+_ONE = (
+    rf"(?:(?:the|this|that|el|la|este|esta)\s+)?(?!(?:google\s+)?cloud storage\b){_KIND}"
+    rf"(?!virtual machines|web ?sites|web ?pages|[\w-]+s\b|storage\b|almacenamiento\b)(?:{_PIECE}|{_APP}|{_WORK})"
+)
+_THING = rf"(?:(?:{_YOURS}|our|all|todos los|todas las)\s+{_KIND}(?:{_PIECE}|{_APP}|{_WORK})|{_ONE}){_NAME}"
+_SUBJECT = (
+    rf"(?:{_THING}|it|this|that|everything|both|all|we|you|things|"
+    r"todo|eso|esto)"
+)
+# "Your bucket name" is about the name. "Your bucket will", "can" and "is not" do not say it exists.
+_OTHER_WORDS = (
+    r"(?:names?|ideas?|plans?|options?|choices?|sizes?|types?|settings?|locations?|regions?|costs? (?:would|will|depend)|"
+    r"stays?|remains?|will|would|can|could|should|may|might|must|needs?|(?:does|do|did|is|are|was|has|have) not|cannot|\w+n't|never|"
+    r"no|nunca|todav[íi]a no|a[úu]n no|ser[áa]n?|podr[íi]?[áa]n?|puede[ns]?|debe[ns]?|deber[íi]an?|necesitan?|va a|van a|"
+    r"tendr[áa]n?|and|or|with|in|for|from|to|by|at|y|o|con|en|para|de|desde)\b"
+)
+_HERE = (
+    r"(?:here(?:'s| is| are)|this is|these are|meet|say hello to|introducing|enjoy|(?:i|we)(?:'ve| have)? (?:got|have)|"
+    r"you(?:'ve| have)?(?: now| already)? (?:got|have|own)|"
+    r"aqu[íi] (?:est[áa]n?|tienes|va)|ah[íi] (?:est[áa]n?|tienes)|ya tienes|tienes|este es|esta es|disfruta(?: de)?|te presento)"
+)
+_I_DID = (
+    r"(?:took care of|handled|made|put|spun up|stood up|brought up|fired up|turned on|wrapped up|sorted|did|published|"
+    r"hosted|opened|started|connected|rolled out|pushed|registered|reserved|finished)"
+)
+_HICE = (
+    r"(?:hice|puse|mont[ée]|publiqu[ée]|lanc[ée]|activ[ée]|prepar[ée]|termin[ée]|encend[íi]|abr[íi]|levant[ée]|instal[ée]|"
+    r"conect[ée]|habilit[ée]|me encargu[ée])"
+)
+_AS_IF_BUILT = re.compile(
+    # Your bucket is online. The deployment succeeded. It worked.
+    rf"{_START}{_SUBJECT}(?:\s+{_IS}|'(?:s|re))\s+{_LITTLE}{_LIVE}\b{_LIMITED}"
+    rf"|{_START}{_SUBJECT}\s+{_LITTLE}{_HAPPENED}\b"
+    # Bucket up. Website online! Deployment successful. Live now.
+    rf"|^\W*(?:{_THING}\W+)?{_LITTLE}{_LIVE}(?:\s+(?:now|ya|ahora))?\W*$"
+    r"|^\W*(?:success|éxito)\W*$"
+    # Your bucket holds, costs, waits... Also "the bucket demo-photos holds".
+    rf"|{_START}{_YOURS}\s+{_KIND}{_PIECE}{_NAME}(?!\w)(?!\s+{_OTHER_WORDS})(?!\s+\w+\s+(?:not|never|no)\b)(?!\W*$)"
+    rf"|{_START}{_THE}\s+{_KIND}{_PIECE}\s+\w+(?:-\w+)+\s+(?!{_OTHER_WORDS})\w"
+    # Here's your new bucket. You have a database.
+    rf"|\b{_HERE}\s+(?:{_YOURS}|the|an?|el|la|una?)\s+{_KIND}{_PIECE}\b(?!\s+(?:names?|ideas?|plans?|options?)\b)"
+    rf"|\b{_HERE}\s+{_YOURS}\s+(?:new\s+|nuev[oa]\s+)?{_KIND}{_APP}\b(?!\s+(?:names?|ideas?|plans?|options?)\b)"
+    # I took care of it. You can start uploading.
+    rf"|\b(?:i|we)(?:'ve| have)?\s+{_LITTLE}{_I_DID}\b|{_START}(?:ya\s+)?{_HICE}\b"
+    r"|\byou can (?:start|begin) (?!by\b)\w+ing\b|\bpuedes (?:empezar|comenzar) a\b"
+    rf"|\bthere you go\b|\bcan be \w+ed now\b|\bnow being \w+|\bqued[óo] {_YOURS}\b",
+    re.I,
+)
+# "If one server stops, your site is online" describes how things work.
+_IN_GENERAL = re.compile(r"^\W*(?:if|when|whenever|unless|si|cuando)\b(?![^,]*\b(?:you|i|we)\s+\w+ed\b)", re.I)
+_LOOKS_SPANISH = re.compile(
+    r"[¿¡ñ]|\b(?:el|la|los|las|tus?|un|una|está|están|ya|qué|para|es|creé|todo|listo|hecho)\b", re.I
+)
+
 
 def _allowed_link(url: str) -> str:
     trimmed = url.rstrip(".,;:!?")
@@ -144,10 +244,32 @@ def claims_work(text: str) -> bool:
 
     Model text can't know that. Only code that holds worker results may say it.
     """
-    return any(
-        _CLAIM.search(sentence) or _says_finished(sentence)
-        for sentence in _SENTENCE.split((text or "").replace("\n", " \n"))
-    )
+    return any(_is_claim(sentence) for sentence in _sentences(text or ""))
+
+
+def nothing_built(language: str) -> str:
+    return _t(language, "Nothing has been built.", "No se ha construido nada.")
+
+
+def _sentences(text: str) -> list[str]:
+    flat = re.sub(r"\s*\n+\s*(?:[-*#>]+\s+)?", " ", text).strip()
+    return [s for s in _SENTENCE.split(flat) if s.strip()]
+
+
+def _is_claim(sentence: str) -> bool:
+    plain = re.sub(r"[*`]", "", sentence).replace("’", "'")
+    return bool(_CLAIM.search(plain)) or _says_finished(plain) or _as_if_built(plain)
+
+
+def _as_if_built(sentence: str) -> bool:
+    """True when it speaks of a piece as the user's own, or as new, online or finished."""
+    text = sentence.strip()
+    if text.endswith("?"):
+        # Only what comes before the question can be a claim: "Your bucket is online, what next?"
+        text = "" if _ASKING.search(text) else text.rpartition(",")[0]
+    if _IN_GENERAL.search(text):
+        return False
+    return bool(_AS_IF_BUILT.search(_NOT_A_CLAIM.sub(" ", text)))
 
 
 def _says_finished(sentence: str) -> bool:
@@ -159,14 +281,21 @@ def _says_finished(sentence: str) -> bool:
 
 def short_reply(text: Any) -> str:
     """At most three sentences of usable model text, or ""."""
+    return _without_claims(text)[0]
+
+
+def _without_claims(text: Any) -> tuple[str, bool]:
+    """The usable text, and whether a claim was dropped from it."""
     if not isinstance(text, str) or _JSONISH.search(text):
-        return ""
-    flat = re.sub(r"\s*\n+\s*(?:[-*#>]+\s+)?", " ", only_google_links(text)).strip()
-    kept = [s for s in _SENTENCE.split(flat) if s.strip() and not claims_work(s)]
+        return "", False
+    # Look for claims before links are cut, because a cut link can hide one.
+    sentences = _sentences(text)
+    true_ones = [s for s in sentences if not _is_claim(s)]
+    kept = [s for s in map(only_google_links, true_ones) if s]
     short = " ".join(kept[:_MAX_SENTENCES])
     if len(short) > _MAX_REPLY:
         short = short[:_MAX_REPLY].rsplit(" ", 1)[0].rstrip(".,;:") + "..."
-    return short
+    return short, len(true_ones) < len(sentences)
 
 
 def reply_kind(parsed: dict[str, Any]) -> str:
@@ -189,7 +318,9 @@ def message_text(kind: str, parsed: dict[str, Any], language: str) -> str:
         return refused(language)
     if kind == "not_supported":
         return _not_supported(parsed, language)
-    return short_reply(parsed.get("reply"))
+    short, dropped = _without_claims(parsed.get("reply"))
+    # With no text left, the planner answers from the worker results instead.
+    return f"{short} {nothing_built(language)}" if short and dropped else short
 
 
 def _not_supported(parsed: dict[str, Any], language: str) -> str:
@@ -211,13 +342,12 @@ def _not_supported(parsed: dict[str, Any], language: str) -> str:
         )
 
     raw_steps = parsed.get("manual_steps")
-    steps = [
-        text
-        for text in (short_reply(item) for item in (raw_steps if isinstance(raw_steps, list) else []))
-        if text
-    ][:_MAX_MANUAL_STEPS]
+    checked = [_without_claims(item) for item in (raw_steps if isinstance(raw_steps, list) else [])]
+    steps = [text for text, _dropped in checked if text][:_MAX_MANUAL_STEPS]
+    extra, extra_dropped = _without_claims(parsed.get("reply"))
+    if extra_dropped or any(dropped for _text, dropped in checked):
+        first += " " + nothing_built(language)
     if not steps:
-        extra = short_reply(parsed.get("reply"))
         return f"{first} {extra}".strip()
     link = _allowed_link(str(parsed.get("link") or "").strip()) or _DOCS
     lines = [
@@ -303,7 +433,7 @@ def plain_questions(questions: Iterable[Any], conversation: str) -> tuple[list[s
     Region and names have safe defaults, so those questions are dropped.
     """
     kept: list[str] = []
-    asked_product = False
+    asked_product = said_nothing_built = False
     for raw in questions:
         question = str(raw or "").strip()
         if not question:
@@ -317,9 +447,13 @@ def plain_questions(questions: Iterable[Any], conversation: str) -> tuple[list[s
         if _names_product(question, conversation):
             asked_product = True
             continue
-        sentences = [s for s in _SENTENCE.split(question) if not claims_work(s)]
-        if sentences:
-            kept.append(" ".join(sentences))
+        sentences = _sentences(question)
+        true_ones = [s for s in sentences if not _is_claim(s)]
+        if len(true_ones) < len(sentences) and not said_nothing_built:
+            true_ones[:0] = [nothing_built("es" if _LOOKS_SPANISH.search(question) else "en")] if true_ones else []
+            said_nothing_built = bool(true_ones)
+        if true_ones:
+            kept.append(" ".join(true_ones))
     return kept, asked_product
 
 
