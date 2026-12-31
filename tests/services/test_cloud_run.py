@@ -137,13 +137,13 @@ def test_deploy_already_exists_same_image_is_idempotent():
 
 
 def test_deploy_existing_service_new_image_updates():
-    new_image = "us-docker.pkg.dev/cloudrun/container/hello:latest"
+    new_image = "us-docker.pkg.dev/cloudrun/container/hello:v2"
     with fake_runner(strict=True) as fr:
         fr.on(*DESCRIBE_PREFIX, stdout=_service_json(image=IMAGE))
         fr.on(*POLICY_PREFIX, stdout="{}")
         fr.on(*DEPLOY_PREFIX, stdout=_service_json(image=new_image))
         result = cloud_run.deploy_service(
-            cloud_run.DeployService(service=SERVICE, image=new_image), CTX
+            cloud_run.DeployService(service=SERVICE, image=new_image, replaces=IMAGE), CTX
         )
     assert result.status == Status.UPDATED
     assert fr.commands[2] == _private_deploy_cmd(image=new_image)

@@ -195,4 +195,15 @@ def test_the_page_and_the_server_know_the_same_keys():
     """keyshape.js holds a copy of the two patterns, because the check must happen before anything is sent."""
     code = (REPO_ROOT / "web" / "assets" / "keyshape.js").read_text(encoding="utf-8")
     copies = re.findall(r"^  String\.raw`(.+)`,$", code, re.M)
-    assert copies == [secrecy._GOOGLE.pattern, secrecy._SHAPES.pattern.replace(r"\Z", "$")]
+    assert copies == [secrecy._GOOGLE.pattern, secrecy._SHAPES.pattern.replace(r"\Z", "$"), secrecy._GLUED.pattern]
+
+
+def test_while_a_turn_runs_no_plan_is_shown_anywhere():
+    """The old plan's steps were still in the snapshot's diagram and in /dag."""
+    from orchestrator_core import server
+
+    state = {"planned_plan": {"steps": [{"id": "s1", "action": "storage.create_bucket", "params": {"bucket": "demo-old"}}]},
+             "diagram_mermaid": "flowchart LR\n demo-old"}
+    hub = server.EventHub()
+    assert "demo-old" in json.dumps(server.build_snapshot(state, hub, [], False)["diagram"])
+    assert "demo-old" not in json.dumps(server.build_snapshot(state, hub, [], True)["diagram"])

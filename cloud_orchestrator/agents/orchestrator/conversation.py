@@ -12,6 +12,7 @@ from typing import Any, Callable, Optional
 
 from orchestrator_core import notes as result_notes
 from orchestrator_core import secrecy, secret_box
+from orchestrator_core.built import outcome
 from orchestrator_core.events import emit
 from orchestrator_core.messages import (
     check_it_card,
@@ -209,11 +210,12 @@ def _reply(state: Any, latest: str) -> str:
             for item in worker_results
             if str(item.get("status") or "") in {"created", "exists_owned", "updated", "deleted", "ok"}
         )
+        unsaved = any(outcome(item) == "not_saved" for item in worker_results)
         progress = progress_lines(
             language=language,
             planning="done",
             checking="done" if guard_status in {"PASS", "WARN"} else "pending",
-            building="done" if success else "running",
+            building="running" if not success else "not_saved" if unsaved else "done",
             built=built,
             total=total,
         )

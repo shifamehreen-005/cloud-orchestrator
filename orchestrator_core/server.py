@@ -255,7 +255,7 @@ def resource_cards(state: Mapping[str, Any], history: list[dict[str, Any]]) -> l
             "status": status,
             "message": str(item.get("message") or ""),
             "note": notes.note(item, language),  # What the user must know, or "".
-            "outcome": built.outcome(item),  # removed, gone, asked or "".
+            "outcome": built.outcome(item),  # removed, gone, asked, not_saved or "".
             "took": took.get((action, resource), []),
             "purpose": meta["purpose"],
             "cost": meta["cost"] or str(item.get("cost") or ""),
@@ -532,6 +532,11 @@ class AppState:
         self.busy = False  # A turn is running, so no plan can get a yes.
 
 
+def _diagram(session_state: Mapping[str, Any], history: list[dict[str, Any]], busy: bool) -> dict[str, Any]:
+    """While a turn runs there is no plan to show, so the old one must not appear here either."""
+    return diagram_payload({} if busy else session_state, history)
+
+
 def build_snapshot(
     state: Mapping[str, Any],
     hub: EventHub,
@@ -560,7 +565,7 @@ def build_snapshot(
             "command": cleanup_command(prefix),
             "script": "scripts/cleanup.sh --prefix " + prefix if prefix else "",
         },
-        "diagram": diagram_payload(state, history),
+        "diagram": _diagram(state, history, busy),
         "needs_clarification": bool(state.get("needs_clarification")),
         "guard_status": state.get("guard_status") or "",
         "empty": not messages and not history,
@@ -723,7 +728,7 @@ def create_app(
     @app.get("/dag")
     async def dag() -> dict[str, Any]:
         session_state = await chat.state()
-        return diagram_payload(session_state, hub.history())
+        return _diagram(session_state, hub.history(), state.busy)
 
     @app.get("/events")
     async def events_stream(request: Request) -> StreamingResponse:

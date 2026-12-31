@@ -116,3 +116,29 @@ def test_it_is_quick():
         started = time.time()
         hide_typed(text)
         assert time.time() - started < 2
+
+
+GOOGLE = "AI" + "zaSy" + "Dummy0" * 5
+AWS = "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"  # The example from Amazon's own docs.
+
+
+@pytest.mark.parametrize("text", [
+    "use " + GOOGLE[:12] + " " + GOOGLE[12:], "use " + GOOGLE[:12] + "\n" + GOOGLE[12:], "use " + GOOGLE[:12] + "\u200b" + GOOGLE[12:],
+    "mykey" + GOOGLE, "x" + GOOGLE + " thanks", " ".join(GOOGLE),
+])
+def test_a_google_key_that_was_broken_up_or_stuck_to_a_word(text):
+    assert secrecy.holds_key(text)
+    hidden = hide_typed(text)
+    assert GOOGLE[12:] not in hidden and "ummy0D" not in "".join(hidden.split())
+
+
+def test_an_amazon_secret_key_without_a_label():
+    assert secrecy.holds_key(f"here {AWS}") and AWS not in hide_typed(f"here {AWS}") and AWS not in secrecy.clean(f"here {AWS}")
+
+
+@pytest.mark.parametrize("text", [
+    "commit 5958c19cf1cd2f540549f59b20293a1b2c3d4e5f6071", "gs://demo-project-files/2026/photos/Summer/IMG_0001_large_copy_final",
+    "a long name for my app with Many Words In Capitals And The Number 7 in it", "https://example.com/Some/Path/With/Many/Parts/And/Numbers/123456",
+])
+def test_ordinary_long_text_is_not_a_key(text):
+    assert not secrecy.holds_key(text) and hide_typed(text) == text

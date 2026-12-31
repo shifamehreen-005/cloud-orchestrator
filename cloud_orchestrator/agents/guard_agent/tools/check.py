@@ -441,12 +441,12 @@ def check_plan(plan: Plan | dict[str, Any] | str) -> dict[str, Any]:
             )
         for step in parsed.steps:
             for key, value in _resource_names(step):
-                if naming.has_prefix(value, key, prefix):
+                if naming.has_prefix(value, key, prefix, step.action):
                     continue
                 statuses.append(BLOCK)
                 reasons.append(
                     f"Step {step.id} {key}={value!r} does not start with NAME_PREFIX "
-                    f"{naming.normalized_prefix(key, prefix)!r}."
+                    f"{naming.normalized_prefix(key, prefix, step.action)!r}."
                 )
 
     if parsed.questions:

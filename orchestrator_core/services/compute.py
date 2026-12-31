@@ -159,6 +159,21 @@ def _has_public_address(info: dict[str, Any]) -> Optional[bool]:
     return any(nic.get("accessConfigs") or nic.get("ipv6AccessConfigs") for nic in nics if isinstance(nic, dict))
 
 
+def _network_of(info: dict[str, Any]) -> Optional[str]:
+    names = sorted({last(nic.get("network")) or "" for nic in info.get("networkInterfaces") or [] if isinstance(nic, dict)} - {""})
+    return ", ".join(names) or None
+
+
+def _disk_image(info: dict[str, Any]) -> Optional[str]:
+    """The system on the boot disk. A VM shows it as a license, such as debian-12-bookworm."""
+    disks = [d for d in info.get("disks") or [] if isinstance(d, dict)]
+    boot = next((d for d in disks if d.get("boot")), disks[0] if disks else {})
+    found = [last(name) or "" for name in boot.get("licenses") or []]
+    if any(re.fullmatch(rf"{IMAGE_FAMILY}(?:-.*)?", name) for name in found):
+        return IMAGE_FAMILY
+    return ", ".join(found) or None
+
+
 def _how_to_connect(instance: str, zone: str, project: str, public: bool) -> str:
     ssh = f"gcloud compute ssh {instance} --zone={zone} --project={project}"
     if public:
@@ -174,6 +189,9 @@ def _existing_vm(action_name: str, p: CreateVm, project: str, info: dict[str, An
     checks: list[Check] = [
         ("its size", last(info.get("machineType")), p.machine_type),
         ("its public address", _has_public_address(info), p.public),
+        ("its network", _network_of(info), "default"),
+        ("its disk image", _disk_image(info), IMAGE_FAMILY),
+        ("its machine tag list", sorted((info.get("tags") or {}).get("items") or []), []),  # Firewall rules can open ports for a tag.
     ]
     off = " It is turned off." if info.get("status") in {"TERMINATED", "STOPPED", "SUSPENDED"} else ""
     how = _how_to_connect(p.instance, p.zone, project, p.public)

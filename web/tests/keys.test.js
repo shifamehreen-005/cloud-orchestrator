@@ -88,3 +88,12 @@ test("being idle is known even when no key was submitted", () => {
   keys.touch();
   assert.equal(keys.isIdle(), false);
 });
+
+test("a key that was broken up, or stuck to a word, is still a key", () => {
+  const google = `${"AI"}zaSy${"Dummy0".repeat(5)}`;
+  const amazon = "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"; // The example from Amazon's own docs.
+  for (const text of [`${google.slice(0, 12)} ${google.slice(12)}`, `${google.slice(0, 12)}\n${google.slice(12)}`, `${google.slice(0, 12)}\u200b${google.slice(12)}`, `mykey${google}`, `here ${amazon}`]) {
+    assert.equal(createKeys().isIn(text), true, text);
+  }
+  assert.equal(createKeys().isIn("photos for my club, with 3 Lists And A Page"), false);
+});

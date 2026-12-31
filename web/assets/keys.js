@@ -69,7 +69,7 @@ export function createKeys(now = Date.now) {
     },
     /** True when a message has one of these keys, or anything shaped like a key, in it. */
     isIn(text) {
-      const joined = String(text ?? "").replace(/\s+/g, "");
+      const joined = String(text ?? "").replace(/[\s\p{Cf}]/gu, "");
       return looksLikeKey(text) || [gemini, gcp].some((secret) => secret.length >= 8 && joined.includes(secret));
     },
     /** Takes any key out of text before it is shown. */

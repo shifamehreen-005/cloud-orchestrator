@@ -117,7 +117,7 @@ function drawBlocks() {
   const blocks = landing(pieces); // A delete puts nothing new in the cloud.
   const planned = pieces.length > 0;
   const shown = (planned || S.step >= BUILD ? blocks.map((b) => b.piece.short) : EXAMPLE_BLOCKS).slice(0, 9);
-  const up = (i) => planned && (S.step === CLOUD || (S.step === BUILD && ["ready", "built"].includes(S.states[blocks[i].at]?.state)));
+  const up = (i) => planned && (S.step === CLOUD || (S.step === BUILD && ["ready", "built", "kept"].includes(S.states[blocks[i].at]?.state)));
   const count = blocks.filter((_, i) => up(i)).length;
   const { spots, lift } = blockSpots(shown.length);
   const label = (x, y, text, fill = "#14213d") => s("text", { x, y, "text-anchor": "middle", "font-family": "Figtree, sans-serif", "font-weight": 700, "font-size": 19, fill }, text);
@@ -409,7 +409,7 @@ function build() {
 
 const STATE_WORDS = {
   waiting: "Waiting", building: "Building…", ready: "Ready", built: "Was built. Check Google Cloud", practice: "Practice run, not built", approval: "Needs your yes",
-  removed: "Removed", gone: "Was already gone", asked: "Asked for, not finished yet",
+  kept: "Already there. Your new password was not saved", removed: "Removed", gone: "Was already gone", asked: "Asked for, not finished yet",
   failed: "Didn't work", skipped: "Not started", unknown: "Not sure. Check Google Cloud",
 };
 const stateRow = (p, i) => {
@@ -439,8 +439,9 @@ function drawCloud() {
   const tried = S.pieces.map((p, i) => ({ ...p, ...S.states[i] })).filter((p) => ["failed", "unknown", "approval", "skipped"].includes(p.state));
   const did = S.pieces.map((p, i) => ({ ...p, ...S.states[i] }));
   const removed = did.filter((p) => p.state === "removed" || p.state === "gone");
+  const kept = did.filter((p) => p.state === "kept");
   // The pieces on the list above show their own note.
-  const also = did.filter((p) => removed.includes(p) || (["asked", "ready"].includes(p.state) && !list.some((x) => x.action === p.action && x.name && p.name && sameName(x.name, p.name))));
+  const also = did.filter((p) => removed.includes(p) || (["asked", "ready", "kept"].includes(p.state) && !list.some((x) => x.action === p.action && x.name && p.name && sameName(x.name, p.name))));
   const practice = S.states.some((x) => x.state === "practice");
   if (S.cleared && !list.length) {
     return [h("h1", null, "All cleared away"),
@@ -453,9 +454,10 @@ function drawCloud() {
   const command = !canRemove && !config?.public && list.length ? S.snap?.cleanup?.command : "";
   const text = sample ? "This is a sample, so nothing real was built."
     : practice ? "Practice mode is on, so nothing was built this time."
+      : kept.length ? "It was already there, and it keeps its old password. Everything from this session is listed below."
       : !list.length ? (unsure ? "Look at the pieces below in Google Cloud." : "Nothing from this session is running.") : projectName() ? ["These are now in ", h("strong", null, projectName()), "."] : "These are now in your Google Cloud.";
   return [
-    h("h1", null, cloudTitle(list.length, tried, practice, removed.length)),
+    h("h1", null, cloudTitle(list.length, tried, practice, removed.length, kept.length)),
     h("p", null, text),
     noticeBox(), errorBox(),
     list.length > 0 && h("ul", { class: "plain lines" }, list.map((p) => h("li", null,

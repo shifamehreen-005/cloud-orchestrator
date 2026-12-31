@@ -451,6 +451,8 @@ def progress_lines(
         )
     elif building == "done":
         build_label = _t(language, "Done", "Listo")
+    elif building == "not_saved":
+        build_label = password_not_saved(language)
     parts = [
         f"{_t(language, 'Planning', 'Planificando')} {mark(planning)}".strip(),
         f"{_t(language, 'Checking', 'Revisando')} {mark(checking)}".strip(),
@@ -565,6 +567,10 @@ def check_it_card(
     return "\n".join([_t(language, "Check it in your Google Cloud:", "Revísalo en tu Google Cloud:"), "", *lines])
 
 
+def password_not_saved(language: str) -> str:
+    return _t(language, "Your new password was not saved", "Tu contraseña nueva no se guardó")
+
+
 def results_card(
     results: Sequence[Mapping[str, Any]],
     *,
@@ -581,9 +587,11 @@ def results_card(
     title = _t(language, "### Results", "### Resultados")
     if not success:
         title = _t(language, "### Results (not finished)", "### Resultados (sin terminar)")
+    unsaved = any(built.outcome(item) == "not_saved" for item in results or [])
     lines = [
         title,
         "",
+        *([f"**{password_not_saved(language)}.**", ""] if unsaved else []),
         *([_t(language, f"Location: {region}", f"Ubicación: {region}"), ""] if region else []),
         _t(
             language,
@@ -606,6 +614,7 @@ def results_card(
         status = {
             "gone": _t(language, "already gone", "ya no existía"),
             "asked": _t(language, "asked for, not finished", "pedido, sin terminar"),
+            "not_saved": _t(language, "already there", "ya estaba ahí"),
         }.get(became) or status_label(str(item.get("status") or ""), language)
         if said := result_notes.note(item, language):
             status += ". " + said.replace("|", "/")  # A bar would start a new cell.

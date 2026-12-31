@@ -65,7 +65,7 @@ It opens at http://127.0.0.1:8000. Chat with `orchestrator`. To try it without G
 Ask in plain English:
 
 1. "Dorm lost-and-found: photos, item records, notifications, and a status page."
-2. Answer the questions. Use a dummy password on any recording.
+2. Answer the questions. Type a password only in the box on the local page's plan, never in the chat. `adk web` has no box, so it skips that piece.
 3. Read the plan, then reply `yes` to create.
 4. "Also add a subscription."
 5. Try a name with shell characters. It should be rejected.

@@ -612,3 +612,14 @@ def test_each_person_gets_their_own_tick(site, page):
     expect(page.locator("#also li")).to_have_count(2)
     ran = [" ".join(c) for c in site.cloud.commands if "add-iam-policy-binding" in c]
     assert len(ran) == 2 and "sam@x.com" in ran[0] and "ana@x.com" in ran[1]
+
+
+def test_a_password_that_was_not_saved_is_said(site, page):
+    site.answers = [plan(SAFE)]
+    site.cloud.on("gcloud", "secrets", "describe", stdout="{}")
+    get_plan(page, "a safe place for a password")
+    box(page).fill(TYPED)
+    yes(page, "Yes, build it")
+    title(page, "Your new password was not saved")
+    expect(page.locator("#card")).not_to_contain_text("in your cloud")
+    assert saved_values(site) == []

@@ -81,9 +81,13 @@ _SHAPES = re.compile(
     r"gh[pousr]_\w{16,}|github_pat_\w{16,}|glpat-[\w-]{16,}|xox[a-z]-[\w-]{8,}|xapp-[\w-]{8,}|"
     r"(?:AKIA|ASIA)[0-9A-Z]{12,}|(?:sk|rk|pk)_(?:live|test)_\w{8,}|sk-[\w-]{16,}|SG\.[\w-]{8,}\.[\w-]{8,}|"
     r"npm_\w{20,}|GOCSPX-[\w-]{8,}|eyJ[\w-]{5,}\.[\w-]{5,}(?:\.[\w-]*)?)"
-    r"|(?<=hooks\.slack\.com/services/)[\w/]+",
+    r"|(?<=hooks\.slack\.com/services/)[\w/]+"
+    r"|(?<![\w/+=.-])(?=[A-Za-z0-9/+]*[a-z])(?=[A-Za-z0-9/+]*[A-Z])(?=[A-Za-z0-9/+]*[0-9])[A-Za-z0-9/+]{40}(?![\w/+=.-])",
     re.S,
 )
+# Looked for in the text without its spaces, in case a paste broke the key up or stuck it to a word.
+_GLUED = re.compile(r"AIza[A-Za-z0-9_-]{31,}|ya29\.[A-Za-z0-9_-]{30,}")
+_WHOLE_KEY = 35  # A Google key is not shorter than this.
 _URL_LOGIN = re.compile(r"\b[a-z][a-z0-9+.-]{0,20}://(?P<user>[^\s/:@\"'`]*):(?P<v>[^\s\"'`<>]+)@(?=[\w\[{*-])", re.I)
 _URL_USER = re.compile(r"\b[a-z][a-z0-9+.-]{0,20}://(?P<v>[^\s/:@\"'`]{12,})@(?=[\w\[])", re.I)
 _URL_QUERY = re.compile(r"[?&](?P<id>[\w.-]+)=(?P<v>[^&\s#\"'`]+)")
@@ -182,11 +186,16 @@ def looks_secret(value: str) -> bool:
     return bool(re.fullmatch(r"[^\W\d_]*[a-z][A-Z][^\W\d_]*", value))  # DummyPass
 
 
+def _joined(text: str) -> str:
+    """Without spaces, line breaks and characters that can't be seen."""
+    return "".join(c for c in text or "" if not c.isspace() and unicodedata.category(c) != "Cf")
+
+
 def holds_key(text: str, own: Iterable[str] = ()) -> bool:
     """True when the text has something shaped like a key in it, or one of `own`, also when a paste broke it up."""
-    joined = "".join((text or "").split())
+    joined = _joined(text)
     mine = ("".join((value or "").split()) for value in own)
-    return bool(_GOOGLE.search(text or "") or _SHAPES.search(text or "") or any(len(v) >= 8 and v in joined for v in mine))
+    return bool(_GOOGLE.search(text or "") or _SHAPES.search(text or "") or _GLUED.search(joined) or any(len(v) >= 8 and v in joined for v in mine))
 
 
 def _is_name(value: str) -> bool:
@@ -612,7 +621,7 @@ def hide_typed(text: str, state: Any = None) -> str:
     text, state = text or "", state or {}
     asked = asked_for(state)
     spans = _spans(text, asked, typed=True)
-    if not spans and holds_key(text):
+    if _GLUED.search(_joined(_GOOGLE.sub(lambda m: "," if len(m[0]) >= _WHOLE_KEY else m[0], text))):
         return GOOGLE_KEY  # Broken up by the paste, so nobody can say where it ends.
     text = _swap(text, spans, lambda _value, google: GOOGLE_KEY if google else HIDDEN)
     names = _known_names(state)

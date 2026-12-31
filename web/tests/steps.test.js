@@ -176,3 +176,13 @@ test("a yes that names a person belongs on the plan too", () => {
   assert.equal(isYes("Yes, I approve sam@x.com.", pieces), true);
   assert.equal(isYes("let sam@x.com in", pieces), false);
 });
+
+test("a password that was not saved is never called ready", () => {
+  const pieces = [{ id: "s1", action: "secret_manager.create_secret", name: "demo-login", label: "Secret" }];
+  const end = { kind: "step_end", step_id: "s1", status: "exists_owned", outcome: "not_saved", agent: "gcloud", message: "exists_owned demo-login" };
+  const [state] = stepStates(pieces, [end], [{ action: pieces[0].action, resource: "demo-login", status: "exists_owned", outcome: "not_saved", note: "Your new password was not saved." }]);
+  assert.equal(state.state, "kept");
+  assert.equal(progressLine(end, pieces).text, "Secret: already there. Your new password was not saved");
+  assert.equal(cloudTitle(1, [], false, 0, 1), "Your new password was not saved");
+  assert.equal(keepBuilt([{ state: "kept" }], [{ state: "waiting" }])[0].state, "kept");
+});

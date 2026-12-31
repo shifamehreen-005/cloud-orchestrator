@@ -32,7 +32,8 @@ _CHECKED = {
     "its chart": "su paquete", "its column list": "sus columnas", "its comparison": "su comparación",
     "its container": "su contenedor", "its count of conditions": "su número de condiciones",
     "its database version": "su versión de base de datos", "its dependency bucket": "su depósito de dependencias",
-    "its destination": "su destino", "its direction": "su dirección", "its disk": "su disco", "its files": "sus archivos",
+    "its destination": "su destino", "its direction": "su dirección", "its disk": "su disco", "its disk image": "su imagen de disco", "its machine tag list": "sus etiquetas de máquina",
+    "its list of other sources": "su lista de otros orígenes", "its files": "sus archivos",
     "its filter": "su filtro", "its highest machine count": "su máximo de máquinas", "its kind": "su tipo",
     "its location": "su ubicación", "its lowest machine count": "su mínimo de máquinas",
     "its machine size": "su tamaño de máquina", "its machine tag": "su etiqueta de máquina", "its mode": "su modo",
@@ -56,7 +57,8 @@ def _names(text: str) -> str:
 
 
 def _value(text: str) -> str:
-    return _VALUES.get(text, text.replace("anyone on the internet", "cualquiera en internet").replace("any address", "cualquier dirección"))
+    return _VALUES.get(text, text.replace("anyone on the internet", "cualquiera en internet").replace("any address", "cualquier dirección")
+                       .replace("a range of internet addresses", "un rango de direcciones de internet"))
 
 
 def _different(match: re.Match) -> str:
@@ -87,7 +89,12 @@ _SPANISH: list[tuple[re.Pattern, _Say]] = [
         (r"it does not show: (.*)", lambda m: f"no muestra: {m[1]}"),
         (r"it is cut off from its topic", "está separada de su tema"),
         (r"it already serves (.*)", lambda m: f"ya sirve {m[1]}"),
+        (r"it runs (.*), the plan says (.*)", lambda m: f"ahí está {m[1]}, el plan dice {m[2]}"),
         # What to do about it.
+        (r"To replace it, ask me to replace that image on this service\.", "Para cambiarla, pídeme cambiar esa imagen en este servicio."),
+        (r"Or use another name\.", "O usa otro nombre."),
+        (r"This service is already there, and I could not read what runs on it\.", "Este servicio ya está ahí, y no pude leer qué imagen tiene."),
+        (r"Check it in Cloud Run, or use another name\.", "Revísalo en Cloud Run, o usa otro nombre."),
         (r"Nothing was changed\.", "No se cambió nada."),
         (r"Use another name, or ask for it as it is now\.", "Usa otro nombre, o pídelo como está ahora."),
         (r"Use another user name, or ask for it as it is now\.", "Usa otro nombre de usuario, o pídelo como está ahora."),
@@ -118,10 +125,10 @@ _SPANISH: list[tuple[re.Pattern, _Say]] = [
         (r"It is the same file\.", "Es el mismo archivo."),
         (r"Upload skipped\.", "No se subió nada."),
         (r"Public access is not blocked on it\.", "No tiene bloqueado el acceso público."),
-        (r"This secret already exists, so your value was not saved\.", "Este secreto ya existe, así que tu valor no se guardó."),
-        (r"I did not check if it is the same\.", "No comprobé si es el mismo."),
+        (r"Your new password was not saved\.", "Tu contraseña nueva no se guardó."),
+        (r"This secret was already there, and it keeps its old value\.", "Este secreto ya estaba ahí y conserva su valor anterior."),
+        (r"The old one still works\.", "La anterior sigue sirviendo."),
         (r"Ask me to add a new version to change it\.", "Pídeme agregar una versión nueva para cambiarlo."),
-        (r"Its password was not changed, so yours only works if it is the same\.", "Su contraseña no cambió, así que la tuya solo sirve si es la misma."),
         (r"It has a public address\.", "Tiene una dirección pública."),
         (r"It has a public address\. Connect with: (.*)", lambda m: f"Tiene una dirección pública. Conéctate con: {m[1]}"),
         (r"It has no public address\.", "No tiene dirección pública."),

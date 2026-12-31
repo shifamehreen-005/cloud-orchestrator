@@ -114,6 +114,7 @@ export function planPieces(snap) {
 function stateOf({ status, message, outcome, data }) {
   const became = outcome || data?.outcome;
   if (["removed", "gone", "asked"].includes(became)) return became;
+  if (became === "not_saved") return "kept"; // It was already there, and the new password was dropped.
   if (status === "deleted") return "removed";
   if (["created", "exists_owned", "updated"].includes(status)) return "ready";
   if (status === "ok") return /dry run/i.test(message || "") ? "practice" : "ready";
@@ -123,7 +124,7 @@ function stateOf({ status, message, outcome, data }) {
 
 /**
  * The state of each piece: waiting, building, ready, practice, approval, failed,
- * skipped, unknown, removed, gone or asked. Pass `results` once the turn is over. After that, a piece
+ * skipped, unknown, removed, gone, asked or kept. Pass `results` once the turn is over. After that, a piece
  * the server said nothing about is never called ready.
  */
 export function stepStates(pieces, events, results) {
@@ -164,7 +165,7 @@ export function keepBuilt(before, now) {
     const was = before[i]?.state;
     if (!["waiting", "skipped"].includes(next.state)) return next;
     if (was === "ready" || was === "built") return { state: "built", message: "" };
-    if (["failed", "removed", "gone", "asked"].includes(was)) return before[i];
+    if (["failed", "removed", "gone", "asked", "kept"].includes(was)) return before[i];
     return next.state === "waiting" ? { state: "unknown", message: "" } : next;
   });
 }
@@ -177,7 +178,8 @@ export function buildTitle({ lost, stopped, unsure }) {
 }
 
 /** The title of the last step: how many pieces are there, and the ones that didn't finish. */
-export function cloudTitle(count, unfinished, practice, removed = 0) {
+export function cloudTitle(count, unfinished, practice, removed = 0, kept = 0) {
+  if (kept) return "Your new password was not saved";
   if (count) return unfinished.length ? "Some of it is in your cloud" : "It's in your cloud";
   if (practice) return "That was a practice run";
   if (removed) return unfinished.length ? "Some of it is removed" : "It's removed";
@@ -202,7 +204,7 @@ export function progressLine(event, pieces = []) {
     const label = piece?.label || "One piece";
     const state = stateOf(event);
     if (event.status === "ok" && state !== "gone") return null;
-    const said = { ready: " is ready", approval: " needs your yes", removed: ": removed", gone: ": was already gone", asked: ": asked for, not finished yet" };
+    const said = { ready: " is ready", approval: " needs your yes", removed: ": removed", gone: ": was already gone", asked: ": asked for, not finished yet", kept: ": already there. Your new password was not saved" };
     return { blob: "worker", text: label + (said[state] || " didn't work") };
   }
   if (event.agent === "orchestrator") return null;

@@ -66,7 +66,7 @@ NOT_A_NAME = frozenset(
 )
 
 # BigQuery dataset and table ids accept [A-Za-z0-9_] only, so the prefix
-# joins with "_" there instead of "-".
+# joins with "_" there instead of "-". So do database names on a SQL server.
 UNDERSCORE_KEYS = frozenset({"dataset", "dataset_id", "table", "table_id"})
 
 # Values that name a Google default rather than something we create.
@@ -91,6 +91,15 @@ MAX_LEN = {
     "account_id": 30,
 }
 DEFAULT_MAX_LEN = 63
+# Shorter ones that only one service has, by (service, param). The same numbers as in services/*.py.
+MAX_LEN_IN = {
+    ("cloud_run", "service"): 49,
+    ("monitoring", "cloud_run_service"): 49,
+    ("gke", "cluster"): 40,
+    ("gke", "release"): 53,
+    ("dataproc", "cluster"): 51,
+    ("vpc", "connector"): 20,
+}
 
 
 def env_prefix() -> str:
@@ -102,20 +111,18 @@ def is_name_param(action: str, key: str) -> bool:
     return key in NAME_PARAM_KEYS and (str(action), key) not in NOT_A_NAME
 
 
-def separator(key: str) -> str:
-    return "_" if key in UNDERSCORE_KEYS else "-"
+def _uses_underscore(key: str, action: str) -> bool:
+    return key in UNDERSCORE_KEYS or (action.startswith("cloud_sql.") and key == "database")
 
 
-def normalized_prefix(key: str, prefix: str) -> str:
+def normalized_prefix(key: str, prefix: str, action: str = "") -> str:
     """The prefix as it must appear for this param kind."""
     prefix = (prefix or "").strip()
-    if key in UNDERSCORE_KEYS:
-        return re.sub(r"[^A-Za-z0-9_]", "_", prefix)
-    return prefix
+    return re.sub(r"[^A-Za-z0-9_]", "_", prefix) if _uses_underscore(key, action) else prefix
 
 
-def has_prefix(value: str, key: str, prefix: str) -> bool:
-    normalized = normalized_prefix(key, prefix)
+def has_prefix(value: str, key: str, prefix: str, action: str = "") -> bool:
+    normalized = normalized_prefix(key, prefix, action)
     if not normalized:
         return True
     if value in LITERAL_VALUES:
@@ -123,18 +130,31 @@ def has_prefix(value: str, key: str, prefix: str) -> bool:
     return isinstance(value, str) and value.startswith(normalized)
 
 
-def apply_prefix(value: str, key: str, prefix: str) -> str:
-    """Return `value` with the prefix in front. Idempotent."""
+def _score(name: str, action: str, key: str) -> int:
+    """How long Google counts this name. A hyphen in a connector's name counts twice."""
+    return len(name) + (name.count("-") if key == "connector" else 0)
+
+
+def apply_prefix(value: str, key: str, prefix: str, action: str = "") -> str:
+    """Return `value` with the prefix in front, in a form this action accepts. Idempotent."""
     if not isinstance(value, str) or not value:
         return value
     if value in LITERAL_VALUES:
         return value
-    normalized = normalized_prefix(key, prefix)
-    if not normalized or value.startswith(normalized):
+    normalized = normalized_prefix(key, prefix, action)
+    if not normalized:
         return value
-    sep = separator(key)
-    joined = normalized + value if normalized.endswith(sep) else f"{normalized}{sep}{value}"
-    limit = MAX_LEN.get(key, DEFAULT_MAX_LEN)
-    if len(joined) > limit:
-        joined = joined[:limit].rstrip("-._")
+    underscore = _uses_underscore(key, action)
+    if underscore:
+        value = re.sub(r"[-.\s]", "_", value)  # demo-shop is not a name this kind can have.
+    if value.startswith(normalized):
+        joined = value
+    else:
+        sep = "_" if underscore else "-"
+        joined = normalized + value if normalized.endswith(sep) else f"{normalized}{sep}{value}"
+    limit = MAX_LEN_IN.get((action.partition(".")[0], key)) or MAX_LEN.get(key, DEFAULT_MAX_LEN)
+    if _score(joined, action, key) > limit:
+        while _score(joined, action, key) > limit:
+            joined = joined[:-1]
+        joined = joined.rstrip("-._")
     return joined

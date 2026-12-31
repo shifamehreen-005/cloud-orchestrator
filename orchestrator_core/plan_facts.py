@@ -35,7 +35,7 @@ _SPANISH = {
     "display_name": "Nombre visible", "documents": "Registros", "duration_seconds": "Duración en segundos",
     "endpoint": "Punto de acceso", "env": "Ajustes que lee tu app", "executor_image_uri": "Imagen ejecutora",
     "expiration_offset": "Espera", "export_format": "Formato", "field": "Campo",
-    "firestore_database": "Base de datos", "gcs_uri": "Archivo", "host": "Puede entrar desde", "image": "Imagen",
+    "firestore_database": "Base de datos", "gcs_uri": "Archivo", "host": "Puede entrar desde", "image": "Imagen", "replaces": "Imagen que cambia",
     "input_uri": "Entrada", "instance": "Máquina o servidor", "job_id": "Id del trabajo", "job_name": "Trabajo",
     "limit": "Límite", "log_filter": "Registros elegidos", "machine_type": "Tamaño de la máquina",
     "main_python_file": "Script", "max_instances": "Máximo de máquinas", "max_workers": "Máximo de máquinas",
@@ -137,6 +137,11 @@ def _sentences(action: str, params: Any, language: str, shown: str) -> list[tupl
         else:
             out.append((_t(language, "Only people you allow can open it.",
                            "Solo puede abrirlo quien tú permitas."), False))
+
+    if left.get("replaces"):
+        old, new = _clean(str(left.pop("replaces"))), _clean(str(left.pop("image", "")))
+        out.append((_t(language, f"Replaces the image that runs there now, `{old}`, with `{new}`.",
+                       f"Cambia la imagen que está ahí ahora, `{old}`, por `{new}`."), True))
 
     if left.get("member") and left.get("role"):
         out.append(_grant(action, left, language))

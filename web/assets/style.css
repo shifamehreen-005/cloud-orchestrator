@@ -201,7 +201,7 @@ a.btn.main:hover { color: #fff; }
 .lines li > div { min-width: 0; overflow-wrap: anywhere; }
 .lines li > a { flex: none; font-weight: 700; }
 .lines .ready { background: #d9f3e8; }
-.lines .building { background: #fff0c9; }
+.lines .building, .lines .kept { background: #fff0c9; }
 .lines .failed, .lines .unknown { background: #ffe0d3; }
 .secret .btn.link { min-height: 44px; margin-top: 6px; padding: 0; }
 .secret p.small .btn.link { margin: 0 0 0 8px; }

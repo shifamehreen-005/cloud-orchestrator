@@ -249,7 +249,7 @@ def _admin_error(exc: Exception) -> str:
     return str(exc)
 
 
-_NO_PASSWORD_CHANGE = "Its password was not changed, so yours only works if it is the same."
+_NOT_SAVED = "Your new password was not saved. The old one still works."
 
 
 def _networks(info: dict) -> list[str]:
@@ -267,14 +267,25 @@ def _slash(value: str) -> str:
 
 def _reach(networks: list[str]) -> str:
     text = ", ".join(networks)
-    return f"anyone on the internet ({text})" if any(n.endswith("/0") for n in networks) else text
+    if any(n.endswith("/0") for n in networks):
+        return f"anyone on the internet ({text})"
+    return f"a range of internet addresses ({text})" if any(map(_is_wide, networks)) else text
+
+
+def _is_wide(network: str) -> bool:
+    """More than one address, and not only inside a private network."""
+    try:
+        net = ipaddress.ip_network(network, strict=False)
+    except ValueError:
+        return False
+    return net.num_addresses > 1 and not net.is_private
 
 
 def _existing_instance(name: str, instance: str, version: str, region: str, stdout: str) -> ActionResult:
     info = parsed(stdout)
     settings = info.get("settings") or {}
     networks = _networks(info)
-    if any(n.endswith("/0") for n in networks):
+    if any(map(_is_wide, networks)):
         return different(name, instance, f"{_reach(networks)} can reach this server",
                          "Remove that on its Connections page in Cloud SQL, or use another name.")
     checks: list[Check] = [
@@ -283,7 +294,9 @@ def _existing_instance(name: str, instance: str, version: str, region: str, stdo
         ("its machine size", settings.get("tier"), DEFAULT_TIER),
     ]
     public = " It has a public address." if (settings.get("ipConfiguration") or {}).get("ipv4Enabled") else ""
-    return compare(name, instance, checks, f"The server already exists.{public} {_NO_PASSWORD_CHANGE}")
+    if networks:
+        public += f" Only {', '.join(networks)} can reach this server from the internet."
+    return compare(name, instance, checks, f"{_NOT_SAVED} The server already exists.{public}")
 
 
 def _existing_user(name: str, username: str, rows: list[dict], host: str) -> ActionResult:
@@ -295,7 +308,7 @@ def _existing_user(name: str, username: str, rows: list[dict], host: str) -> Act
                          "Use another user name, or ask for it as it is now.")
     kinds = sorted({str(row.get("type") or "BUILT_IN") for row in rows})
     return compare(name, username, [("its sign-in type", ", ".join(kinds), "BUILT_IN")],
-                   f"The user already exists.{anywhere} {_NO_PASSWORD_CHANGE}")
+                   f"{_NOT_SAVED} The user already exists.{anywhere}")
 
 
 def _places(hosts: list[str]) -> str:
@@ -534,7 +547,7 @@ def create_user(p: CreateUser, ctx: RunContext) -> ActionResult:
     except Exception as exc:
         err = _admin_error(exc)
         if _already(err):
-            return ActionResult(name, Status.EXISTS_OWNED, username, f"The user already exists. {_NO_PASSWORD_CHANGE}")
+            return ActionResult(name, Status.EXISTS_OWNED, username, f"{_NOT_SAVED} The user already exists.")
         return _fail(name, username, err, secrets)
     if engine not in ("", "MYSQL"):
         return ActionResult(name, Status.CREATED, username)

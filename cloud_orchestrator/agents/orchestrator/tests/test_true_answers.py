@@ -238,9 +238,9 @@ def test_pieces_inside_a_deleted_piece_go_with_it(monkeypatch):
     )
     chat.say("yes, I accept the cost")
     remove(chat, step("cloud_sql.delete_instance", instance="demo-sql"))
-    assert last_line(chat.say("tell me more", answer("Hi."))) == "Built in this chat: `demo-blog`. Removed: `demo-sql`."
+    assert last_line(chat.say("tell me more", answer("Hi."))) == "Built in this chat: `demo_blog`. Removed: `demo-sql`."
     [gone] = [c for c in resource_cards(chat.state, []) if c["outcome"] == "removed"]
-    assert gone["took"] == ["cloud_sql.create_database:demo-shop"]
+    assert gone["took"] == ["cloud_sql.create_database:demo_shop"]
 
 
 @pytest.mark.parametrize(
@@ -302,8 +302,8 @@ SEEN = [
      "Already there, but different: its location is eu, the plan says us-central1. Nothing was changed.", "Ya existe, pero es distinto: su ubicación es eu, el plan dice us-central1. No se cambió nada."),
     (result("firestore.delete_db", "demo-db", "updated", "Asked Google to delete the database. This is not finished yet."), "This is not finished yet.", "Todavía no ha terminado."),
     (result("cloud_sql.create_user", "demo-app", "created", "This user can sign in from any address (%), as long as it can reach the server."), "sign in from any address (%)", "Este usuario puede entrar desde cualquier dirección (%)"),
-    (result("secret_manager.create_secret", "demo-key", "exists_owned", "This secret already exists, so your value was not saved. I did not check if it is the same. Ask me to add a new version to change it."),
-     "so your value was not saved", "tu valor no se guardó"),
+    (result("secret_manager.create_secret", "demo-key", "exists_owned", "Your new password was not saved. This secret was already there, and it keeps its old value. Ask me to add a new version to change it."),
+     "new password was not saved", "contraseña nueva no se guardó"),
 ]
 
 

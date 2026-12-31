@@ -46,6 +46,10 @@ class DeployService(BaseModel):
     region: str = ""
     public: bool = False
     env: dict[str, str] = Field(default_factory=dict)
+    replaces: str = Field(
+        "",
+        description="Only when the user asked to replace what runs on a service that is already there: the image it runs now. Leave empty otherwise",
+    )
 
 
 class UpdateEnv(BaseModel):
@@ -162,6 +166,14 @@ def _current_image(data: dict[str, Any]) -> str:
     return ""
 
 
+def _same_image(a: str, b: str) -> bool:
+    """`app` and `app:latest` are the same image."""
+    def full(image: str) -> str:
+        return image if "@" in image or ":" in image.rsplit("/", 1)[-1] else f"{image}:latest"
+
+    return full(a) == full(b)
+
+
 def _current_env(data: dict[str, Any]) -> dict[str, str]:
     env_list: list[Any] = []
     try:
@@ -273,6 +285,7 @@ def deploy_service(p: DeployService, ctx: RunContext) -> ActionResult:
         validate.check("project", ctx.project)
         service = _service_name(p.service)
         image = _image(p.image or DEFAULT_IMAGE)
+        replaces = _image(p.replaces) if p.replaces else ""
         region = _region(p.region, ctx)
         env = _env_map(p.env)
     except validate.ValidationError as exc:
@@ -294,6 +307,14 @@ def deploy_service(p: DeployService, ctx: RunContext) -> ActionResult:
     kept = ""
     if existed:
         current = _parse_service(described.stdout)
+        live = _current_image(current)
+        if not live:
+            return _fail(
+                name,
+                service,
+                "This service is already there, and I could not read what runs on it. Nothing was changed. "
+                "Check it in Cloud Run, or use another name.",
+            )
         if not p.public:
             who = _who_can_open(service, region, ctx.project, current)
             if who is None:
@@ -311,7 +332,15 @@ def deploy_service(p: DeployService, ctx: RunContext) -> ActionResult:
                     "Close it on its Security page in Cloud Run and ask again, use another name, or ask for a public one.",
                     {"url": _service_url(current), "public": True},
                 )
-        same_image = _current_image(current) == image
+        same_image = _same_image(live, image)
+        if not same_image and not (replaces and _same_image(live, replaces)):
+            return different(
+                name,
+                service,
+                f"it runs {live}, the plan says {image}",
+                "To replace it, ask me to replace that image on this service. Or use another name.",
+                {"url": _service_url(current), "image": live},
+            )
         current_env = _current_env(current)
         if others := sorted(set(current_env) - set(env)):
             kept = f" It keeps settings it already had: {', '.join(others)}."

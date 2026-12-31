@@ -21,8 +21,8 @@ _NOT_FOUND_MARKERS = ("NOT_FOUND", "not found", "was not found", "HTTPError 404"
 _ALREADY_EXISTS_MARKERS = ("ALREADY_EXISTS", "already exists", "HTTPError 409", "[409]")
 
 _NOT_SAVED = (
-    "This secret already exists, so your value was not saved. "
-    "I did not check if it is the same. Ask me to add a new version to change it."
+    "Your new password was not saved. This secret was already there, and it keeps its old value. "
+    "Ask me to add a new version to change it."
 )
 _DOCS_CREATE = (
     "https://cloud.google.com/sdk/gcloud/reference/secrets/create",

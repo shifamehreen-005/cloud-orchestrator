@@ -18,7 +18,7 @@ flowchart TD
 ## The parts
 
 - **Orchestrator:** an ADK `Workflow`. It runs the others and is the only voice in chat.
-- **Planner:** the only part that asks Gemini. It turns your words into a plan. It asks when something is missing. It never invents passwords.
+- **Planner:** the only part that asks Gemini. It turns your words into a plan. It asks when something is missing. It never sees or invents a password: you type that in a box on the plan.
 - **Guard:** answers `PASS`, `WARN` or `BLOCK`. It checks login, project, billing, allowed projects, name prefix, paid steps and some Compute quotas. It changes nothing.
 - **Worker:** validates, checks approval, enables needed APIs, runs steps in order and reports.
 
@@ -41,6 +41,8 @@ flowchart TD
 - One yes builds once. A blocked plan says why and can't be agreed to.
 - `DRY_RUN=true` creates nothing.
 - Only worker results can say something was built.
+- A password goes with your yes, straight to the one command that needs it. One typed in the chat is thrown away.
+- To give someone access, your yes must name them: "yes, I approve sam@example.com".
 - Secrets are redacted from replies, results and logs.
 
 A run succeeds only if every step is `created`, `exists_owned`, `updated`, `deleted` or `ok`.

@@ -375,5 +375,5 @@ def test_a_user_limited_to_one_host_is_not_a_user_from_anywhere(users):
 
 def test_an_existing_user_says_the_password_was_not_changed(users):
     result = _user([{"name": "app", "host": "%"}], "MYSQL_8_0")
-    assert result.status == Status.EXISTS_OWNED and "password was not changed" in result.message
+    assert result.status == Status.EXISTS_OWNED and "new password was not saved" in result.message
     assert "any address" in result.message

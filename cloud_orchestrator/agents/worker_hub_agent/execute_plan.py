@@ -143,7 +143,7 @@ def _validate_project_and_region(plan: Plan) -> None:
         for key, value in step.params.items():
             if not naming.is_name_param(step.action, str(key)) or not value:
                 continue
-            if not naming.has_prefix(value, str(key), required_prefix):
+            if not naming.has_prefix(value, str(key), required_prefix, step.action):
                 raise validate.ValidationError(
                     f"step {step.id} {key}={value!r} does not start with NAME_PREFIX {required_prefix!r}"
                 )

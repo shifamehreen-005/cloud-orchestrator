@@ -707,7 +707,7 @@ def _apply_name_prefix(plan: Plan) -> None:
         for key, value in list((step.params or {}).items()):
             if not naming.is_name_param(step.action, str(key)):
                 continue
-            step.params[key] = naming.apply_prefix(value, str(key), prefix)
+            step.params[key] = naming.apply_prefix(value, str(key), prefix, step.action)
 
 
 def _plan_from_payload(data: dict[str, Any], env_project: str) -> Plan:

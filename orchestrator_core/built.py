@@ -17,6 +17,7 @@ _JOBS = {
 # The handlers say these in the message.
 _UNFINISHED = re.compile(r"\bnot finished yet\b|\bcancel requested\b", re.I)
 _ALREADY_GONE = re.compile(r"\balready (?:absent|gone)\b", re.I)
+_NOT_SAVED = re.compile(r"\byour new password was not saved\b", re.I)
 _KEPT = {"created", "exists_owned", "updated", "ok"}
 
 
@@ -26,7 +27,8 @@ def already_gone(item: Mapping[str, Any]) -> bool:
 
 
 def outcome(item: Mapping[str, Any]) -> str:
-    """removed, gone (there was nothing to delete), asked (Google is not done yet), or "" for the rest."""
+    """removed, gone (there was nothing to delete), asked (Google is not done yet), not_saved (it was already
+    there and the new password was dropped), or "" for the rest."""
     status, action = str(item.get("status") or ""), str(item.get("action") or "")
     if already_gone(item):
         return "gone"
@@ -34,6 +36,8 @@ def outcome(item: Mapping[str, Any]) -> str:
         return "removed"
     if status in {"created", "updated"} and (action in _JOBS or _UNFINISHED.search(str(item.get("message") or ""))):
         return "asked"
+    if status == "exists_owned" and _NOT_SAVED.search(str(item.get("message") or "")):
+        return "not_saved"
     return ""
 
 

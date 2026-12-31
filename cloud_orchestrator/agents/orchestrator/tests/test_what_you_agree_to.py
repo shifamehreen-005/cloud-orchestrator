@@ -191,7 +191,7 @@ def test_the_app_account_this_plan_makes_can_get_a_role():
 
 
 def test_a_public_site_can_be_approved():
-    chat = Chat()
+    chat = Chat(lambda cloud: cloud.on("gcloud", "run", "services", "describe", returncode=1, stderr="Cannot find service"))
     chat.say("a public site", plan(SITE))
     chat.say("yes")
     assert chat.changes == []

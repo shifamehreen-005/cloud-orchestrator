@@ -182,6 +182,8 @@ def _firewall_checks(
         ("its allowed address list", sorted(now.get("sourceRanges") or []) if full else None, sorted(set(sources))),
         ("its direction", now.get("direction"), direction),
         ("its machine tag", (sorted(now.get("targetTags") or []) or "every machine") if full else None, sorted(set(tags)) or "every machine"),
+        # A rule lets in its addresses and also these.
+        ("its list of other sources", sorted([*(now.get("sourceTags") or []), *(now.get("sourceServiceAccounts") or [])]) if full else None, []),
         ("its state", ("off" if now.get("disabled") else "on") if full else None, "on"),
     ]
 

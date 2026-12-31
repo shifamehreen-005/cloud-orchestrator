@@ -33,7 +33,7 @@ def create_topic(p: CreateTopic, ctx: RunContext) -> ActionResult:
    - Check names first.
    - Running twice returns `exists_owned`, not an error or a duplicate.
    - Do not enable APIs. List them in `apis=`.
-   - Do not print. Do not return secrets. Use `SecretStr` and stdin.
+   - Do not print. Do not return secrets. Use `SecretStr` and stdin. A `SecretStr` field gets a password box on the plan by itself, and the model never sees it.
    - Mark paid actions `cost=Cost.PAID` and deletes `destructive=True`.
    - Use temporary files; leave the user's `gcloud` and kube config alone.
 4. If a parameter is a new kind of resource name, add its key to `orchestrator_core/naming.py` so the prefix applies.
@@ -77,7 +77,8 @@ python evals/run_live.py --project YOUR_PROJECT_ID --prefix eval-1 --runs 1
 ## What to check live
 
 - Plan-only creates nothing.
-- A missing password leads to a question.
+- A password never goes through the chat. The plan has a box for it.
+- A plain yes gives nobody access. The yes names them.
 - A project outside `ALLOWED_PROJECTS` is blocked.
 - Running the same plan twice makes no duplicates.
 - A bucket name owned by someone else fails and suggests a new name.
