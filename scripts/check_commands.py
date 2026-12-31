@@ -94,16 +94,22 @@ def newest() -> Optional[Installed]:
     return None
 
 
+def _plain(file: str) -> str:
+    return os.path.normcase(os.path.abspath(file))  # Never reads the disk: this runs for every command.
+
+
+_NOT_THE_CALLER = {_plain(str(file)) for file in (runner.__file__, __file__, ROOT / "conftest.py")}
+_HERE = _plain(str(ROOT)) + os.sep
+
+
 def _ours() -> bool:
     """True when our own code asked for the command now running, and not a test."""
     frame = sys._getframe(1)
-    skip = {str(Path(runner.__file__).resolve()), str(Path(__file__).resolve()), str(ROOT / "conftest.py")}
-    while frame and str(Path(frame.f_code.co_filename).resolve()) in skip:
+    while frame and _plain(frame.f_code.co_filename) in _NOT_THE_CALLER:
         frame = frame.f_back
-    if frame is None:
-        return False
-    file = Path(frame.f_code.co_filename).resolve()
-    return ROOT in file.parents and not file.name.startswith("test_") and "tests" not in file.parts and "e2e" not in file.parts
+    file = _plain(frame.f_code.co_filename) if frame else ""
+    parts = file.removeprefix(_HERE).split(os.sep)
+    return file.startswith(_HERE) and not parts[-1].startswith("test_") and not {"tests", "e2e", "offline_tests"} & set(parts)
 
 
 class Watch:
