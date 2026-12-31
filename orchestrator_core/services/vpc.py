@@ -8,11 +8,14 @@ from __future__ import annotations
 import ipaddress
 import json
 import re
+from typing import Any, Callable
+
 from pydantic import BaseModel, Field
 
 from orchestrator_core import runner, validate
 from orchestrator_core.registry import Cost, Maturity, RunContext, action
 from orchestrator_core.results import ActionResult, Status
+from orchestrator_core.services._existing import Check, compare, last, parsed
 
 _ALLOW_TOKEN = re.compile(
     r"^(tcp|udp|icmp|esp|ah|sctp|[0-9]{1,3})(?::([0-9]{1,5})(?:-([0-9]{1,5}))?)?$"
@@ -154,9 +157,33 @@ def _check_tag(tag: str) -> str:
     return validate.check("resource", tag)
 
 
-def _describe_owned(describe_args: list[str]) -> bool:
-    described = runner.run_gcloud(describe_args)
-    return described.ok
+def _subnet_mode(now: dict[str, Any]) -> str | None:
+    # An old "legacy" network has a range of its own and no subnets.
+    if now.get("IPv4Range"):
+        return "legacy"
+    automatic = now.get("autoCreateSubnetworks")
+    return None if automatic is None else "auto" if automatic else "custom"
+
+
+def _firewall_checks(
+    now: dict[str, Any], network: str, allows: list[str], sources: list[str], direction: str, tags: list[str]
+) -> list[Check]:
+    # Google leaves empty lists out, so a rule that shows its network shows everything it has.
+    full = bool(now.get("network"))
+    ports = [
+        f"{rule.get('IPProtocol')}:{port}" if port else str(rule.get("IPProtocol"))
+        for rule in now.get("allowed") or []
+        for port in rule.get("ports") or [""]
+    ]
+    return [
+        ("its network", last(now.get("network")), network),
+        ("what it does", ("blocks" if now.get("denied") else "allows") if full else None, "allows"),
+        ("its open port list", sorted(ports) if full else None, sorted(set(allows))),
+        ("its allowed address list", sorted(now.get("sourceRanges") or []) if full else None, sorted(set(sources))),
+        ("its direction", now.get("direction"), direction),
+        ("its machine tag", (sorted(now.get("targetTags") or []) or "every machine") if full else None, sorted(set(tags)) or "every machine"),
+        ("its state", ("off" if now.get("disabled") else "on") if full else None, "on"),
+    ]
 
 
 def _create_or_exists(
@@ -164,13 +191,15 @@ def _create_or_exists(
     resource: str,
     create_args: list[str],
     describe_args: list[str],
+    checks: Callable[[dict[str, Any]], list[Check]],
 ) -> ActionResult:
     created = runner.run_gcloud(create_args)
     if created.ok:
         return ActionResult(action_name, Status.CREATED, resource)
-    if _already_exists(created.stderr) and _describe_owned(describe_args):
-        return ActionResult(action_name, Status.EXISTS_OWNED, resource)
     if _already_exists(created.stderr):
+        described = runner.run_gcloud(describe_args)
+        if described.ok:
+            return compare(action_name, resource, checks(parsed(described.stdout)))
         return _fail(
             action_name,
             resource,
@@ -223,6 +252,7 @@ def create_network(p: CreateNetwork, ctx: RunContext) -> ActionResult:
             *_write_flags(ctx),
         ],
         ["compute", "networks", "describe", network, *_read_flags(ctx)],
+        lambda now: [("its subnet mode", _subnet_mode(now), mode)],
     )
 
 
@@ -268,6 +298,10 @@ def create_subnet(p: CreateSubnet, ctx: RunContext) -> ActionResult:
             subnet,
             f"--region={region}",
             *_read_flags(ctx),
+        ],
+        lambda now: [
+            ("its network", last(now.get("network")), network),
+            ("its address range", now.get("ipCidrRange"), cidr),
         ],
     )
 
@@ -373,6 +407,7 @@ def create_firewall_rule(p: CreateFirewallRule, ctx: RunContext) -> ActionResult
         name,
         args,
         ["compute", "firewall-rules", "describe", name, *_read_flags(ctx)],
+        lambda now: _firewall_checks(now, network, allows, sources, direction, tags),
     )
 
 
@@ -437,6 +472,13 @@ def create_serverless_connector(p: CreateServerlessConnector, ctx: RunContext) -
             connector,
             f"--region={region}",
             *_read_flags(ctx),
+        ],
+        lambda now: [
+            ("its network", last(now.get("network")), network),
+            ("its address range", now.get("ipCidrRange"), cidr),
+            ("its machine size", now.get("machineType"), machine),
+            ("its lowest machine count", now.get("minInstances"), min_i),
+            ("its highest machine count", now.get("maxInstances"), max_i),
         ],
     )
 

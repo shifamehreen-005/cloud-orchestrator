@@ -56,6 +56,9 @@ _TERMINAL_STATES = {
     "job_state_updated",
 }
 
+# The job list does not say which template or settings a job was started with.
+_UNSEEN = "No new job was started. I could not check if it uses the same template and settings."
+
 DOCS_FLEX = (
     "https://cloud.google.com/sdk/gcloud/reference/dataflow/flex-template/run",
     "https://cloud.google.com/dataflow/docs/guides/templates/provided-templates",
@@ -317,8 +320,8 @@ def launch_flex_template(p: LaunchFlexTemplate, ctx: RunContext) -> ActionResult
             action_name,
             Status.EXISTS_OWNED,
             job_name,
-            f"Dataflow job '{job_name}' is already running",
-            {"job_id": job_id, "state": _job_state(existing), "template": template_uri},
+            f"Dataflow job '{job_name}' is already running. {_UNSEEN}",
+            {"job_id": job_id, "state": _job_state(existing)},
         )
 
     cmd = [
@@ -359,7 +362,7 @@ def launch_flex_template(p: LaunchFlexTemplate, ctx: RunContext) -> ActionResult
             action_name,
             Status.EXISTS_OWNED,
             job_name,
-            f"Dataflow job '{job_name}' already exists",
+            f"Dataflow job '{job_name}' already exists. {_UNSEEN}",
         )
     return _fail(action_name, job_name, err)
 

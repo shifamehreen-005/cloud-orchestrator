@@ -20,6 +20,10 @@ _VERSION_RE = re.compile(r"^(latest|[1-9][0-9]{0,18})$")
 _NOT_FOUND_MARKERS = ("NOT_FOUND", "not found", "was not found", "HTTPError 404", "[404]")
 _ALREADY_EXISTS_MARKERS = ("ALREADY_EXISTS", "already exists", "HTTPError 409", "[409]")
 
+_NOT_SAVED = (
+    "This secret already exists, so your value was not saved. "
+    "I did not check if it is the same. Ask me to add a new version to change it."
+)
 _DOCS_CREATE = (
     "https://cloud.google.com/sdk/gcloud/reference/secrets/create",
     "https://cloud.google.com/secret-manager/docs/creating-and-accessing-secrets",
@@ -204,7 +208,7 @@ def create_secret(p: CreateSecret, ctx: RunContext) -> ActionResult:
             action_name,
             Status.EXISTS_OWNED,
             p.secret_id,
-            "secret already exists; create does not add a version",
+            _NOT_SAVED,
         )
     if not _is_not_found(described):
         return _fail(action_name, p.secret_id, described.stderr or described.stdout, secret_text)
@@ -228,7 +232,7 @@ def create_secret(p: CreateSecret, ctx: RunContext) -> ActionResult:
             action_name,
             Status.EXISTS_OWNED,
             p.secret_id,
-            "secret already exists; create does not add a version",
+            _NOT_SAVED,
         )
     return _fail(action_name, p.secret_id, created.stderr or created.stdout, secret_text)
 

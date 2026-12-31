@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field
 from orchestrator_core import runner, validate
 from orchestrator_core.registry import Cost, Maturity, RunContext, action
 from orchestrator_core.results import ActionResult, Status
+from orchestrator_core.services._existing import compare, different
 from orchestrator_core.validate import ValidationError
 
 _APIS = ("pubsub.googleapis.com",)
@@ -139,6 +140,14 @@ def _subscription_topic_id(payload: Any) -> str:
     if not topic:
         return ""
     return topic.rsplit("/", 1)[-1]
+
+
+def _delivery(info: dict[str, Any]) -> str:
+    for key, field in (("pushConfig", "pushEndpoint"), ("bigqueryConfig", "table"), ("cloudStorageConfig", "bucket")):
+        where = (info.get(key) or {}).get(field)
+        if where:
+            return f"sent to {where}"
+    return "your app pulls them"
 
 
 def _validate_publish_payload(p: Publish) -> str | None:
@@ -316,18 +325,16 @@ def create_subscription(p: CreateSubscription, ctx: RunContext) -> ActionResult:
                 p.subscription,
                 f"Subscription {p.subscription!r} exists but its topic was deleted.",
             )
-        if attached and attached != p.topic:
-            return _failed(
-                name,
-                p.subscription,
-                f"Subscription {p.subscription!r} already exists on topic {attached!r}, "
-                f"not {p.topic!r}.",
-            )
-        return ActionResult(
-            name,
-            Status.EXISTS_OWNED,
-            p.subscription,
-            f"Subscription {p.subscription!r} already exists in project {ctx.project!r}.",
+        info = payload if isinstance(payload, dict) else {}
+        if info.get("detached"):
+            return different(name, p.subscription, "it is cut off from its topic")
+        checks = [
+            ("its topic", attached or None, p.topic),
+            ("how messages leave", _delivery(info) if attached else None, "your app pulls them"),
+            ("its filter", str(info.get("filter") or "") if attached else None, ""),
+        ]
+        return compare(
+            name, p.subscription, checks, f"Subscription {p.subscription!r} already exists in project {ctx.project!r}."
         )
     if _not_found(text):
         return _failed(name, p.subscription, _missing_topic_message(p.topic, ctx.project))

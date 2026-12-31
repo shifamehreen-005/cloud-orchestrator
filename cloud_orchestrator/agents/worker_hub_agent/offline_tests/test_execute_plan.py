@@ -573,3 +573,75 @@ def test_agent_instructions_are_honest():
     assert "execute_plan_tool" not in text
     assert "create_dashboard" not in text
     assert "run_psql_query" not in text
+
+
+# --- a step that uses what another step makes ---
+
+SA = {"id": "sa", "action": "iam.create_sa", "params": {"account_id": "app-sa"}}
+GRANT = {
+    "id": "grant",
+    "action": "iam.grant_role",
+    "params": {"member": f"serviceAccount:app-sa@{PROJECT}.iam.gserviceaccount.com", "role": "roles/viewer"},
+}
+FIRST = {"id": "first", "action": "pubsub.create_topic", "params": {"topic": "first"}}
+BUCKET = {"id": "bucket", "action": "storage.create_bucket", "params": {"bucket": "demo-a"}}
+TOPIC = {"id": "topic", "action": "pubsub.create_topic", "params": {"topic": "events"}}
+DATASET = {"id": "ds", "action": "bigquery.create_dataset", "params": {"dataset": "sales"}}
+
+USES = {
+    "grant": (SA, GRANT),
+    "resource grant": (BUCKET, {"id": "b", "action": "iam.grant_resource_role", "params": {
+        "resource_type": "bucket", "resource": "demo-a", "member": "user:ana@example.com", "role": "roles/viewer"}}),
+    "subscription": (TOPIC, {"id": "b", "action": "pubsub.create_subscription", "params": {"subscription": "s-a", "topic": "events"}}),
+    "sink": (BUCKET, {"id": "b", "action": "logging.create_sink", "params": {"sink": "s", "dest_type": "storage", "dest_id": "demo-a"}}),
+    "dashboard": (BUCKET, {"id": "b", "action": "monitoring.create_dashboard", "params": {"display_name": "d", "bucket": "demo-a"}}),
+    "file address": (DATASET, {"id": "b", "action": "bigquery.export_table_gcs", "params": {
+        "dataset": "sales", "table": "t", "gcs_uri": "gs://demo-a/x.csv"}}),
+    "bucket in an address": (BUCKET, {"id": "b", "action": "bigquery.export_table_gcs", "params": {
+        "dataset": "sales", "table": "t", "gcs_uri": "gs://demo-a/x.csv"}}),
+    "app setting": (BUCKET, {"id": "b", "action": "cloud_run.deploy_service", "params": {"service": "web", "env": {"PHOTOS": "demo-a"}}}),
+}
+
+
+@pytest.fixture
+def _real_actions():
+    from orchestrator_core.registry import discover
+
+    discover()
+
+
+def _failing(*steps, fail):
+    with fake_runner() as fr:
+        fr.on("gcloud", "projects", "get-iam-policy", stdout="{}")
+        fr.on(*fail, returncode=1, stderr="permission denied")
+        out = execute_plan(_plan(steps=[{"depends_on": [], **s} for s in steps]), approved=[s["id"] for s in steps])
+    return {r["action"]: r for r in out["results"]}, fr.commands
+
+
+@pytest.mark.parametrize("case", USES)
+def test_a_step_does_not_run_when_what_it_uses_failed(case, _real_actions):
+    maker, user = USES[case]
+    group = {"iam.create_sa": ("gcloud", "iam"), "storage.create_bucket": ("gcloud", "storage", "buckets", "create"),
+             "pubsub.create_topic": ("gcloud", "pubsub", "topics", "create"), "bigquery.create_dataset": ("bq",)}[maker["action"]]
+    results, commands = _failing(maker, user, fail=group)
+    assert results[maker["action"]]["status"] == "failed"
+    assert results[user["action"]]["status"] == "failed"
+    assert f"blocked by dependency '{maker['id']}'" in results[user["action"]]["message"]
+
+
+def test_a_grant_waits_for_the_account_even_when_another_step_moved_it_back(_real_actions):
+    results, commands = _failing(FIRST, {**SA, "depends_on": ["first"]}, GRANT, fail=("gcloud", "iam"))
+    assert not any("add-iam-policy-binding" in c for c in commands)
+    assert "blocked by dependency 'sa'" in results["iam.grant_role"]["message"]
+
+
+def test_the_same_name_for_something_else_is_not_a_dependency(_real_actions):
+    topic = {"id": "t", "action": "pubsub.create_topic", "params": {"topic": "demo-a"}}
+    results, _commands = _failing(BUCKET, topic, fail=("gcloud", "storage"))
+    assert results["pubsub.create_topic"]["status"] == "created"
+
+
+def test_delete_then_create_keeps_its_order(_real_actions):
+    delete = {"id": "d", "action": "storage.delete_bucket", "params": {"bucket": "demo-a"}}
+    _results, commands = _failing(delete, BUCKET, fail=("nothing",))
+    assert [c[3] for c in commands if c[:3] == ["gcloud", "storage", "buckets"]] == ["delete", "create"]

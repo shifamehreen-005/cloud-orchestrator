@@ -79,10 +79,12 @@ class Cloud:
 def test_create_delete_create_delete_runs_a_command_each_time(kind):
     create, delete, yes, *_ = KINDS[kind]
     cloud, chat = Cloud(), Chat()
+    # gcloud does not wait for a Firestore delete, and here the database still shows right after it.
+    done = "updated" if kind == "database" else "deleted"
     for _ in range(2):
         assert cloud.turn(chat, plan(create), yes) == ([("create", kind)], ["created"])
         assert cloud.there == {kind}
-        assert cloud.turn(chat, plan(delete), "I approve s1") == ([("delete", kind)], ["deleted"])
+        assert cloud.turn(chat, plan(delete), "I approve s1") == ([("delete", kind)], [done])
         assert cloud.there == set()
 
 

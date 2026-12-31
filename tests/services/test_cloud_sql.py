@@ -397,15 +397,7 @@ def test_create_user_bad_name(admin):
     assert admin.calls == []
 
 
-def test_set_authorized_network_success():
-    describe = {
-        "settings": {
-            "ipConfiguration": {
-                "ipv4Enabled": False,
-                "authorizedNetworks": [{"value": "203.0.113.10/32"}],
-            }
-        }
-    }
+def _reach(ip_config, network="198.51.100.20/32"):
     with fake_runner() as fr:
         fr.on(
             "gcloud",
@@ -413,24 +405,54 @@ def test_set_authorized_network_success():
             "instances",
             "describe",
             INSTANCE,
-            stdout=json.dumps(describe),
+            stdout=json.dumps({"settings": {"ipConfiguration": ip_config}}),
         )
         result = cloud_sql.set_authorized_network(
-            cloud_sql.SetAuthorizedNetwork(instance=INSTANCE, network="198.51.100.20/32"),
-            CTX,
+            cloud_sql.SetAuthorizedNetwork(instance=INSTANCE, network=network), CTX
         )
+    return result, fr.commands[1:]
+
+
+def test_set_authorized_network_success():
+    result, changes = _reach({"ipv4Enabled": True, "authorizedNetworks": []})
     assert result.status == Status.UPDATED
-    assert fr.commands[1] == [
-        "gcloud",
-        "sql",
-        "instances",
-        "patch",
-        INSTANCE,
-        "--assign-ip",
-        "--authorized-networks=203.0.113.10/32,198.51.100.20/32",
-        f"--project={PROJECT}",
-        "--quiet",
+    assert changes == [
+        [
+            "gcloud",
+            "sql",
+            "instances",
+            "patch",
+            INSTANCE,
+            "--authorized-networks=198.51.100.20/32",
+            f"--project={PROJECT}",
+            "--quiet",
+        ]
     ]
+
+
+@pytest.mark.parametrize("there", [[], ["203.0.113.10/32"], ["198.51.100.20/32"]])
+def test_set_authorized_network_never_adds_a_public_address(there):
+    result, changes = _reach({"ipv4Enabled": False, "authorizedNetworks": [{"value": v} for v in there]})
+    assert result.status == Status.FAILED
+    assert changes == []
+    assert "no public address" in result.message
+    assert "Nothing was changed" in result.message
+
+
+@pytest.mark.parametrize("there", [["0.0.0.0/0"], ["203.0.113.10/32"], ["198.51.100.20/32", "0.0.0.0/0"]])
+def test_set_authorized_network_stops_when_others_can_reach_it(there):
+    result, changes = _reach({"ipv4Enabled": True, "authorizedNetworks": [{"value": v} for v in there]})
+    assert result.status == Status.FAILED
+    assert changes == []
+    assert [v for v in there if v != "198.51.100.20/32"][0] in result.message
+    assert "Nothing was changed" in result.message
+    assert ("anyone on the internet" in result.message) is ("0.0.0.0/0" in there)
+
+
+def test_set_authorized_network_reads_one_address_with_or_without_the_slash():
+    result, changes = _reach({"ipv4Enabled": True, "authorizedNetworks": [{"value": "198.51.100.20"}]})
+    assert result.status == Status.EXISTS_OWNED
+    assert changes == []
 
 
 def test_set_authorized_network_already_present():

@@ -85,11 +85,6 @@ def _not_found(text: str) -> bool:
     return "not found" in lowered or "not_found" in lowered or "was not found" in lowered
 
 
-def _already_exists(text: str) -> bool:
-    lowered = text.lower()
-    return "already exists" in lowered or "alreadyexists" in lowered.replace("_", "")
-
-
 def _region(raw: str, ctx: RunContext) -> str:
     return validate.check("location", raw or ctx.region)
 
@@ -188,7 +183,8 @@ def _rollout_state(row: dict[str, Any]) -> str:
 
 
 def _active_release_on_target(info: dict[str, Any], target: str) -> str:
-    targets = info.get("targets") or info.get("targetArtifacts") or []
+    # gcloud prints "Targets" with "Target" and "Latest release".
+    targets = info.get("Targets") or info.get("targets") or info.get("targetArtifacts") or []
     if isinstance(targets, dict):
         targets = list(targets.values())
     if not isinstance(targets, list):
@@ -196,10 +192,10 @@ def _active_release_on_target(info: dict[str, Any], target: str) -> str:
     for item in targets:
         if not isinstance(item, dict):
             continue
-        name = _last_segment(str(item.get("target") or item.get("name") or item.get("targetId") or ""))
+        name = _last_segment(str(item.get("Target") or item.get("target") or item.get("name") or item.get("targetId") or ""))
         if name != target:
             continue
-        release = item.get("release") or item.get("activeRelease") or item.get("latestRelease") or ""
+        release = item.get("Latest release") or item.get("release") or item.get("activeRelease") or item.get("latestRelease") or ""
         if isinstance(release, dict):
             release = release.get("name") or release.get("release") or ""
         return _last_segment(str(release))
@@ -322,8 +318,11 @@ def promote_release(p: PromoteRelease, ctx: RunContext) -> ActionResult:
                 f"Release '{release}' is already active on target '{to_target}'",
                 {"pipeline": pipeline, "to_target": to_target},
             )
-        rollouts = _list_rollouts(project, region, pipeline, release)
-        if rollouts.ok:
+        # A finished rollout only counts when we can't see which release is live now.
+        rollouts = None if current else _list_rollouts(project, region, pipeline, release)
+        if rollouts is None:
+            pass
+        elif rollouts.ok:
             data = _parse_json(rollouts.stdout) if rollouts.stdout.strip() else []
             for row in _as_list(data):
                 if _rollout_target(row) == to_target and _rollout_state(row).lower() in _SUCCEEDED:
@@ -331,7 +330,8 @@ def promote_release(p: PromoteRelease, ctx: RunContext) -> ActionResult:
                         action_name,
                         Status.EXISTS_OWNED,
                         release,
-                        f"Release '{release}' already has a successful rollout to '{to_target}'",
+                        f"Release '{release}' was rolled out to '{to_target}' before. "
+                        "I could not check if it is still the live one.",
                         {"pipeline": pipeline, "to_target": to_target},
                     )
         elif not _not_found(_err(rollouts)):
@@ -364,16 +364,7 @@ def promote_release(p: PromoteRelease, ctx: RunContext) -> ActionResult:
             f"Release '{release}' promotion started on pipeline '{pipeline}'",
             {"pipeline": pipeline, "to_target": to_target, "rollout": rollout},
         )
-    err = _err(promoted)
-    if _already_exists(err) or "already" in err.lower():
-        return ActionResult(
-            action_name,
-            Status.EXISTS_OWNED,
-            release,
-            f"Release '{release}' is already promoted",
-            {"pipeline": pipeline, "to_target": to_target},
-        )
-    return _fail(action_name, release, err)
+    return _fail(action_name, release, _err(promoted))
 
 
 @action(
@@ -450,16 +441,7 @@ def rollback(p: Rollback, ctx: RunContext) -> ActionResult:
             f"Rollback started for target '{target}' on pipeline '{pipeline}'",
             {"pipeline": pipeline, "release": release, "rollout": rollout},
         )
-    err = _err(rolled)
-    if "already" in err.lower():
-        return ActionResult(
-            action_name,
-            Status.EXISTS_OWNED,
-            target,
-            f"Target '{target}' is already rolled back",
-            {"pipeline": pipeline, "release": release},
-        )
-    return _fail(action_name, target, err)
+    return _fail(action_name, target, _err(rolled))
 
 
 @action(

@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field
 from orchestrator_core import runner, validate
 from orchestrator_core.registry import Cost, Maturity, RunContext, action
 from orchestrator_core.results import ActionResult, Status
+from orchestrator_core.services._existing import Check, compare, different
 from orchestrator_core.validate import ValidationError
 
 API = ("aiplatform.googleapis.com", "storage.googleapis.com")
@@ -300,7 +301,8 @@ def _first_named(rows: list[dict[str, Any]], display_name: str) -> Optional[dict
     for row in rows:
         if str(row.get("displayName") or "") == display_name:
             return row
-    return rows[0] if rows else None
+    # A row that shows another name is another thing.
+    return next((row for row in rows if not row.get("displayName")), None)
 
 
 def _deployed_models(info: dict[str, Any]) -> list[dict[str, Any]]:
@@ -327,6 +329,25 @@ def _batch_client() -> Any:
     except ImportError as exc:
         raise RuntimeError(AIPLATFORM_MISSING) from exc
     return aiplatform
+
+
+def _existing_training(
+    action_name: str, job_name: str, job: dict[str, Any], machine: str, image: str, module: str, packages: list[str]
+) -> ActionResult:
+    pools = (job.get("jobSpec") or {}).get("workerPoolSpecs") or [{}]
+    package = pools[0].get("pythonPackageSpec") or {}
+    now = (pools[0].get("containerSpec") or {}).get("imageUri") or package.get("executorImageUri")
+    checks: list[Check] = [
+        ("its machine size", (pools[0].get("machineSpec") or {}).get("machineType"), machine),
+        ("its container", now, image),
+    ]
+    if module:
+        checks.append(("its module", package.get("pythonModule"), module))
+        uris = package.get("packageUris")
+        checks.append(("its package list", sorted(uris) if uris else None, sorted(packages)))
+    message = "A training job with this name already exists. It was not run again."
+    details = {"job": _resource_id(str(job.get("name") or ""))}
+    return compare(action_name, job_name, checks, message, "Use a new name for this run.", details)
 
 
 @action(
@@ -385,13 +406,7 @@ def train_custom(p: TrainCustom, ctx: RunContext) -> ActionResult:
         return _fail(action_name, job_name, _err(listed))
     existing = _first_named(_as_list(listed.stdout), job_name)
     if existing and _job_is_active(existing):
-        return ActionResult(
-            action_name,
-            Status.EXISTS_OWNED,
-            job_name,
-            "custom training job already exists in this project",
-            details={"job": _resource_id(str(existing.get("name") or ""))},
-        )
+        return _existing_training(action_name, job_name, existing, machine, container or executor, module, packages)
 
     cmd = [
         "ai",
@@ -419,7 +434,8 @@ def train_custom(p: TrainCustom, ctx: RunContext) -> ActionResult:
             details={"job": job_id} if job_id else {},
         )
     if _already_exists(_err(created)):
-        return ActionResult(action_name, Status.EXISTS_OWNED, job_name)
+        message = "A job with this name already exists. I could not check if it matches the plan."
+        return ActionResult(action_name, Status.EXISTS_OWNED, job_name, message)
     return _fail(action_name, job_name, _err(created))
 
 
@@ -455,6 +471,42 @@ def deploy_endpoint(p: DeployEndpoint, ctx: RunContext) -> ActionResult:
         return _fail(action_name, endpoint, _err(models))
     model_row = _first_named(_as_list(models.stdout), model_display)
     model_id = _resource_id(str(model_row.get("name") or "")) if model_row else ""
+    if model_row:
+        checks: list[Check] = [
+            ("its files", model_row.get("artifactUri"), artifact),
+            ("its serving image", (model_row.get("containerSpec") or {}).get("imageUri"), image),
+        ]
+        same = compare(action_name, endpoint, checks, then="Use another model name.")
+        if not same.ok:
+            return same
+
+    endpoints = _list_endpoints(project, region, endpoint)
+    if not endpoints.ok:
+        return _fail(action_name, endpoint, _err(endpoints))
+    ep_row = _first_named(_as_list(endpoints.stdout), endpoint)
+    endpoint_id = _resource_id(str(ep_row.get("name") or "")) if ep_row else ""
+    # Look at what is live before anything is uploaded or changed.
+    if endpoint_id:
+        described = _describe_endpoint(project, region, endpoint_id)
+        if not described.ok:
+            return _fail(action_name, endpoint, _err(described))
+        info = _parse_json(described.stdout)
+        deployed = _deployed_models(info if isinstance(info, dict) else {})
+        ours = [row for row in deployed if model_id and _resource_id(str(row.get("model") or "")).split("@")[0] == model_id]
+        others = [str(row.get("displayName") or _resource_id(str(row.get("model") or ""))) for row in deployed if row not in ours]
+        if others:
+            # A deploy here would take all the traffic away from it.
+            return different(action_name, endpoint, f"it already serves {', '.join(others)}", "Use another endpoint name.")
+        if ours:
+            size = ((ours[0].get("dedicatedResources") or {}).get("machineSpec") or {}).get("machineType")
+            return compare(
+                action_name,
+                endpoint,
+                [*checks, ("its machine size", size, machine)],
+                "The model is already served on this endpoint.",
+                details={"endpoint_id": endpoint_id, "model_id": model_id},
+            )
+
     uploaded = False
     if not model_id:
         uploaded_run = runner.run_gcloud(
@@ -485,11 +537,6 @@ def deploy_endpoint(p: DeployEndpoint, ctx: RunContext) -> ActionResult:
             return _fail(action_name, endpoint, "model upload succeeded but no model id was returned")
         uploaded = True
 
-    endpoints = _list_endpoints(project, region, endpoint)
-    if not endpoints.ok:
-        return _fail(action_name, endpoint, _err(endpoints))
-    ep_row = _first_named(_as_list(endpoints.stdout), endpoint)
-    endpoint_id = _resource_id(str(ep_row.get("name") or "")) if ep_row else ""
     created_endpoint = False
     if not endpoint_id:
         created_run = runner.run_gcloud(
@@ -523,22 +570,6 @@ def deploy_endpoint(p: DeployEndpoint, ctx: RunContext) -> ActionResult:
             created_endpoint = True
         if not endpoint_id:
             return _fail(action_name, endpoint, "endpoint create succeeded but no endpoint id was returned")
-
-    described = _describe_endpoint(project, region, endpoint_id)
-    if not described.ok:
-        return _fail(action_name, endpoint, _err(described))
-    info = _parse_json(described.stdout)
-    deployed = _deployed_models(info if isinstance(info, dict) else {})
-    for row in deployed:
-        deployed_model = str(row.get("model") or "")
-        if model_id and model_id in deployed_model:
-            return ActionResult(
-                action_name,
-                Status.EXISTS_OWNED,
-                endpoint,
-                "model already served on this endpoint",
-                details={"endpoint_id": endpoint_id, "model_id": model_id},
-            )
 
     deployed_run = runner.run_gcloud(
         [
@@ -637,7 +668,8 @@ def batch_predict(p: BatchPredict, ctx: RunContext) -> ActionResult:
                     action_name,
                     Status.EXISTS_OWNED,
                     job_name,
-                    "batch prediction job already exists in this project",
+                    "A batch prediction job with this name already exists, so nothing new was started. "
+                    "I could not check if it uses the same model and files.",
                     details={"job": str(getattr(job, "resource_name", "") or "")},
                 )
         # Signature checked on google-cloud-aiplatform 2.3.0:

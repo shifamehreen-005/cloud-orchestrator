@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field
 from orchestrator_core import runner, validate
 from orchestrator_core.registry import Cost, Maturity, RunContext, action
 from orchestrator_core.results import ActionResult, Status
+from orchestrator_core.services._existing import compare, parsed
 
 _API = "bigquery.googleapis.com"
 _BQ_CLI = "https://cloud.google.com/bigquery/docs/reference/bq-cli-reference"
@@ -169,6 +170,26 @@ def _ndjson(rows: list[dict[str, Any]]) -> str:
     return payload
 
 
+# Two names for one type. https://cloud.google.com/bigquery/docs/reference/rest/v2/tables#TableFieldSchema
+_SAME_TYPE = {"INT64": "INTEGER", "FLOAT64": "FLOAT", "BOOL": "BOOLEAN"}
+
+
+def _columns_planned(schema: str) -> list[str]:
+    pairs = (column.split(":") for column in schema.split(","))
+    return sorted(f"{name}:{_SAME_TYPE.get(kind, kind)}" for name, kind in pairs)
+
+
+def _columns_now(info: dict[str, Any]) -> list[str] | None:
+    schema = info.get("schema")
+    if not isinstance(schema, dict):
+        return None
+    out = []
+    for column in schema.get("fields") or []:
+        kind, mode = str(column.get("type") or "").upper(), str(column.get("mode") or "NULLABLE").upper()
+        out.append(f"{column.get('name')}:{_SAME_TYPE.get(kind, kind)}" + ("" if mode == "NULLABLE" else f" {mode}"))
+    return sorted(out)
+
+
 def _insert_id(payload: str) -> str:
     return hashlib.sha256(payload.encode()).hexdigest()[:32]
 
@@ -207,12 +228,8 @@ def create_dataset(p: CreateDataset, ctx: RunContext) -> ActionResult:
     if _already_exists(created):
         shown = _show_dataset(project, dataset)
         if shown.ok:
-            return ActionResult(
-                name,
-                Status.EXISTS_OWNED,
-                resource,
-                "dataset already exists in this project",
-            )
+            place = str(parsed(shown.stdout).get("location") or "").lower() or None
+            return compare(name, resource, [("its location", place, location)], "The dataset already exists.")
         return _fail(name, resource, _text(shown) or _text(created))
     return _fail(name, resource, _text(created))
 
@@ -246,12 +263,9 @@ def create_table(p: CreateTable, ctx: RunContext) -> ActionResult:
     if _already_exists(created):
         shown = _show_table(project, dataset, table)
         if shown.ok:
-            return ActionResult(
-                name,
-                Status.EXISTS_OWNED,
-                resource,
-                "table already exists in this project",
-            )
+            info = parsed(shown.stdout)
+            checks = [("its column list", _columns_now(info), _columns_planned(schema)), ("its kind", info.get("type") or "TABLE", "TABLE")]
+            return compare(name, resource, checks, "The table already exists.")
         return _fail(name, resource, _text(shown) or _text(created))
     return _fail(name, resource, _text(created))
 

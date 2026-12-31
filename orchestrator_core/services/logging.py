@@ -15,6 +15,7 @@ from pydantic import BaseModel
 from orchestrator_core import runner, validate
 from orchestrator_core.registry import Cost, Maturity, RunContext, action
 from orchestrator_core.results import ActionResult, Status
+from orchestrator_core.services._existing import compare, different
 from orchestrator_core.validate import ValidationError
 
 _SINK_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
@@ -268,23 +269,21 @@ def create_sink(p: CreateSink, ctx: RunContext) -> ActionResult:
 
     if info is not None:
         existing_dest = str(info.get("destination") or "")
-        if existing_dest and existing_dest != destination:
-            return _fail(
-                "logging.create_sink",
-                sink,
-                (
-                    f"Sink {sink} already exists in this project with destination "
-                    f"{existing_dest}, not {destination}."
-                ),
-                _sink_details(info, {"requested_destination": destination}),
-            )
+        if info.get("disabled"):
+            return different("logging.create_sink", sink, "this sink is turned off", "Turn it on in the Log Router, or use another name.")
         writer = _writer_identity(info)
         offer = _iam_offer(p.dest_type, dest_project, existing_dest or destination, writer, ctx.project)
-        return ActionResult(
+        checks = [
+            ("its destination", existing_dest or None, destination),
+            # Google leaves the filter out when there is none.
+            ("its filter", str(info.get("filter") or "") if existing_dest else None, p.log_filter),
+        ]
+        return compare(
             "logging.create_sink",
-            Status.EXISTS_OWNED,
             sink,
-            ("Sink already exists in this project. " + _iam_message(offer))[:500],
+            checks,
+            "Sink already exists in this project. " + _iam_message(offer),
+            "",
             _sink_details(info, {"destination": existing_dest or destination, "iam": offer}),
         )
 

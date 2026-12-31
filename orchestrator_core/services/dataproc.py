@@ -18,6 +18,7 @@ from pydantic import BaseModel, Field
 from orchestrator_core import runner, validate
 from orchestrator_core.registry import Cost, Maturity, RunContext, action
 from orchestrator_core.results import ActionResult, Status
+from orchestrator_core.services._existing import compare, different
 from orchestrator_core.validate import ValidationError
 
 API = ("dataproc.googleapis.com",)
@@ -191,6 +192,21 @@ def _describe_cluster(project: str, region: str, cluster: str) -> runner.RunResu
     )
 
 
+def _existing_batch(
+    action_name: str, batch: str, main_file: str, deps: str, region: str, info: dict[str, Any]
+) -> ActionResult:
+    state = str(info.get("state") or "")
+    details = {"state": state, "region": region}
+    if state in {"FAILED", "CANCELLED", "CANCELLING"}:
+        return different(action_name, batch, f"a batch with this name ended as {state}", "Use a new name to run it again.", details)
+    script = (info.get("pysparkBatch") or {}).get("mainPythonFileUri")
+    checks = [("its script", script, main_file)]
+    if deps:
+        checks.append(("its dependency bucket", None, deps))
+    message = f"Dataproc batch '{batch}' already exists{f' ({state})' if state else ''}. It was not run again."
+    return compare(action_name, batch, checks, message, "Use a new name for this run.", details)
+
+
 @action(
     "dataproc.submit_pyspark_batch",
     params=SubmitPysparkBatch,
@@ -224,13 +240,7 @@ def submit_pyspark_batch(p: SubmitPysparkBatch, ctx: RunContext) -> ActionResult
         info = _parse_object(described.stdout)
         if info is None:
             return _fail(action_name, batch, "batch describe returned invalid JSON")
-        return ActionResult(
-            action_name,
-            Status.EXISTS_OWNED,
-            batch,
-            f"Dataproc batch '{batch}' already exists",
-            {"state": str(info.get("state") or ""), "region": region},
-        )
+        return _existing_batch(action_name, batch, main_file, deps, region, info)
     if not _not_found(_err(described)):
         return _fail(action_name, batch, _err(described))
 
@@ -267,13 +277,9 @@ def submit_pyspark_batch(p: SubmitPysparkBatch, ctx: RunContext) -> ActionResult
     err = _err(submitted)
     if _already_exists(err):
         again = _describe_batch(project, region, batch)
-        if again.ok and _parse_object(again.stdout) is not None:
-            return ActionResult(
-                action_name,
-                Status.EXISTS_OWNED,
-                batch,
-                f"Dataproc batch '{batch}' already exists",
-            )
+        info = _parse_object(again.stdout) if again.ok else None
+        if info is not None:
+            return _existing_batch(action_name, batch, main_file, deps, region, info)
         return _fail(action_name, batch, err or _err(again))
     return _fail(action_name, batch, err)
 
@@ -329,9 +335,9 @@ def delete_dataproc_cluster(p: DeleteDataprocCluster, ctx: RunContext) -> Action
     if deleted.ok:
         return ActionResult(
             action_name,
-            Status.DELETED,
+            Status.UPDATED,  # --async does not wait, so it is not deleted yet.
             cluster,
-            f"Dataproc cluster '{cluster}' delete requested",
+            f"Asked Google to delete Dataproc cluster '{cluster}'. This is not finished yet and can take a few minutes.",
         )
     err = _err(deleted)
     if _not_found(err):

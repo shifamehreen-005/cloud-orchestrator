@@ -29,6 +29,7 @@ DESCRIBE_PREFIX = (
     "--quiet",
     "--format=json",
 )
+POLICY_PREFIX = ("gcloud", "run", "services", "get-iam-policy", SERVICE)
 DEPLOY_PREFIX = ("gcloud", "run", "deploy", SERVICE)
 UPDATE_PREFIX = ("gcloud", "run", "services", "update", SERVICE)
 DELETE_PREFIX = (
@@ -126,21 +127,26 @@ def test_deploy_default_image_is_google_hello_container():
 def test_deploy_already_exists_same_image_is_idempotent():
     with fake_runner(strict=True) as fr:
         fr.on(*DESCRIBE_PREFIX, stdout=_service_json())
+        fr.on(*POLICY_PREFIX, stdout="{}")
         result = cloud_run.deploy_service(cloud_run.DeployService(service=SERVICE), CTX)
     assert result.status == Status.EXISTS_OWNED
-    assert fr.commands == [list(DESCRIBE_PREFIX)]
+    assert fr.commands == [
+        list(DESCRIBE_PREFIX),
+        [*POLICY_PREFIX, f"--region={REGION}", f"--project={PROJECT}", "--quiet", "--format=json"],
+    ]
 
 
 def test_deploy_existing_service_new_image_updates():
     new_image = "us-docker.pkg.dev/cloudrun/container/hello:latest"
     with fake_runner(strict=True) as fr:
         fr.on(*DESCRIBE_PREFIX, stdout=_service_json(image=IMAGE))
+        fr.on(*POLICY_PREFIX, stdout="{}")
         fr.on(*DEPLOY_PREFIX, stdout=_service_json(image=new_image))
         result = cloud_run.deploy_service(
             cloud_run.DeployService(service=SERVICE, image=new_image), CTX
         )
     assert result.status == Status.UPDATED
-    assert fr.commands[1] == _private_deploy_cmd(image=new_image)
+    assert fr.commands[2] == _private_deploy_cmd(image=new_image)
 
 
 def test_deploy_failure_returns_failed():
@@ -210,13 +216,14 @@ def test_deploy_with_env_on_existing_service_updates_vars():
     env = {"COLOR": "green"}
     with fake_runner(strict=True) as fr:
         fr.on(*DESCRIBE_PREFIX, stdout=_service_json(env={"COLOR": "blue"}))
+        fr.on(*POLICY_PREFIX, stdout="{}")
         fr.on(*DEPLOY_PREFIX, stdout=_service_json(env=env))
         result = cloud_run.deploy_service(
             cloud_run.DeployService(service=SERVICE, env=env), CTX
         )
     assert result.status == Status.UPDATED
-    assert "--update-env-vars=COLOR=green" in fr.commands[1]
-    assert "--set-env-vars=COLOR=green" not in fr.commands[1]
+    assert "--update-env-vars=COLOR=green" in fr.commands[2]
+    assert "--set-env-vars=COLOR=green" not in fr.commands[2]
 
 
 def test_deploy_exact_command_includes_project_quiet_and_region_from_ctx():
@@ -435,3 +442,53 @@ def test_a_service_that_vanished_on_its_own_was_not_deleted_by_us():
         fake.on("gcloud", "run", "services", "delete", returncode=1, stderr="Service could not be found")
         result = cloud_run.delete_service(cloud_run.DeleteService(service=SERVICE), CTX)
     assert "already gone" in result.message
+
+
+# --- a service that is already public ---
+
+
+def _policy(*members: str) -> str:
+    return json.dumps({"bindings": [{"role": "roles/run.invoker", "members": list(members)}]})
+
+
+@pytest.mark.parametrize("image", [IMAGE, "gcr.io/demo/new:1"])
+@pytest.mark.parametrize("who", ["allUsers", "allAuthenticatedUsers"])
+def test_a_public_service_is_not_reported_as_private(image, who):
+    with fake_runner(strict=True) as fr:
+        fr.on(*DESCRIBE_PREFIX, stdout=_service_json())
+        fr.on(*POLICY_PREFIX, stdout=_policy("user:ana@example.com", who))
+        result = cloud_run.deploy_service(cloud_run.DeployService(service=SERVICE, image=image), CTX)
+    assert result.status == Status.FAILED
+    assert result.message.startswith("already there, but different: ")
+    assert "on the internet" in result.message or "Google account" in result.message
+    assert [c[1:4] for c in fr.commands] == [["run", "services", "describe"], ["run", "services", "get-iam-policy"]]
+
+
+def test_a_service_open_without_an_access_check_is_public_too():
+    data = json.loads(_service_json())
+    data["metadata"]["annotations"] = {"run.googleapis.com/invoker-iam-disabled": "true"}
+    with fake_runner(strict=True) as fr:
+        fr.on(*DESCRIBE_PREFIX, stdout=json.dumps(data))
+        fr.on(*POLICY_PREFIX, stdout=_policy())
+        result = cloud_run.deploy_service(cloud_run.DeployService(service=SERVICE), CTX)
+    assert result.status == Status.FAILED
+
+
+@pytest.mark.parametrize("answer", [{"returncode": 1, "stderr": "PERMISSION_DENIED"}, {"stdout": "not json"}, {"stdout": ""}])
+def test_access_that_cannot_be_checked_is_said_and_nothing_changes(answer):
+    with fake_runner(strict=True) as fr:
+        fr.on(*DESCRIBE_PREFIX, stdout=_service_json())
+        fr.on(*POLICY_PREFIX, **answer)
+        result = cloud_run.deploy_service(cloud_run.DeployService(service=SERVICE), CTX)
+    assert result.status == Status.FAILED
+    assert "could not check" in result.message and "Nothing was changed" in result.message
+
+
+def test_settings_that_stay_are_named_without_their_values():
+    with fake_runner(strict=True) as fr:
+        fr.on(*DESCRIBE_PREFIX, stdout=_service_json(env={"OLD_KEY": "zqx-9"}))
+        fr.on(*POLICY_PREFIX, stdout="{}")
+        fr.on(*DEPLOY_PREFIX, stdout=_service_json())
+        result = cloud_run.deploy_service(cloud_run.DeployService(service=SERVICE, env={"COLOR": "blue"}), CTX)
+    assert result.status == Status.UPDATED
+    assert "OLD_KEY" in result.message and "zqx-9" not in str(result)
