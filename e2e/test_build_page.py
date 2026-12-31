@@ -6,6 +6,7 @@ import json
 
 from playwright.sync_api import expect
 
+from orchestrator_core import gemini_key
 from orchestrator_core.services import cloud_sql
 
 
@@ -504,6 +505,37 @@ def connect(page):
     page.locator("#gcp-code").fill(CODE)
     page.locator("#card").get_by_role("button", name="Connect").click()
     expect(button(page, "Next: describe it")).to_be_enabled()
+
+
+def test_the_real_server_checks_the_key_and_a_refused_one_gives_the_words_back(site, page, monkeypatch):
+    page.route("**/api/config", lambda route: route.fulfill(json={**LANDED, "needs_key": True}))
+    sound, seen = gemini_key.check, []
+    monkeypatch.setattr(gemini_key, "check", lambda _model: {"ok": False, "message": gemini_key.WORDS["bad_key"]})
+    page.goto("/build")
+    page.locator("#gemini-key").fill(GEMINI)
+    button(page, "Use this key").click()
+    expect(page.locator("#card")).to_contain_text("That Gemini key didn't work.")
+    expect(button(page, "Next: describe it")).to_be_disabled()
+    monkeypatch.setattr(gemini_key, "check", sound)
+    page.locator("#gemini-key").fill(GEMINI)
+    button(page, "Use this key").click()
+    button(page, "Next: describe it").click()
+
+    def refused(_prompt):
+        seen.append(gemini_key._held.get().key)
+        gemini_key._held.get().problem = "bad_key"
+        raise gemini_key.Problem("bad_key")
+
+    monkeypatch.setattr(gemini_key, "ask", lambda _model, prompt: refused(prompt))
+    monkeypatch.setattr("cloud_orchestrator.fake_llm.complete_json", lambda _prompt: None)
+    send(page, "photos for my club")
+    title(page, "Connect your account")
+    expect(page.locator("#card")).to_contain_text("That Gemini key didn't work.")
+    assert seen == [GEMINI]
+    page.locator("#gemini-key").fill(GEMINI)
+    button(page, "Use this key").click()
+    button(page, "Next: describe it").click()
+    expect(page.locator("#ask")).to_have_value("photos for my club")
 
 
 def test_a_key_is_only_ever_in_a_header(site, page):
