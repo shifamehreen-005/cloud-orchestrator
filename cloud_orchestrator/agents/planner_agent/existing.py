@@ -91,6 +91,26 @@ def _made_here(plan: Plan) -> set[tuple[str, str]]:
     return {(_kind(s, key), naming.apply_prefix(s.params[key], key, naming.env_prefix(), s.action)) for s in plan.steps for key in _names(s, new=True)}
 
 
+def without_databases(plan: Plan, typed: str, dropped: bool) -> list[PlanStep]:
+    """Nobody asked for a Firestore database, so no step may name one either, unless the user typed its name.
+
+    `dropped`: one was just left out of this plan, so a role on it has no use.
+    A step that was only about the database is returned, to be left out. The others lose the mention.
+    """
+    words = {word.lower() for word in _WORD.findall(typed)}
+    only_about_it = []
+    for step in plan.steps:
+        params = step.params
+        name = str(params.get("firestore_database") or "")
+        if name and name.lower() not in words:
+            del params["firestore_database"]
+            if not any(_kind(step, key) for key in _names(step, new=False)):
+                only_about_it.append(step)
+        elif dropped and str(params.get("role") or "").startswith("roles/datastore."):
+            only_about_it.append(step)
+    return only_about_it
+
+
 def used(plan: Plan) -> list[Used]:
     """Every name in the plan of something the plan does not make itself."""
     made = _made_here(plan)
