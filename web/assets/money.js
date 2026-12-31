@@ -176,7 +176,7 @@ export function mergeStanding(known, snap) {
     .filter((p) => p.can_remove === false || !before.some((r) => r.action === p.action && r.resource && sameName(r.resource, p.name)))
     .filter((p) => !deleted.some((r) => service(r.action) === service(p.action) && sameName(r.resource, p.name)))
     .filter((p) => !took.has(`${p.action}:${p.name}`))
-    .map((p) => ({ ...p, can_remove: false, note: p.note || WAS_BUILT }));
+    .map((p) => ({ ...p, can_remove: false, can_say_gone: false, note: p.note || WAS_BUILT }));
   return [...now, ...kept];
 }
 
@@ -202,9 +202,21 @@ export function afterCleanup(pieces, answer) {
       if (!r || r.status === "gone") return { ...next, note: "We couldn't confirm this one is gone." };
       next.note = r.message || (r.status === "by_hand" ? "Remove this one in Google Cloud." : "We couldn't remove this one.");
       next.outcome = r.outcome || "";
+      if (r.warning) next.warning = r.warning;
       if (r.console_url) next.console_url = r.console_url;
       if (r.status === "by_hand") next.can_remove = false;
       return next;
+    });
+}
+
+/** After "I checked, it's gone" for one piece. The server's answer is only about that one. */
+export function afterChecked(pieces, answer) {
+  const results = new Map((answer?.results || []).map((r) => [String(r.id), r]));
+  return pieces
+    .filter((p) => results.get(String(p.id))?.status !== "gone")
+    .map((p) => {
+      const r = results.get(String(p.id));
+      return r ? { ...p, note: r.message || p.note, warning: r.warning || p.warning } : p;
     });
 }
 

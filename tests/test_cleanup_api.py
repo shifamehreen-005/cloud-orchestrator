@@ -212,3 +212,45 @@ def test_a_piece_without_a_proof_comes_with_a_red_line():
                              {"connector": "demo-link", "region": "us-central1"}, "paid", 1.0, 2.0)
     [row] = clean_up.standing(ledger.Ledger(None, [connector]))
     assert not row["can_remove"] and "cost money" in row["warning"] and "Check this one yourself" in row["note"]
+
+
+# --- "I checked, it's gone" ---
+
+
+@pytest.fixture
+def not_sure(built):
+    """The same page, with a server on its list that nobody is sure of."""
+    page, _snap, fr = built
+    only_visitor(page).ledger.add(ledger.Piece("sql1", "cloud_sql.create_instance", "demo-sql", "demo-project", "us-central1",
+                                               {"instance": "demo-sql"}, "paid", 1.0, 2.0, left="unsure"))
+    fr.on("gcloud", "sql", "instances", "describe", returncode=1, stderr="ERROR: (gcloud.x) HTTPError 404: it does not exist")
+    return page, page.get("/api/snapshot").json(), fr
+
+
+def say_gone(page, snap, **more):
+    return page.post("/api/cleanup/checked", json={"id": "sql1", "confirm": True, "list_hash": snap["standing_hash"], **more})
+
+
+def test_a_piece_nobody_can_see_stays_in_red_until_the_user_says_it_is_gone(not_sure):
+    page, snap, fr = not_sure
+    row = next(p for p in snap["standing"] if p["id"] == "sql1")
+    assert row["can_say_gone"] and "cost money" in row["warning"] and "demo-sql" in row["console_url"]
+    [result] = [r for r in ask(page, snap, ids=["sql1"]).json()["results"]]
+    assert result["status"] != "gone" and "cost money" in result["warning"]
+    answer = say_gone(page, snap).json()
+    assert [(r["id"], r["status"], r["outcome"]) for r in answer["results"]] == [("sql1", "gone", "checked")]
+    assert [p["name"] for p in answer["standing"]] == ["demo-photos"] and deletes(fr) == []
+
+
+@pytest.mark.parametrize("change, status", [({"confirm": False}, 422), ({"confirm": "true"}, 422), ({"list_hash": "0" * 16}, 409), ({"id": "demo-sql"}, 400), ({"id": ""}, 422)])
+def test_the_users_word_must_name_the_piece_and_the_list(not_sure, change, status):
+    page, snap, _fr = not_sure
+    assert say_gone(page, snap, **change).status_code == status
+    assert page.get("/api/snapshot").json()["standing"] == snap["standing"]
+
+
+def test_the_users_word_is_checked_once_more(not_sure):
+    page, snap, fr = not_sure
+    fr.on("gcloud", "sql", "instances", "describe", stdout='{"name": "demo-sql"}')
+    [result] = say_gone(page, snap).json()["results"]
+    assert result["status"] == "failed" and "still see it" in result["message"] and len(page.get("/api/snapshot").json()["standing"]) == 2

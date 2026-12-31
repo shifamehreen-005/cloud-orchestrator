@@ -578,10 +578,26 @@ def clean_saved_list(list_only: bool, prompt: Prompt) -> int:
         results = clean_up.clean_up(book, [row["id"] for row in rows], language)
     finally:
         stop()
+    left = []
     for r in results:
         link = "" if r.status == "gone" else f" {console_url(r.piece.action, r.piece.name, r.piece.project, r.piece.region)}"
-        print(f"- {terminal.plain(r.piece.name)}: {r.message}{link}")
-    return unread if all(r.status == "gone" for r in results) else 1
+        red = f" {terminal.red(r.warning, sys.stdout)}" if r.warning else ""
+        print(f"- {terminal.plain(r.piece.name)}: {r.message}{red}{link}")
+        if r.status != "gone" and not (r.piece.unsure and not r.seen and _user_checked(book, r.piece, language, prompt)):
+            left.append(r)
+    return 1 if left else unread
+
+
+def _user_checked(book: ledger.Ledger, piece: ledger.Piece, language: str, prompt: Prompt) -> bool:
+    """For a piece nobody is sure of: the user can look in Google Cloud and say it is gone. True when it is off the list."""
+    es, name = language == "es", terminal.plain(piece.name)
+    question = (f'  Si miraste en Google Cloud y {name} no está, escribe "no está". Si no, pulsa Enter: ' if es
+                else f'  If you looked in Google Cloud and {name} is not there, type "gone". If not, press Enter: ')
+    if _ask(prompt, question).lower() not in {"gone", "no está", "no esta"}:
+        return False
+    results = clean_up.say_gone(book, piece.id, language)
+    print(f"- {name}: {results[0].message}")
+    return results[0].status == "gone"
 
 
 def run_cleanup(argv: list[str] | None = None, prompt: Prompt = _prompt) -> int:
