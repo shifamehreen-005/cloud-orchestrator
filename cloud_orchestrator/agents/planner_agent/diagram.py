@@ -17,6 +17,14 @@ def mermaid_for_steps(steps: Iterable[Any]) -> str:
     rows = list(steps or [])
     if not rows:
         return ""
+    try:
+        from orchestrator_core.dag import mermaid as dag_mermaid
+
+        text = dag_mermaid({"steps": rows})
+        if text:
+            return text
+    except Exception:
+        pass
     lines = ["flowchart TD"]
     ids: list[str] = []
     for index, step in enumerate(rows, start=1):

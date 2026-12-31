@@ -15,7 +15,7 @@ from cloud_orchestrator.agents.orchestrator.agent import Orchestrator
 from cloud_orchestrator.agents.orchestrator.flow import should_run_worker
 from cloud_orchestrator.agents.planner_agent import session as sess
 from cloud_orchestrator.agents.planner_agent.planner import plan_turn
-from cloud_orchestrator.agents.worker_hub_agent import agent as worker_agent
+from cloud_orchestrator.agents.worker_hub_agent import hub as worker_agent
 from cloud_orchestrator.agents.worker_hub_agent.execute_plan import execute_plan, reset_execution_state
 from orchestrator_core import runner
 from orchestrator_core.registry import discover
@@ -199,7 +199,7 @@ def test_missing_guard_agent_does_not_run_the_worker():
 
     async def go():
         root = Orchestrator(name="orchestrator", sub_agents=[Stub(name="planner_agent"), Stub(name="worker_hub_agent")])
-        app = InMemoryRunner(agent=root, app_name="t")
+        app = InMemoryRunner(node=root, app_name="t")
         session = await app.session_service.create_session(app_name="t", user_id="u")
         message = types.Content(role="user", parts=[types.Part(text="create")])
         return [e async for e in app.run_async(user_id="u", session_id=session.id, new_message=message)]
@@ -255,7 +255,7 @@ def test_second_planner_call_in_one_turn_keeps_the_first_result(monkeypatch):
 def test_planner_must_plan_before_it_replies():
     from google.genai import types
 
-    from cloud_orchestrator.agents.planner_agent.agent import make_planner_agent
+    from cloud_orchestrator.agents.planner_agent.llm_agent import make_planner_agent
 
     callback = make_planner_agent().before_model_callback
     request = SimpleNamespace(config=types.GenerateContentConfig())
@@ -284,7 +284,7 @@ def test_skipped_planning_does_not_rerun_the_last_plan():
     async def go():
         names = ["planner_agent", "guard_agent_v1", "worker_hub_agent"]
         root = Orchestrator(name="orchestrator", sub_agents=[Stub(name=n) for n in names])
-        app = InMemoryRunner(agent=root, app_name="t")
+        app = InMemoryRunner(node=root, app_name="t")
         old = {"create_resources": True, "planned_tool_calls": [BUCKET], "plan_turn_id": "old",
                "guard_status": "PASS", "guard_plan_hash": "h", "plan_hash": "h"}
         session = await app.session_service.create_session(app_name="t", user_id="u", state=old)

@@ -36,7 +36,9 @@ def _check_model() -> int:
 
     project = os.getenv("GOOGLE_CLOUD_PROJECT")
     location = os.getenv("GOOGLE_CLOUD_LOCATION") or "global"
-    model = os.getenv("MODEL") or "gemini-3.5-flash-lite"
+    from cloud_orchestrator.models import model_name
+
+    model = model_name()
     print(f"project={project} location={location} model={model}")
     client = genai.Client(vertexai=True, project=project, location=location)
     response = client.models.generate_content(model=model, contents="Say OK.")
@@ -55,12 +57,12 @@ STATE_KEYS = (
 
 
 async def _run_turns(prompts: list[str]) -> int:
-    from google.adk.runners import InMemoryRunner
     from google.genai import types
 
+    from cloud_orchestrator.adk_runtime import make_runner
     from cloud_orchestrator.agents.orchestrator.agent import root_agent
 
-    runner = InMemoryRunner(agent=root_agent, app_name="cloud_orchestrator")
+    runner = make_runner(root_agent, "cloud_orchestrator")
     session = await runner.session_service.create_session(
         app_name="cloud_orchestrator", user_id="smoke"
     )

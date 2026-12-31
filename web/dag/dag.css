@@ -1,0 +1,111 @@
+:root {
+  --bg: #0f172a;
+  --panel: #111827;
+  --text: #e5e7eb;
+  --muted: #94a3b8;
+  --line: #334155;
+  --grey: #9ca3af;
+  --blue: #3b82f6;
+  --green: #22c55e;
+  --amber: #f59e0b;
+  --red: #ef4444;
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  height: 100%;
+  background: var(--bg);
+  color: var(--text);
+  font: 14px/1.4 ui-sans-serif, system-ui, sans-serif;
+}
+
+.dag-shell {
+  display: grid;
+  grid-template-rows: auto 1fr;
+  height: 100%;
+}
+
+.dag-toolbar {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+}
+
+.dag-toolbar h1 {
+  font-size: 15px;
+  margin: 0 12px 0 0;
+  font-weight: 600;
+}
+
+.dag-toolbar button {
+  background: #1f2937;
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 6px 10px;
+  cursor: pointer;
+}
+
+.dag-toolbar button:hover { border-color: #64748b; }
+
+.dag-legend {
+  margin-left: auto;
+  display: flex;
+  gap: 10px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.dag-legend span::before {
+  content: "";
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  margin-right: 4px;
+}
+
+.dag-legend .pending::before { background: var(--grey); }
+.dag-legend .running::before { background: var(--blue); }
+.dag-legend .created::before { background: var(--green); }
+.dag-legend .approval::before { background: var(--amber); }
+.dag-legend .failed::before { background: var(--red); }
+
+.dag-main {
+  display: grid;
+  grid-template-columns: 1fr 280px;
+  min-height: 0;
+}
+
+#dag-canvas {
+  min-height: 360px;
+  height: 100%;
+}
+
+.dag-details {
+  border-left: 1px solid var(--line);
+  background: var(--panel);
+  padding: 12px;
+  overflow: auto;
+}
+
+.dag-details h2 {
+  margin: 0 0 8px;
+  font-size: 14px;
+}
+
+.dag-details p, .dag-details li { color: var(--muted); }
+
+.dag-empty {
+  color: var(--muted);
+}
+
+@media (max-width: 800px) {
+  .dag-main { grid-template-columns: 1fr; }
+  .dag-details { border-left: 0; border-top: 1px solid var(--line); }
+}

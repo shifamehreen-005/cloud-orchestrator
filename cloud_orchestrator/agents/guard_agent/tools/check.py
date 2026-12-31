@@ -78,6 +78,8 @@ FALLBACK_APIS = {
     "dataflow": ("dataflow.googleapis.com",),
     "dataproc": ("dataproc.googleapis.com",),
     "deploy": ("clouddeploy.googleapis.com",),
+    "clouddeploy": ("clouddeploy.googleapis.com",),
+    "cloud_deploy": ("clouddeploy.googleapis.com",),
 }
 
 FALLBACK_PAID_PREFIXES = (
@@ -89,6 +91,8 @@ FALLBACK_PAID_PREFIXES = (
     "dataflow.",
     "dataproc.",
     "deploy.",
+    "cloud_deploy.",
+    "clouddeploy.",
 )
 
 PAID_NOTES = {
@@ -100,6 +104,8 @@ PAID_NOTES = {
     "dataflow": "Dataflow jobs bill for worker time while they run.",
     "dataproc": "Dataproc clusters and serverless batches bill while they run.",
     "deploy": "Cloud Deploy itself is not the costly part; the workloads it rolls out can be.",
+    "clouddeploy": "Cloud Deploy itself is not the costly part; the workloads it rolls out can be.",
+    "cloud_deploy": "Cloud Deploy itself is not the costly part; the workloads it rolls out can be.",
     "vpc": "A Serverless VPC Access connector bills while it exists.",
     "cloudbuild": "Cloud Build bills for build minutes.",
     "run": "Cloud Run bills for requests and allocated CPU/memory; it scales to zero when idle.",

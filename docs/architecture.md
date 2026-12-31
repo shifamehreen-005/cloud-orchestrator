@@ -6,7 +6,7 @@ Cloud Orchestrator plans and, when asked, builds a backend in the user's own Goo
 
 ```mermaid
 flowchart TD
-  user[User request] --> orchestrator[Orchestrator]
+  user[User request] --> orchestrator[Orchestrator workflow]
   orchestrator --> planner[Planner]
   planner --> registry[orchestrator_core registry]
   planner --> guard[Guard]
@@ -34,9 +34,10 @@ flowchart TD
 
 | Piece | Job |
 | --- | --- |
-| Planner | Turns the request into a `Plan`. Asks when a needed value is missing. Does not invent passwords. |
-| Guard | Read-only `PASS` / `WARN` / `BLOCK`. Does not enable APIs or create budgets. |
-| Worker | Validates, checks approval, enables needed APIs on real creates, runs steps in order, redacts secrets, returns an honest summary. |
+| Orchestrator | ADK `Workflow`. Runs planner, then guard and worker when needed, then speaks once with the Swarm 2 cards. |
+| Planner | Turns the request into a `Plan`. Asks when a needed value is missing. Does not invent passwords. Runs in `single_turn` mode. |
+| Guard | Read-only `PASS` / `WARN` / `BLOCK`. Does not enable APIs or create budgets. Runs in `single_turn` mode. |
+| Worker | Validates, checks approval, enables needed APIs on real creates, runs steps in order, redacts secrets, returns an honest summary. Paid or destructive steps can pause for ADK tool confirmation. |
 
 ## Statuses
 
@@ -59,15 +60,15 @@ Local use is Application Default Credentials from the user's `gcloud` login. Bri
 
 The chat instructions are in the agent files, not in a separate prompt document:
 
-- Planner: `cloud_orchestrator/agents/planner_agent/agent.py` and the JSON prompt in `planner.py`
+- Planner: `cloud_orchestrator/agents/planner_agent/llm_agent.py` and the JSON prompt in `planner.py`
 - Guard: `cloud_orchestrator/agents/guard_agent/guard.py`
-- Worker: `cloud_orchestrator/agents/worker_hub_agent/agent.py`
+- Worker: `cloud_orchestrator/agents/worker_hub_agent/hub.py`
 
 A live user sentence is understood by Gemini using those instructions. Offline tests do not call Gemini; they use scripted replies. See [TESTING.md](TESTING.md).
 
-## Leftover agents
+## Developer UI
 
-`adk web` may also list `gke_worker_agent` and `vertex_ai_agent`. Those folders are old experimental agents. They are not part of the registry-backed planner, guard, and worker path.
+`adk web cloud_orchestrator/agents` lists only the `orchestrator` workflow. Planner, guard, and worker stay internal helpers.
 
 ## Maturity
 

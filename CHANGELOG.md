@@ -50,3 +50,24 @@ These broke only after the task branches were combined, or on Windows.
 | ADK could not import old helpers such as `open_dag_page`. | The app root is the orchestrator, and the broken imports were removed. |
 
 Details are in [docs/TESTING.md](docs/TESTING.md). No action was promoted to `stable`.
+
+## Swarm 2 (unreleased)
+
+Swarm 2 adds one front door, a results experience, a live diagram, developer terminal logs, and Tier 3 service plugins. These items are merged into `swarm2/base`.
+
+Nothing in Swarm 2 is labeled `stable`. Offline work stays `offline_tested` or `experimental` until a live eval in a real project promotes an action.
+
+| Addition | Branch | Maturity |
+| --- | --- | --- |
+| Frozen event bus `orchestrator_core/events.py` | `swarm2/base` (B0) | Contract only. Secrets are redacted on emit. |
+| Single-voice conversation, question / plan / results cards | `swarm2/u1` | UX. Offline-tested with scripted replies. Not a live-eval claim. |
+| Local web app: `python -m orchestrator_core.server`, Progress / Diagram / Results / Cleanup | `swarm2/u2` | UI. Offline tests use fake events. Not a live-eval claim. |
+| Plan diagram: Mermaid plus interactive `web/dag/` view | `swarm2/u3` | Diagram. Offline-tested. Signed-URL image path stays removed. |
+| Developer terminal logs, `LOG_STYLE=pretty\|plain\|json` | `swarm2/u4` | Logs. Secrets redacted. Not a live-eval claim. |
+| GKE and Vertex AI plugins | `swarm2/x1` | `experimental`, `PAID`. Needs approval. Not `stable`. |
+| Dataflow, Dataproc, and Cloud Deploy plugins | `swarm2/x2` | `experimental`, `PAID`. Needs approval. Not `stable`. |
+| README quickstart, user guide, demo script, this changelog | `swarm2/u5` | Docs only. Live numbers remain `<!-- fill after live eval -->`. |
+
+GKE, Vertex AI, Dataflow, Dataproc, and Cloud Deploy stay off the default path. The planner offers those experimental actions only when the user names the service. Writing the plugins costs $0. Live use bills the user's project.
+
+The README services table is generated from the plugins on this checkout, including the experimental paid Swarm 2 services. Regenerate it with `python scripts/gen_service_table.py --write`.

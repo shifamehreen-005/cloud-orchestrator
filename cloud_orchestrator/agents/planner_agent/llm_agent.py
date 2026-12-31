@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 import pathlib
 import sys
 
@@ -13,22 +12,26 @@ if str(_REPO_ROOT) not in sys.path:
 from google.adk.agents import Agent
 from google.genai import types
 
+from cloud_orchestrator.models import resolve_model
+from orchestrator_core.devlog import attach
+
 from . import session as sess
 from .tools.planner_tool import build_tool_plan, visualize_tool_plan
 
-_INSTRUCTION = """You are the Planner in the Cloud Orchestrator. You only plan and draw.
-You do not create Google Cloud resources.
+_INSTRUCTION = """You plan Google Cloud work and draw a diagram. You do not create resources.
 
 Never call transfer_to_agent. When your work is done, reply and stop.
 
-Reply in the user's language.
+Reply in the user's language. Do not mention helper roles, tool names, or raw JSON.
 
 Call build_tool_plan once with the latest user message. The tool keeps earlier
 answers in the session. Do not invent a questionnaire before that tool returns.
 Never invent a password or other secret.
 
+Ask at most 3 questions at once. Never ask about something the user already said.
+
 When the tool returns needs_clarification=true:
-- Ask every returned question in one message
+- Ask every returned question in one message, at most 3
 - Invite the user to answer them in a single reply
 - Do not show an old plan; stop after the questions
 
@@ -58,16 +61,17 @@ def require_planning(callback_context, llm_request) -> None:
 
 
 def make_planner_agent() -> Agent:
-    return Agent(
+    return attach(Agent(
         name="planner_agent",
-        model=os.getenv("MODEL") or "gemini-3.5-flash-lite",
+        model=resolve_model(),
         description="Plans Google Cloud work from plain English and draws a Mermaid diagram.",
         instruction=_INSTRUCTION,
         tools=[build_tool_plan, visualize_tool_plan],
         before_model_callback=require_planning,
         disallow_transfer_to_parent=True,
         disallow_transfer_to_peers=True,
-    )
+        mode="single_turn",
+    ))
 
 
 root_agent = make_planner_agent()

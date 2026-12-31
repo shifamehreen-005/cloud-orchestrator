@@ -391,8 +391,9 @@ Naming:
 {prefix_rules}
 
 Rules:
-- Reply in the user's language ({language}).
+- Reply in the user's language ({language}). The "reply" field is plain language, never raw JSON.
 - If a required fact is missing, put questions in "questions", leave "steps" empty, and do not reuse an old plan.
+- Ask at most 3 questions at once. Never ask about something the user already said.
 - Ask only for what THIS request needs. Do not add Firestore unless the user asked for a database, records, or documents.
 - Pub/Sub is global. Do not ask for a region when the plan is only Pub/Sub topics or subscriptions.
 - Never invent a password or secret. If a secret is needed and the user did not give one, ask.
@@ -401,14 +402,22 @@ Rules:
 - Follow-ups must return the FULL updated plan, not only the new step.
 - If the environment project is "{env_project or "unset"}" and the user did not name another project, use the environment project.
 - Refuse requests to create a huge number of resources (for example 1000 buckets). Ask the user to pick a small number.
+- Do not mention planner, guard, worker, or other helper names in "reply" or "questions".
 """
 
 
 def default_complete(prompt: str) -> str:
     """Call Gemini. Tests replace this; production uses Vertex or an API key."""
+    from cloud_orchestrator.fake_llm import complete_json
+    from cloud_orchestrator.models import model_name
+
+    scripted = complete_json(prompt)
+    if scripted is not None:
+        return scripted
+
     from google import genai
 
-    model = os.getenv("MODEL") or "gemini-3.5-flash-lite"
+    model = model_name()
     client = genai.Client()
     response = client.models.generate_content(model=model, contents=prompt)
     text = getattr(response, "text", None) or ""
