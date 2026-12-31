@@ -385,16 +385,59 @@ def _swap(text: str, spans: Iterable[tuple[int, int, bool]], new: Any) -> str:
 # --- Hiding -----------------------------------------------------------------
 
 
+_WRITTEN_WHOLE = 200  # A longer secret, such as a key file, is looked for in a few whole forms only.
+
+
+def _letter(letter: str) -> str:
+    """One letter of a secret, also escaped, quoted, or written for a URL, HTML, JSON or Python."""
+    if letter == "\\":
+        return r"(?:\\+|%(?:25)?5c)"
+    raw = letter.encode("utf-8", "surrogatepass")
+    ways = [
+        re.escape(letter), "".join(f"%(?:25)?{byte:02x}" for byte in raw), "".join(rf"\\+x{byte:02x}" for byte in raw),
+        rf"\\+u{ord(letter):04x}", rf"&\#(?:x0*{ord(letter):x}|0*{ord(letter)});",
+    ]
+    if letter in {"\n", "\r", "\t"}:
+        ways.append(r"\\+" + {"\n": "n", "\r": "r", "\t": "t"}[letter])
+    if letter in _HTML:
+        ways.append(f"&{_HTML[letter]};")
+    if letter == " ":
+        ways.append(r"\+")
+    if letter == "'":
+        ways = [r"""'(?:"'"'|\\+'')""", *ways]  # How a shell writes a quote inside quotes.
+    return rf"\\*(?:{'|'.join(ways)})"
+
+
+_HTML = {'"': "quot", "'": "apos", "&": "amp", "<": "lt", ">": "gt"}
+
+
+def _coded(secret: str) -> Iterable[str]:
+    """Patterns for a secret in hex or base64, also when it is a part of what was encoded."""
+    raw = secret.encode("utf-8", "surrogatepass")
+    yield f"(?i:{raw.hex()})"
+    for before in range(3):
+        text = base64.b64encode(bytes(before) + raw).decode()
+        sure = text[(0, 2, 3)[before]: (before + len(raw)) * 8 // 6]  # The ends depend on what is next to it.
+        core = "".join({"+": "[+-]", "/": "[/_]"}.get(c, c) for c in sure)
+        yield rf"[A-Za-z0-9+/_-]*{core}[A-Za-z0-9+/_-]*={{0,2}}"
+
+
 def _hide_known(text: str, known: Iterable[str]) -> str:
     for secret in sorted({k for k in known if k and not _is_masked(k)}, key=len, reverse=True):
-        forms = {secret, json.dumps(secret)[1:-1], json.dumps(secret, ensure_ascii=False)[1:-1], quote(secret, safe="")}
-        if len(secret) >= 6:
-            forms.add(base64.b64encode(secret.encode()).decode())
-        for form in sorted(forms, key=len, reverse=True):
-            if len(form) < 6:  # A short one may also be a piece of an ordinary word.
+        if len(secret) < 6:  # A short one may also be a piece of an ordinary word.
+            for form in {secret, json.dumps(secret)[1:-1], json.dumps(secret, ensure_ascii=False)[1:-1], repr(secret)[1:-1], quote(secret, safe="")}:
                 text = re.sub(rf"(?<![A-Za-z0-9]){re.escape(form)}(?![A-Za-z0-9])", lambda _m: HIDDEN, text)
-            else:
+        elif len(secret) > _WRITTEN_WHOLE:
+            forms = {
+                secret, json.dumps(secret)[1:-1], json.dumps(secret, ensure_ascii=False)[1:-1], repr(secret)[1:-1],
+                quote(secret, safe=""), base64.b64encode(secret.encode()).decode(),
+            }
+            for form in sorted(forms, key=len, reverse=True):
                 text = text.replace(form, HIDDEN)
+        elif len(text) >= len(secret):
+            for pattern in _coded(secret):
+                text = re.sub(pattern, HIDDEN, text)
+            text = re.sub("".join(map(_letter, secret)), HIDDEN, text, flags=re.I)
     return text
 
 

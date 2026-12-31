@@ -79,3 +79,27 @@ test("a password that is too short can't go with the yes", () => {
   assert.deepEqual(type("DummyPass\t123"), [false, "It has a character that can't be used in a password."]);
   assert.equal(problem(strongPassword(), 8), "");
 });
+
+test("the page's own call uses crypto, so a password maker built on Math.random fails here", (t) => {
+  t.mock.method(Math, "random", () => assert.fail("Math.random is not for passwords"));
+  const real = crypto.getRandomValues.bind(crypto);
+  let asked = 0;
+  t.mock.method(crypto, "getRandomValues", (array) => { asked += array.length; return real(array); });
+  const value = strongPassword();
+  assert.ok(asked >= value.length, "every letter needs its own secure number");
+  // The letters follow what crypto gave, and nothing else.
+  crypto.getRandomValues.mock.mockImplementation((array) => array.fill(0));
+  const letters = [0, 30, 50, 57];
+  let i = 0;
+  crypto.getRandomValues.mock.mockImplementation((array) => array.fill(letters[i++ % 4]));
+  const first = strongPassword();
+  i = 0;
+  assert.equal(strongPassword(), first);
+});
+
+test("a new plan on screen empties the password boxes", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const page = await readFile(new URL("../assets/build.js", import.meta.url), "utf8");
+  const body = page.slice(page.indexOf("function showPlan("), page.indexOf("S.plan = snap;", page.indexOf("function showPlan(")));
+  assert.match(body, /plan_id !== S\.plan\?\.plan_id[^]*emptyPasswords\(\);/);
+});

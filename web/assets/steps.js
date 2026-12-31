@@ -45,6 +45,8 @@ const MAKES = /\.(create|deploy|launch|submit|train|batch|snapshot|build|helm)/;
 
 // Taking something away has no cost, and nothing new lands in the cloud.
 const REMOVES = /\.(delete|cancel)_/;
+/** A failed step can leave something behind, unless it says that it changed nothing. */
+export const partMayExist = (piece) => piece.state === "failed" && !/nothing was changed|no se cambió nada/i.test(piece.message || "");
 /** The pieces that land as blocks, each with its place in the plan. */
 export const landing = (pieces) => pieces.map((piece, at) => ({ piece, at })).filter(({ piece }) => !piece.removes);
 

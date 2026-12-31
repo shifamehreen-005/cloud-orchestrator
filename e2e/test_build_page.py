@@ -711,5 +711,20 @@ def test_a_password_that_was_not_saved_is_said(site, page):
     box(page).fill(TYPED)
     yes(page, "Yes, build it")
     title(page, "Your new password was not saved")
-    expect(page.locator("#card")).not_to_contain_text("in your cloud")
+    card = page.locator("#card")
+    expect(card).not_to_contain_text("in your cloud")
     assert saved_values(site) == []
+    # It is the user's older secret, not something this session made.
+    expect(card).to_contain_text("Nothing new was built.")
+    expect(card).not_to_contain_text("Done testing?")
+    expect(page.locator("#remove-all")).to_have_count(0)
+
+
+def test_a_step_that_changed_nothing_does_not_say_a_part_may_exist(site, page):
+    site.answers = [plan(step("s1", "cloud_run.deploy_service", service="demo-site"))]
+    site.cloud.on("gcloud", "run", "services", "describe", stdout="garbage")
+    get_plan(page, "a status page")
+    yes(page, "Yes, build it")
+    card = page.locator("#card")
+    expect(card).to_contain_text("Nothing was changed.")
+    expect(card).not_to_contain_text("Part of it may exist")

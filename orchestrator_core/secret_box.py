@@ -15,6 +15,7 @@ from getpass import getpass
 from typing import Any, Callable, Iterable, Iterator, Mapping, Optional
 
 from orchestrator_core.registry import secret_fields
+from orchestrator_core.results import Status
 
 Typed = dict[str, dict[str, str]]  # step id -> field -> value
 _typed: ContextVar[Optional[Typed]] = ContextVar("typed_secrets", default=None)
@@ -38,11 +39,20 @@ def problem(action: str, value: str, language: str = "en") -> str:
     return ""
 
 
+def _too_plain(step: Any, value: str, language: str) -> str:
+    """A password that is also a name in its step, or a status word. Hiding it would hide that word and point at it."""
+    word = value.strip().lower()
+    names = {str(setting).lower() for setting in step.params.values() if isinstance(setting, str)}
+    if word in names or word in {status.value for status in Status}:
+        return "It's too easy to guess." if language != "es" else "Es demasiado fácil de adivinar."
+    return ""
+
+
 def first_problem(steps: Iterable[Any], sent: Optional[Typed], language: str = "en") -> str:
     """The first typed password of this plan that would fail, or "". An empty box is not checked here."""
     for step in steps:
         for value in ((sent or {}).get(step.id) or {}).values():
-            if wrong := problem(step.action, value, language):
+            if wrong := problem(step.action, value, language) or _too_plain(step, value, language):
                 start = "A password won't work." if language != "es" else "Una contraseña no va a funcionar."
                 return f"{start} {wrong}"
     return ""

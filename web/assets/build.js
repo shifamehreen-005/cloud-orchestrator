@@ -13,7 +13,7 @@ import { running } from "./running.js";
 import { IDEAS, SAMPLE_COST } from "./sample.js";
 import { createBoxes, problem as passwordProblem, strongPassword, wanted } from "./secrets.js";
 import {
-  COLORS, STEP_NAMES, blockSpots, buildTitle, cloudTitle, describe, isYes, keepBuilt, landing, planKey, planPieces,
+  COLORS, STEP_NAMES, blockSpots, buildTitle, cloudTitle, describe, isYes, keepBuilt, landing, partMayExist, planKey, planPieces,
   progressLine, shortName, stepStates, stillWorking, turnOutcome,
 } from "./steps.js";
 
@@ -459,7 +459,7 @@ function drawCloud() {
   const command = !canRemove && !config?.public && list.length ? S.snap?.cleanup?.command : "";
   const text = sample ? "This is a sample, so nothing real was built."
     : practice ? "Practice mode is on, so nothing was built this time."
-      : kept.length ? "It was already there, and it keeps its old password. Everything from this session is listed below."
+      : kept.length ? `It was already there, and it keeps its old password. ${list.length ? "Everything from this session is listed below." : "Nothing new was built."}`
       : !list.length ? (unsure ? "Look at the pieces below in Google Cloud." : "Nothing from this session is running.") : !there ? "Look at the pieces below in Google Cloud." : projectName() ? ["These are now in ", h("strong", null, projectName()), "."] : "These are now in your Google Cloud.";
   return [
     h("h1", null, cloudTitle(there, tried, practice, removed.length, kept.length)),
@@ -472,7 +472,7 @@ function drawCloud() {
       h("div", null, h("strong", null, p.label), h("div", { class: "small soft" }, [p.name, STATE_WORDS[p.state]].filter(Boolean).join(" · ")), p.message && h("div", { class: "small" }, plainText(p.message))),
       !removed.includes(p) && toCloud(p.url))))],
     rows.length > 0 && [h("h2", { class: "gap" }, "Not finished"), h("ul", { class: "plain lines", style: "margin-top: 8px" }, rows.map((p) => h("li", { class: p.state === "skipped" ? "" : "failed" },
-      h("div", null, h("strong", null, p.label), h("div", { class: "small" }, plainText(p.message) || STATE_WORDS[p.state]), p.state === "failed" && h("div", { class: "small" }, "Part of it may exist, so check Google Cloud.")),
+      h("div", null, h("strong", null, p.label), h("div", { class: "small" }, plainText(p.message) || STATE_WORDS[p.state]), partMayExist(p) && h("div", { class: "small" }, "Part of it may exist, so check Google Cloud.")),
       toCloud(p.url))))],
     command && h("div", { class: "box info" }, h("p", null, "To delete them all at once, run this in your terminal. It asks before it deletes."), h("p", { style: "margin-top: 10px" }, h("code", null, command))),
     S.busy ? liveLine() : S.asking === "remove" ? h("div", { class: "sure", role: "group", tabindex: "-1", "aria-label": "Confirm removal" },

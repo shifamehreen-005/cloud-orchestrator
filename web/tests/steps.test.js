@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  blockSpots, buildTitle, cloudTitle, describe, isYes, keepBuilt, landing, planPieces, progressLine, shortName, stepStates, stillWorking, turnOutcome,
+  blockSpots, buildTitle, cloudTitle, describe, isYes, keepBuilt, landing, partMayExist, planPieces, progressLine, shortName, stepStates, stillWorking, turnOutcome,
 } from "../assets/steps.js";
 import { IDEAS, SAMPLE_COST } from "../assets/sample.js";
 
@@ -196,4 +196,12 @@ test("a step that failed after the piece was made is not just a failure", () => 
   }
   assert.equal(cloudTitle(1, [{ state: "partly" }]), "Some of it is in your cloud");
   assert.equal(cloudTitle(0, [{ state: "unsure" }]), "We're not sure what got built");
+});
+
+test("a step that changed nothing never says that a part may exist", () => {
+  assert.equal(partMayExist({ state: "failed", message: "This service is already there. Nothing was changed. Use another name." }), false);
+  assert.equal(partMayExist({ state: "failed", message: "Ya existe. No se cambió nada." }), false);
+  assert.equal(partMayExist({ state: "failed", message: "permission denied" }), true);
+  assert.equal(partMayExist({ state: "failed" }), true);
+  assert.equal(partMayExist({ state: "skipped", message: "" }), false);
 });
