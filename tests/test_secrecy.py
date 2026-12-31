@@ -147,7 +147,7 @@ def test_reading_is_quick():
 def test_no_other_file_has_its_own_list():
     root = Path(__file__).resolve().parents[1]
     for path in [*root.glob("orchestrator_core/*.py"), *root.glob("cloud_orchestrator/**/*.py")]:
-        if path.name == "secrecy.py" or "test" in str(path.relative_to(root)):
+        if path.name == "secrecy.py" or ".venv" in path.parts or "test" in str(path.relative_to(root)):
             continue
         text = path.read_text(encoding="utf-8")
         assert "SECRET_KEYS" not in text and "passwd" not in text, path
