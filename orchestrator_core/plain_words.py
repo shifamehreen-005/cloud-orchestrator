@@ -115,6 +115,30 @@ _ACTIONS: dict[str, tuple[tuple[str, str], str, str]] = {
 _UNKNOWN = (("Cloud piece", "Pieza de nube"), "Part of this plan", "Parte de este plan")
 
 
+# People expect these to send the email. The model says so too, so its reasons are not used.
+_MESSAGES = {"pubsub.create_topic", "pubsub.create_subscription"}
+
+
+def your_app_sends(language: str = "en") -> str:
+    return (
+        "Your app still has to send the email or text."
+        if language != "es"
+        else "Tu app todavía tiene que enviar el correo o el SMS."
+    )
+
+
+def message_note(actions: Iterable[str], language: str = "en") -> str:
+    """What a topic and a subscription do not do, or "" when there are none."""
+    if not _MESSAGES & set(actions):
+        return ""
+    pass_on = (
+        "A topic and a subscription only pass a message along."
+        if language != "es"
+        else "Un tema y una suscripción solo pasan un mensaje."
+    )
+    return f"{pass_on} {your_app_sends(language)}"
+
+
 def type_name(action: str, language: str = "en") -> str:
     return _ACTIONS.get(action or "", _UNKNOWN)[0][1 if language == "es" else 0]
 
@@ -152,7 +176,7 @@ def clean_why(why: object, user_text: str = "", secrets: Iterable[str] = ()) -> 
 
 def purpose(action: str, language: str = "en", why: str = "") -> str:
     """What the piece is for: the cleaned reason, else a fixed phrase."""
-    if why:
+    if why and action not in _MESSAGES:
         return why
     entry = _ACTIONS.get(action or "", _UNKNOWN)
     return entry[2 if language == "es" else 1]

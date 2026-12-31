@@ -11,6 +11,7 @@ from types import SimpleNamespace
 import pytest
 
 from orchestrator_core import devlog, events
+from orchestrator_core.testing import fake_runner
 from orchestrator_core.results import REDACTED
 
 PASSWORD = "DummyPass-123"
@@ -229,51 +230,38 @@ def test_callbacks_return_none_and_emit_handoff_and_tool_events():
     assert "2 questions" in question.message
 
 
-def test_worker_callbacks_emit_step_lines_without_secrets():
+def test_the_worker_says_each_piece_as_it_happens(monkeypatch):
+    from cloud_orchestrator.agents.worker_hub_agent.execute_plan import execute_plan, reset_execution_state
+
+    monkeypatch.delenv("DRY_RUN", raising=False)
+    monkeypatch.delenv("NAME_PREFIX", raising=False)
+    reset_execution_state()
+    plan = {
+        "project": "demo-project",
+        "region": "us-central1",
+        "create_resources": True,
+        "steps": [
+            {"id": "s3", "action": "storage.create_bucket", "params": {"bucket": "demo-photos"}},
+            {"id": "s4", "action": "secret_manager.create_secret", "params": {"secret_id": "demo-login", "value": PASSWORD}},
+        ],
+    }
     seen: list[events.Event] = []
     unsub = events.subscribe(seen.append)
-    state = {
-        "planned_plan": {
-            "steps": [
-                {
-                    "id": "s3",
-                    "action": "storage.create_bucket",
-                    "params": {"bucket": "demo-photos", "password": PASSWORD},
-                }
-            ]
-        }
-    }
-    tool = SimpleNamespace(name="execute_session_plan")
-    tool_ctx = SimpleNamespace(agent_name="worker_hub_agent", state=state)
     try:
-        devlog.before_tool(tool=tool, args={}, tool_context=tool_ctx)
-        devlog.after_tool(
-            tool=tool,
-            args={},
-            tool_context=tool_ctx,
-            tool_response={
-                "success": True,
-                "counts": {"created": 1},
-                "results": [
-                    {
-                        "action": "storage.create_bucket",
-                        "status": "created",
-                        "resource": "demo-photos",
-                        "message": "",
-                    }
-                ],
-            },
-        )
+        with fake_runner():
+            execute_plan(plan)
+            execute_plan(plan, dry_run=True)
     finally:
         unsub()
-    blob = json.dumps([ev.to_dict() for ev in seen], default=str)
-    assert PASSWORD not in blob
-    starts = [ev for ev in seen if ev.kind == "step_start"]
-    ends = [ev for ev in seen if ev.kind == "step_end"]
-    assert starts and "storage.create_bucket" in starts[0].message
-    assert "demo-photos" in starts[0].message
-    assert ends and ends[0].agent == "gcloud"
-    assert ends[0].status == "created"
+        reset_execution_state()
+    assert PASSWORD not in json.dumps([ev.to_dict() for ev in seen], default=str)
+    said = [(ev.kind, ev.step_id) for ev in seen]
+    assert said == [
+        ("step_start", "s3"), ("step_end", "s3"), ("step_start", "s4"), ("step_end", "s4"),
+        ("step_end", "s3"), ("step_end", "s4"),  # The practice run starts nothing.
+    ]
+    assert seen[0].message == "s3 storage.create_bucket demo-photos"
+    assert seen[1].agent == "gcloud" and seen[1].message == f"{seen[1].status} demo-photos"
 
 
 def test_attach_keeps_planner_before_model_callback():

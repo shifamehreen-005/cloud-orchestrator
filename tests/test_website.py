@@ -9,7 +9,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from orchestrator_core.server import PAGES, REPO_ROOT, create_app
-from test_web_ui import FakeChat
+from orchestrator_core.testing import fake_runner
+from test_web_ui import BUCKET_PLAN, FakeChat, _happy_cloud, scripted_server
 
 WEB = REPO_ROOT / "web"
 ASSETS = WEB / "assets"
@@ -69,23 +70,44 @@ def test_scripts_never_store_or_log_or_inject(script):
         assert source.startswith("./"), source
 
 
-def test_messages_from_describe_can_never_start_a_build():
-    """The page promises "This only makes a plan", so the planner must obey its note."""
-    from cloud_orchestrator.agents.planner_agent import planner
+@pytest.mark.parametrize("text", ["yes", "build it", "Create a bucket now", "yes, I accept the cost", "sí"])
+def test_the_first_message_never_builds(monkeypatch, text):
+    chat = scripted_server(monkeypatch, [BUCKET_PLAN])
+    with fake_runner() as cloud, TestClient(chat) as client:
+        _happy_cloud(cloud)
+        first = client.post("/api/chat", json={"message": text}).json()
+        assert first["results"] == []
+        assert not [c for c in cloud.commands if "create" in c]
+        if first["plan_steps"]:
+            assert first["agree_text"] == "yes"
+            built = client.post("/api/chat", json={"message": first["agree_text"]}).json()
+            assert [r["status"] for r in built["results"]] == ["created"]
+            assert built["agree_text"] == ""
 
-    line = re.search(r'PLAN_ONLY_NOTE = "([^"]+)"', (ASSETS / "steps.js").read_text(encoding="utf-8"))
-    note = line.group(1).replace("\\n", "\n")
-    for text in ("Create a bucket now", "build it", "yes", "please create it"):
-        message = text + note
-        assert planner._decide_create_resources(message, planner._create_intent(message, ""), True, True) is False
-    assert planner._decide_create_resources("yes", planner._create_intent("yes", ""), True, False) is True
+
+def test_only_the_yes_button_sends_an_approval():
+    """Describe holds back every word the server could read as a yes. The button sends agree_text."""
+    from cloud_orchestrator.agents import consent
+
+    build = (ASSETS / "build.js").read_text(encoding="utf-8")
+    steps = (ASSETS / "steps.js").read_text(encoding="utf-8")
+    assert "PLAN_ONLY_NOTE" not in build + steps
+    assert build.count("api.chat(") == 1
+    assert re.findall(r"\bturn\((.+), true\);", build) == ["S.snap.agree_text"]
+    assert re.findall(r"\bturn\((.+), false\);", build) == ["text"]
+    known = set(re.search(r'YES_WORDS = new Set\("([^"]+)"', steps).group(1).split())
+    said = re.findall(r"[a-z]+", re.sub(r"\(\?:|\?", " ", f"{consent._YES} {consent._POLITE}"))
+    # "approved?" and "costs?" have an optional last letter.
+    said += "approve approved i we accept the cost costs acepto el los coste autorizo apruebo all everything todo todos todas".split()
+    assert set(said) <= known
 
 
 def test_results_file_has_every_part():
     data = json.loads((ASSETS / "results.json").read_text(encoding="utf-8"))
     assert data["summary"]
     assert [p["name"] for p in data["parts"]] == [
-        "Real chats", "Planner", "Guard", "Worker", "Cloud services", "Your keys", "Website", "Whole journey",
+        "Real chats", "Your yes", "Planner", "Guard", "Worker", "Chat replies", "Cloud services", "Website",
+        "Whole journey", "Real builds", "Your keys",
     ]
     for part in data["parts"]:
         assert all(part[key] for key in ("tag", "how", "what", "gap"))

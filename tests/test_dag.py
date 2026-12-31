@@ -115,10 +115,10 @@ def test_build_graph_from_dorm_plan_groups_nodes_and_edges():
     assert bucket.service == "storage"
     assert bucket.icon
     assert "dorm-photos" in bucket.short_label
-    assert bucket.cost_badge == "free"
-    assert bucket.label.endswith("[free]")
-    assert by_id["s4"].cost_badge == "low"
-    assert by_id["s7"].cost_badge == "low"
+    assert bucket.cost_badge == "usually $0"
+    assert bucket.label.endswith("[usually $0]")
+    assert by_id["s4"].cost_badge == "usually $0, more with heavy use"
+    assert by_id["s7"].cost_badge == "usually $0, more with heavy use"
     assert all(node.status == "pending" and node.color == "grey" for node in graph.nodes)
 
 
@@ -163,8 +163,8 @@ def test_mermaid_output_for_the_dorm_plan():
     assert 'subgraph grp_pubsub["' in text
     assert "dorm-photos" in text
     assert "dorm-found-sub" in text
-    assert "[free]" in text
-    assert "[low]" in text
+    assert "[usually $0]" in text
+    assert "[usually $0, more with heavy use]" in text
     assert "s2 --> s3" in text
     assert "s5 --> s6" in text
     assert "s1 --> s8" in text

@@ -62,7 +62,7 @@ def decide(message: str, state: Any) -> Decision:
 
 def offer(state: Any) -> None:
     """Remember that the plan on the session was just shown in full, with a way to say yes."""
-    plan = _session_plan(state)
+    plan = session_plan(state)
     if plan is not None and guard_cleared(state) and state.get("plan_hash") == plan.plan_hash():
         state[WAITING] = {
             "id": uuid.uuid4().hex,
@@ -75,13 +75,13 @@ def offer(state: Any) -> None:
 def waiting_plan(state: Any) -> Plan | None:
     """The shown plan, or None when it was built, changed, cancelled or never shown."""
     waiting = state.get(WAITING) if state is not None else None
-    plan = _session_plan(state) if waiting else None
+    plan = session_plan(state) if waiting else None
     return plan if plan and plan.plan_hash() == waiting["hash"] else None
 
 
 def may_build(state: Any) -> bool:
     """The worker's last check: this exact plan got a yes and passed the guard."""
-    plan = _session_plan(state)
+    plan = session_plan(state)
     return bool(
         plan
         and state.get("create_resources") is True
@@ -98,27 +98,40 @@ def destructive_steps(steps: list[PlanStep]) -> list[PlanStep]:
     return [s for s in steps if (a := get(s.action)) and a.destructive]
 
 
+def agree_text(steps: list[PlanStep], language: str) -> str:
+    """The exact sentence that builds this plan. `decide` accepts it."""
+    es = language == "es"
+    gated = destructive_steps(steps)
+    ids = (" y " if es else " and ").join(s.id for s in gated)
+
+    def sentence(named: str) -> str:
+        parts = ([("acepto el costo" if es else "I accept the cost")] if paid_steps(steps) else []) + (
+            [f"apruebo {named}" if es else f"I approve {named}"] if gated else []
+        )
+        return ", ".join(["sí" if es else "yes", *([(" y " if es else " and ").join(parts)] if parts else [])])
+
+    text = sentence(ids)
+    needed = {s.id for s in [*paid_steps(steps), *gated]}
+    # A long list of ids is not read as a yes, so approve them together.
+    return text if needed <= (_yes(text, steps) or set()) else sentence("todo" if es else "all")
+
+
 def how_to_agree(steps: list[PlanStep], language: str) -> str:
     """The exact words that build this plan."""
     es = language == "es"
-    paid, gated = bool(paid_steps(steps)), destructive_steps(steps)
-    risky = [s.id for s in gated]
-    if not paid and not risky:
+    paid, gated = paid_steps(steps), destructive_steps(steps)
+    if not paid and not gated:
         return "Responde **sí** para construirlo." if es else "Reply **yes** to build it."
-    ids = (" y " if es else " and ").join(risky)
     # The approval names a step id, so say what that step does.
     own = "El paso {} necesita su propia aprobación: {}." if es else "Step {} needs its own approval: {}."
     what = " ".join(own.format(s.id, _what(s, language)) for s in gated)
-    parts = ([("acepto el costo" if es else "I accept the cost")] if paid else []) + (
-        [f"apruebo {ids}" if es else f"I approve {ids}"] if risky else []
-    )
     if es:
         why = "Este plan puede costar dinero." if paid else ""
         why = f"{why} {what}"
-        return f"{why.strip()} Para aceptar, escribe: **sí, {' y '.join(parts)}**"
+        return f"{why.strip()} Para aceptar, escribe: **{agree_text(steps, language)}**"
     why = "This plan can cost money." if paid else ""
     why = f"{why} {what}"
-    return f"{why.strip()} To agree, type: **yes, {' and '.join(parts)}**"
+    return f"{why.strip()} To agree, type: **{agree_text(steps, language)}**"
 
 
 def _what(step: PlanStep, language: str) -> str:
@@ -214,7 +227,7 @@ def _claim(plan_id: str) -> bool:
         return True
 
 
-def _session_plan(state: Any) -> Plan | None:
+def session_plan(state: Any) -> Plan | None:
     raw = state.get("planned_plan") if state is not None else None
     try:
         plan = Plan.model_validate(raw) if raw else None

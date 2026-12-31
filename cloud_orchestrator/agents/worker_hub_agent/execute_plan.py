@@ -12,6 +12,7 @@ import logging
 import os
 import re
 import sys
+import time
 from collections import Counter, defaultdict, deque
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -24,6 +25,8 @@ if str(_REPO_ROOT) not in sys.path:
 from pydantic import ValidationError
 
 from orchestrator_core import naming, runner, validate
+from orchestrator_core.events import emit
+from orchestrator_core.messages import resource_from_step
 from orchestrator_core.plan import Plan, PlanStep, step_fingerprint
 from orchestrator_core.registry import Action, RunContext, discover, get
 from orchestrator_core.results import SECRET_KEYS, ActionResult, Status, redact
@@ -296,6 +299,29 @@ def _parse_params(action: Action, step: PlanStep):
     return action.params.model_validate(step.params)
 
 
+def _tell_start(step: PlanStep, secrets: tuple[str, ...]) -> None:
+    name = resource_from_step(step.model_dump())
+    words = [step.id, step.action, "" if name == step.action else name]
+    emit("step_start", "worker", str(redact(" ".join(w for w in words if w), secrets)), step_id=step.id, action=step.action)
+
+
+def _tell_end(step: PlanStep, result: ActionResult, secrets: tuple[str, ...], started: float | None = None) -> None:
+    """Said as soon as this piece is finished, so the page can show it land."""
+    resource = str(redact(result.resource, secrets))
+    data: dict[str, Any] = {"resource": resource}
+    if started is not None:
+        data["duration_s"] = time.time() - started
+    emit(
+        "step_end",
+        "gcloud",
+        f"{result.status.value} {resource}".strip(),
+        step_id=step.id,
+        action=step.action,
+        status=result.status.value,
+        data=data,
+    )
+
+
 def _run_handler(action: Action, params: Any, ctx: RunContext, secrets: tuple[str, ...]) -> ActionResult:
     try:
         outcome = action.handler(params, ctx)
@@ -407,6 +433,8 @@ def execute_plan(
             ActionResult(step.action, Status.FAILED, message=str(exc))
             for step in parsed.steps
         ]
+        for step, result in zip(parsed.steps, results):
+            _tell_end(step, result, secrets)
         summary = _build_summary(
             plan_hash,
             results,
@@ -428,6 +456,8 @@ def execute_plan(
     ):
         note = "plan_hash unchanged; returning earlier results"
         restored = [_restore_result(item) for item in previous.get("results_raw", [])]
+        for step, result in zip(ordered, restored):
+            _tell_end(step, result, secrets)
         return _build_summary(
             plan_hash,
             restored,
@@ -539,6 +569,8 @@ def execute_plan(
             )
             results.append(dry_result)
             by_id_result[step.id] = dry_result
+        for step, result in zip(ordered, results):
+            _tell_end(step, result, secrets)
         summary = _build_summary(
             plan_hash,
             results,
@@ -580,6 +612,8 @@ def execute_plan(
                 )
                 for step, *_ in work
             ]
+            for step, result in zip(ordered, results):
+                _tell_end(step, result, secrets)
             summary = _build_summary(
                 plan_hash,
                 results,
@@ -596,18 +630,18 @@ def execute_plan(
     by_id_result = {}
     executed_any = False
     for step, action, params, precomputed in work:
-        if precomputed is not None:
-            results.append(precomputed)
-            by_id_result[step.id] = precomputed
-            continue
-        blocked = _blocked_by_dependency(step, by_id_result)
-        if blocked is not None:
-            results.append(blocked)
-            by_id_result[step.id] = blocked
+        known = precomputed if precomputed is not None else _blocked_by_dependency(step, by_id_result)
+        if known is not None:
+            results.append(known)
+            by_id_result[step.id] = known
+            _tell_end(step, known, secrets)
             continue
         assert action is not None and params is not None
         executed_any = True
+        started = time.time()
+        _tell_start(step, secrets)
         outcome = _run_handler(action, params, run_ctx, secrets)
+        _tell_end(step, outcome, secrets, started)
         results.append(outcome)
         by_id_result[step.id] = outcome
 

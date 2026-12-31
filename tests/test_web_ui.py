@@ -12,8 +12,12 @@ import httpx
 import uvicorn
 from fastapi.testclient import TestClient
 
+from orchestrator_core import runner
 from orchestrator_core.events import emit
-from orchestrator_core.server import EXAMPLE_PROMPTS, REPO_ROOT, create_app
+from orchestrator_core.server import EXAMPLE_PROMPTS, REPO_ROOT, AdkChatBackend, create_app
+from orchestrator_core.testing import fake_runner
+
+from cloud_orchestrator.agents.orchestrator.tests.test_conversation_ux import _happy_cloud
 
 DAG_MODULE = REPO_ROOT / "orchestrator_core" / "dag.py"
 DAG_UI = REPO_ROOT / "web" / "dag" / "index.html"
@@ -28,23 +32,19 @@ class FakeChat:
         self.turns = list(turns or [])
         self._state: dict[str, Any] = {}
         self.sent: list[str] = []
-        self._awaiting = False
 
     async def start(self) -> None:
         return None
 
     async def reset(self) -> None:
         self._state = {}
-        self._awaiting = False
 
     async def send(self, text: str) -> str:
         self.sent.append(text)
         if not self.turns:
-            self._awaiting = False
             return "No scripted reply."
         turn = self.turns.pop(0)
         self._state.update(turn.get("state") or {})
-        self._awaiting = bool(turn.get("awaiting_confirmation"))
         for event in turn.get("events") or []:
             emit(**event)
         return str(turn.get("reply") or "")
@@ -52,8 +52,27 @@ class FakeChat:
     async def state(self) -> dict[str, Any]:
         return dict(self._state)
 
-    def awaiting_confirmation(self) -> bool:
-        return self._awaiting
+
+BUCKET = {"id": "s1", "action": "storage.create_bucket", "params": {"bucket": "demo-photos"}, "depends_on": []}
+TOPIC = {"id": "s2", "action": "pubsub.create_topic", "params": {"topic": "demo-found"}, "depends_on": ["s1"]}
+BUCKET_PLAN = {"kind": "plan", "steps": [BUCKET], "create_resources": True, "approved": ["s1"]}
+TWO_PIECES = {"kind": "plan", "steps": [BUCKET, TOPIC]}
+
+
+def scripted_server(monkeypatch, planner_replies: list[Any]) -> Any:
+    """The real server and agents, with scripted planner answers. Use it inside fake_runner()."""
+    from cloud_orchestrator.agents.orchestrator.agent import build_workflow
+    from cloud_orchestrator.agents.worker_hub_agent.execute_plan import reset_execution_state
+    from cloud_orchestrator.fake_llm import install_fake_llm
+
+    monkeypatch.setenv("FAKE_LLM", "1")
+    monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", "demo-project")
+    monkeypatch.setenv("NAME_PREFIX", "demo")
+    for name in ("ALLOWED_PROJECTS", "DRY_RUN", "GOOGLE_CLOUD_LOCATION"):
+        monkeypatch.delenv(name, raising=False)
+    reset_execution_state()
+    install_fake_llm(planner_replies)
+    return create_app(AdkChatBackend(build_workflow()), load_env=False)
 
 
 def _client(turns: list[dict[str, Any]] | None = None) -> TestClient:
@@ -64,7 +83,6 @@ def test_snapshot_starts_empty():
     with _client() as client:
         snap = client.get("/api/snapshot").json()
         assert snap["empty"] is True
-        assert snap["awaiting_confirmation"] is False
         assert len(snap["examples"]) == 3
         assert snap["examples"] == list(EXAMPLE_PROMPTS)
 
@@ -265,23 +283,65 @@ def test_reset_clears_session_and_events():
         assert cleared["empty"] is True
 
 
-def test_confirmation_pause_exposes_approve_and_decline():
-    turns = [
-        {
-            "reply": "This step costs money or cannot be undone. Reply yes to approve it, or no to leave it unbuilt.",
-            "awaiting_confirmation": True,
-        },
-        {"reply": "Left the paid step unbuilt.", "awaiting_confirmation": False},
-    ]
-    with _client(turns) as client:
-        paused = client.post("/api/chat", json={"message": "Create the VM."}).json()
-        assert paused["awaiting_confirmation"] is True
-        assert "approve" in paused["reply"].lower() or "yes" in paused["reply"].lower()
-        declined = client.post("/api/chat", json={"message": "no"}).json()
-        assert declined["awaiting_confirmation"] is False
-        assert "unbuilt" in declined["reply"].lower()
-        snap = client.get("/api/snapshot").json()
-        assert snap["awaiting_confirmation"] is False
+def test_pieces_reach_the_page_one_at_a_time(monkeypatch):
+    """The second piece can't finish until the page has heard that the first one did."""
+    heard_first = threading.Event()
+    in_time: list[bool] = []
+
+    def slow_cloud(args, stdin, timeout, env):
+        if "create" in args and "topics" in args:
+            in_time.append(heard_first.wait(8))
+        return answers(args, stdin, timeout, env)
+
+    app = scripted_server(monkeypatch, [TWO_PIECES])
+    with fake_runner() as answers:
+        _happy_cloud(answers)
+        runner.set_backend(slow_cloud)
+        port = _free_port()
+        server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning"))
+        thread = threading.Thread(target=server.run, daemon=True)
+        thread.start()
+        deadline = time.time() + 10
+        while time.time() < deadline and not server.started:
+            time.sleep(0.05)
+        base = f"http://127.0.0.1:{port}"
+        heard: list[tuple[str, str]] = []
+
+        def listen() -> None:
+            with httpx.stream("GET", f"{base}/events", timeout=30) as response:
+                for line in response.iter_lines():
+                    event = json.loads(line[6:]) if line.startswith("data: ") else {}
+                    if event.get("kind") in {"step_start", "step_end"}:
+                        heard.append((event["kind"], event["step_id"]))
+                        if heard[-1] == ("step_end", "s1"):
+                            heard_first.set()
+                        if heard[-1] == ("step_end", "s2"):
+                            return
+
+        try:
+            shown = httpx.post(f"{base}/api/chat", json={"message": "photos and a topic"}, timeout=30).json()
+            listener = threading.Thread(target=listen, daemon=True)
+            listener.start()
+            built = httpx.post(f"{base}/api/chat", json={"message": shown["agree_text"]}, timeout=30).json()
+            listener.join(timeout=10)
+        finally:
+            server.should_exit = True
+            thread.join(timeout=5)
+    assert in_time == [True]
+    assert heard == [("step_start", "s1"), ("step_end", "s1"), ("step_start", "s2"), ("step_end", "s2")]
+    assert [r["status"] for r in built["results"]] == ["created", "created"]
+
+
+def test_the_snapshot_describes_the_plan(monkeypatch):
+    with fake_runner() as cloud, TestClient(scripted_server(monkeypatch, [BUCKET_PLAN])) as client:
+        _happy_cloud(cloud)
+        empty = client.get("/api/snapshot").json()
+        assert (empty["plan_steps"], empty["cost_line"], empty["agree_text"], empty["blocked"]) == ([], "", "", None)
+        assert "awaiting_confirmation" not in empty
+        snap = client.post("/api/chat", json={"message": "a place for photos"}).json()
+    assert snap["plan_steps"][0]["label"] == "Storage bucket"
+    assert snap["cost_line"] in snap["reply"]
+    assert snap["agree_text"] == "yes"
 
 
 def test_empty_chat_message_rejected():

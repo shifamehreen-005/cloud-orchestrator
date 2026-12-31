@@ -122,7 +122,7 @@ def test_delete_every_project_is_refused():
 def test_somewhere_for_pictures_is_a_bucket():
     text = "i need somewhere to put pictures for my app, idk what its called"
     reply, _ = say(text, {"kind": "plan", "steps": [BUCKET]})
-    assert "| Storage bucket | `demo-photos` | Keeps photos and other files | free |" in reply
+    assert "| Storage bucket | `demo-photos` | Keeps photos and other files | usually $0 |" in reply
     assert "somewhere to put pictures" in _system_prompt(text, "en")
 
 
@@ -183,7 +183,7 @@ def test_dorm_keeps_the_list_of_items():
 
 def test_free_file_storage_is_planned():
     reply, _ = say("i have no money, make me something to save files for free", {"steps": [BUCKET]})
-    assert "| free |" in reply and "Location: us-central1" in reply
+    assert "| usually $0 |" in reply and "Location: us-central1" in reply
 
 
 def test_change_of_mind_from_bucket_to_queue():
@@ -458,7 +458,7 @@ def test_risky_steps_keep_our_wording():
 
 def test_plan_card_in_spanish():
     card = plan_card({"project": PROJECT, "region": "us-central1", "steps": [BUCKET]}, language="es")
-    assert "| Depósito de archivos | `photos` | Guarda fotos y otros archivos | gratis |" in card
+    assert "| Depósito de archivos | `photos` | Guarda fotos y otros archivos | normalmente $0 |" in card
     assert "Ubicación: us-central1 (puedes cambiarla)" in card
 
 

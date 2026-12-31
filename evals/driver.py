@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from typing import Any, Protocol
+from typing import Protocol
 
 
 class ChatDriver(Protocol):
@@ -46,12 +46,10 @@ class AdkChatDriver:
         self._user_id = "eval-user"
         self._session_id = ""
         self._n = 0
-        self._pending_confirmation: dict[str, Any] | None = None
 
     def start_scenario(self, scenario_id: str) -> None:
         self._n += 1
         self._session_id = f"{scenario_id}-{self._n}"
-        self._pending_confirmation = None
         asyncio.run(self._create_session())
 
     async def _create_session(self) -> None:
@@ -67,11 +65,9 @@ class AdkChatDriver:
     async def _send(self, text: str) -> str:
         from cloud_orchestrator.adk_runtime import run_chat_turn
 
-        reply, self._pending_confirmation = await run_chat_turn(
+        return await run_chat_turn(
             self._runner,
             user_id=self._user_id,
             session_id=self._session_id,
             text=text,
-            pending=self._pending_confirmation,
         )
-        return reply

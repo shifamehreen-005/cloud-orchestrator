@@ -1,0 +1,52 @@
+"""The plan on the session, described for the website in the same words as the chat."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from cloud_orchestrator.agents import consent
+from cloud_orchestrator.agents.orchestrator.blocked import blocked_words
+from cloud_orchestrator.agents.planner_agent import session as sess
+from orchestrator_core import costs
+from orchestrator_core.messages import resource_from_step
+from orchestrator_core.plain_words import message_note, purpose, type_name, your_app_sends
+from orchestrator_core.registry import get
+
+
+def plan_view(state: Any) -> dict[str, Any]:
+    """plan_steps, cost_line, agree_text and blocked. All empty when no plan is on show."""
+    waiting = consent.waiting_plan(state)
+    # After a question or a cancel, the last plan is no longer on show.
+    plan = waiting or (None if state.get(sess.NEEDS_CLARIFICATION) else consent.session_plan(state))
+    if plan is None:
+        return {"plan_steps": [], "cost_line": "", "agree_text": "", "blocked": None}
+    language = str(state.get(sess.REPLY_LANGUAGE) or "en")
+    whys = (state[consent.WAITING]["whys"] if waiting else state.get(sess.STEP_WHYS)) or {}
+    steps = []
+    for step in plan.steps:
+        found = get(step.action)
+        name = resource_from_step(step.model_dump())
+        why = purpose(step.action, language, whys.get(step.id, ""))
+        steps.append(
+            {
+                "id": step.id,
+                "label": type_name(step.action, language),
+                "name": "" if name == step.action else name,
+                "why": f"{why}. {your_app_sends(language)}" if message_note([step.action]) else why,
+                "cost": costs.tier(step.action),
+                "cost_text": costs.cost_text(step.action, language),
+                "destructive": bool(found and found.destructive),
+            }
+        )
+    blocked = None
+    status = str(state.get(sess.GUARD_STATUS) or "").upper()
+    if waiting is None and status not in {"PASS", "WARN"}:
+        message = str(state.get(sess.GUARD_MESSAGE) or "")
+        reason, then = blocked_words(status, message, plan.project, language)
+        blocked = {"reason": reason, "next": then}
+    return {
+        "plan_steps": steps,
+        "cost_line": costs.cost_line(plan.steps, language),
+        "agree_text": consent.agree_text(plan.steps, language) if waiting else "",
+        "blocked": blocked,
+    }

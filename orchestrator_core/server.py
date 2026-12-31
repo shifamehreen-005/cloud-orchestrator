@@ -143,8 +143,6 @@ class ChatBackend(Protocol):
 
     async def state(self) -> dict[str, Any]: ...
 
-    def awaiting_confirmation(self) -> bool: ...
-
 
 def collect_secrets(obj: Any, found: Optional[list[str]] = None) -> tuple[str, ...]:
     """Pull secret-looking values out of nested data so replies can be scrubbed."""
@@ -438,7 +436,7 @@ class AdkChatBackend:
         self._app_name = app_name
         self._runner = None
         self._session_id = ""
-        self._pending_confirmation: dict[str, Any] | None = None
+        self._before_turn: dict[str, Any] | None = None
 
     def _ensure_runner(self) -> None:
         if self._runner is not None:
@@ -459,7 +457,6 @@ class AdkChatBackend:
     async def reset(self) -> None:
         self._ensure_runner()
         self._session_id = ""
-        self._pending_confirmation = None
         await self._create_session()
 
     async def _create_session(self) -> None:
@@ -476,16 +473,18 @@ class AdkChatBackend:
         assert self._runner is not None
         from cloud_orchestrator.adk_runtime import run_chat_turn
 
-        reply, self._pending_confirmation = await run_chat_turn(
-            self._runner,
-            user_id=USER_ID,
-            session_id=self._session_id,
-            text=text,
-            pending=self._pending_confirmation,
-        )
-        return reply
+        turn = run_chat_turn(self._runner, user_id=USER_ID, session_id=self._session_id, text=text)
+        self._before_turn = await self.state()
+        try:
+            # The agents' tools block while gcloud runs. On this loop they would also hold
+            # back /events, and every piece would land at once when the turn is over.
+            return await asyncio.to_thread(asyncio.run, turn)
+        finally:
+            self._before_turn = None
 
     async def state(self) -> dict[str, Any]:
+        if self._before_turn is not None:
+            return self._before_turn  # The turn's thread is writing to the session now.
         if self._runner is None or not self._session_id:
             return {}
         session = await self._runner.session_service.get_session(
@@ -496,16 +495,6 @@ class AdkChatBackend:
         if session is None:
             return {}
         return dict(session.state or {})
-
-    def awaiting_confirmation(self) -> bool:
-        return self._pending_confirmation is not None
-
-
-def _awaiting(chat: ChatBackend) -> bool:
-    checker = getattr(chat, "awaiting_confirmation", None)
-    if callable(checker):
-        return bool(checker())
-    return False
 
 
 class AppState:
@@ -520,9 +509,9 @@ def build_snapshot(
     state: Mapping[str, Any],
     hub: EventHub,
     messages: list[dict[str, str]],
-    *,
-    awaiting_confirmation: bool = False,
 ) -> dict[str, Any]:
+    from cloud_orchestrator.agents.orchestrator.plan_view import plan_view
+
     secrets = collect_secrets(state)
     history = hub.history()
     prefix = _prefix_of(state)
@@ -547,7 +536,7 @@ def build_snapshot(
         "guard_status": state.get("guard_status") or "",
         "empty": not messages and not history,
         "examples": list(EXAMPLE_PROMPTS),
-        "awaiting_confirmation": bool(awaiting_confirmation),
+        **plan_view(state),
     }
     return scrub(snap, secrets)
 
@@ -619,12 +608,7 @@ def create_app(
     @app.get("/api/snapshot")
     async def snapshot() -> dict[str, Any]:
         session_state = await chat.state()
-        return build_snapshot(
-            session_state,
-            hub,
-            state.messages,
-            awaiting_confirmation=_awaiting(chat),
-        )
+        return build_snapshot(session_state, hub, state.messages)
 
     @app.post("/api/session/reset")
     async def reset_session() -> dict[str, Any]:
@@ -633,12 +617,7 @@ def create_app(
             state.messages.clear()
             hub.clear()
         session_state = await chat.state()
-        return build_snapshot(
-            session_state,
-            hub,
-            state.messages,
-            awaiting_confirmation=_awaiting(chat),
-        )
+        return build_snapshot(session_state, hub, state.messages)
 
     @app.post("/api/chat")
     async def chat_turn(body: ChatIn) -> dict[str, Any]:
@@ -660,12 +639,7 @@ def create_app(
             safe_reply = str(scrub(reply or "", secrets) or "")
             state.messages.append({"role": "user", "text": str(scrub(text, secrets))})
             state.messages.append({"role": "assistant", "text": safe_reply})
-            snap = build_snapshot(
-                session_state,
-                hub,
-                state.messages,
-                awaiting_confirmation=_awaiting(chat),
-            )
+            snap = build_snapshot(session_state, hub, state.messages)
             snap["reply"] = safe_reply
             return snap
 

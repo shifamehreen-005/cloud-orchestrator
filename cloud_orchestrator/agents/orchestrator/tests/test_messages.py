@@ -85,7 +85,7 @@ def test_plan_and_results_cards_are_markdown_without_secrets():
     user = "students can upload photos of found items"
     card = plan_card(plan, language="en", mermaid="flowchart TD\n    s1[\"bucket\"]", user_text=user)
     assert "### Plan" in card
-    assert "| Storage bucket | `dorm-photos` | Keeps photos and other files | free |" in card
+    assert "| Storage bucket | `dorm-photos` | Keeps photos and other files | usually $0 |" in card
     assert "Location: us-central1 (you can change it)" in card
     assert "```mermaid" in card
     assert "DummyPass-123" not in card

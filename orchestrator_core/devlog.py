@@ -549,8 +549,6 @@ def before_tool(*, tool: Any, args: dict[str, Any], tool_context: Any) -> None:
             action=name,
             data={"tool_phase": "start", "arg_keys": arg_keys, "level": "DEBUG"},
         )
-        if canonical_agent(agent) == "worker":
-            _emit_worker_starts(tool_context, name)
     except Exception:
         logger.debug("before_tool log failed", exc_info=True)
     return None
@@ -568,49 +566,13 @@ def after_tool(*, tool: Any, args: dict[str, Any], tool_context: Any, tool_respo
         if duration is not None:
             data["duration_s"] = duration
         _emit("info", agent, f"tool {name} done", action=name, data=data)
-        _emit_tool_details(agent, name, safe_response, duration)
+        _emit_tool_details(agent, name, safe_response)
     except Exception:
         logger.debug("after_tool log failed", exc_info=True)
     return None
 
 
-def _state_get(tool_context: Any, key: str) -> Any:
-    state = getattr(tool_context, "state", None)
-    getter = getattr(state, "get", None)
-    if callable(getter):
-        try:
-            return getter(key)
-        except Exception:
-            return None
-    return None
-
-
-def _emit_worker_starts(tool_context: Any, tool_name: str) -> None:
-    plan = _state_get(tool_context, "planned_plan")
-    steps = []
-    if isinstance(plan, dict):
-        steps = list(plan.get("steps") or [])
-    emitted = False
-    for step in steps:
-        if not isinstance(step, dict):
-            continue
-        action = str(step.get("action") or "")
-        step_id = str(step.get("id") or "")
-        params = scrub(step.get("params") or {})
-        resource = ""
-        if isinstance(params, dict):
-            for key in ("bucket", "topic", "name", "instance", "secret", "dataset", "database"):
-                if params.get(key):
-                    resource = str(params.get(key))
-                    break
-        message = " ".join(part for part in (step_id, action, resource) if part) or tool_name
-        _emit("step_start", "worker", message, step_id=step_id, action=action, data={"resource": resource})
-        emitted = True
-    if not emitted:
-        _emit("step_start", "worker", tool_name, action=tool_name, data={"tool_phase": "start"})
-
-
-def _emit_tool_details(agent: str, tool_name: str, response: Any, duration: Optional[float]) -> None:
+def _emit_tool_details(agent: str, tool_name: str, response: Any) -> None:
     if not isinstance(response, dict):
         return
     questions = response.get("questions") or []
@@ -640,26 +602,8 @@ def _emit_tool_details(agent: str, tool_name: str, response: Any, duration: Opti
         if reason_text:
             message = f"{message}: {reason_text}"
         _emit(kind, "guard" if canonical_agent(agent) == "guard" else agent, message, status=status.lower(), data={"tool": tool_name})
-    results = response.get("results")
-    if isinstance(results, list):
-        for item in results:
-            if not isinstance(item, dict):
-                continue
-            step_status = str(item.get("status") or "")
-            resource = str(item.get("resource") or "")
-            action = str(item.get("action") or "")
-            message = f"{step_status} {resource}".strip()
-            data = {"resource": resource}
-            if duration is not None:
-                data["duration_s"] = duration
-            _emit(
-                "step_end",
-                "gcloud",
-                message,
-                action=action,
-                status=step_status,
-                data=data,
-            )
+    # The worker itself says when each piece starts and ends. See execute_plan.py.
+    if isinstance(response.get("results"), list):
         counts = response.get("counts")
         if isinstance(counts, dict):
             _emit(

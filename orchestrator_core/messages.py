@@ -12,8 +12,8 @@ import re
 from typing import Any, Iterable, Mapping, Sequence
 from urllib.parse import quote
 
-from orchestrator_core.plain_words import purpose, type_name
-from orchestrator_core.registry import get
+from orchestrator_core.costs import cost_line, tier, tier_label
+from orchestrator_core.plain_words import message_note, purpose, type_name
 from orchestrator_core.results import redact
 
 CONSOLE = "https://console.cloud.google.com"
@@ -177,13 +177,6 @@ def console_url(
     return f"{CONSOLE}/home/dashboard{q}"
 
 
-def cost_tier(action: str) -> str:
-    registered = get(action) if action else None
-    if registered is None:
-        return "unknown"
-    return registered.cost.value
-
-
 def status_label(status: str, language: str = "en") -> str:
     mapping = {
         "created": ("created", "creado"),
@@ -197,17 +190,6 @@ def status_label(status: str, language: str = "en") -> str:
         "planned": ("planned", "planificado"),
     }
     pair = mapping.get(str(status or "").lower(), (str(status or "unknown"), str(status or "desconocido")))
-    return pair[1] if language == "es" else pair[0]
-
-
-def cost_label(tier: str, language: str = "en") -> str:
-    mapping = {
-        "free": ("free", "gratis"),
-        "low": ("low cost", "bajo costo"),
-        "paid": ("paid", "de pago"),
-        "unknown": ("unknown", "desconocido"),
-    }
-    pair = mapping.get(str(tier or "unknown").lower(), mapping["unknown"])
     return pair[1] if language == "es" else pair[0]
 
 
@@ -332,7 +314,7 @@ def _step_rows(plan: Mapping[str, Any] | None) -> list[dict[str, Any]]:
     return rows
 
 
-def _resource_from_step(step: Mapping[str, Any]) -> str:
+def resource_from_step(step: Mapping[str, Any]) -> str:
     params = step.get("params") or {}
     if not isinstance(params, Mapping):
         params = {}
@@ -415,22 +397,14 @@ def plan_card(
     ]
     for step in steps:
         action = str(step.get("action") or "")
-        resource = _resource_from_step(step)
+        resource = resource_from_step(step)
         what = purpose(action, language, whys.get(str(step.get("id") or ""), ""))
-        tier = cost_tier(action)
         label = resource or type_name(action, language)
-        lines.append(f"| {type_name(action, language)} | `{label}` | {what} | {cost_label(tier, language)} |")
+        lines.append(f"| {type_name(action, language)} | `{label}` | {what} | {tier_label(tier(action), language)} |")
     lines.append("")
-    if all((found := get(str(step.get("action") or ""))) and not found.needs_approval for step in steps):
-        lines.append(
-            _t(
-                language,
-                "These steps stay on free or low-cost services.",
-                "Estos pasos usan servicios gratuitos o de bajo costo.",
-            )
-        )
-        lines.append("")
-    for note in notes or []:
+    for note in [cost_line(steps, language), message_note([s.get("action") for s in steps], language), *(notes or [])]:
+        if not note:
+            continue
         lines += [str(note), ""]
     if mermaid:
         lines.append("```mermaid")
@@ -551,7 +525,7 @@ def _step_of(item: Mapping[str, Any], plan: Mapping[str, Any] | None) -> dict[st
     resource = str(item.get("resource") or "")
     same = [step for step in _step_rows(plan) if str(step.get("action") or "") == action]
     for step in same:
-        if resource and _resource_from_step(step) == resource:
+        if resource and resource_from_step(step) == resource:
             return step
     return same[0] if len(same) == 1 else {}
 
@@ -572,7 +546,7 @@ def check_it_card(
             continue
         action = str(item.get("action") or "")
         step = _step_of(item, plan)
-        resource = str(item.get("resource") or "") or (_resource_from_step(step) if step else "")
+        resource = str(item.get("resource") or "") or (resource_from_step(step) if step else "")
         params = step.get("params")
         url = console_url(
             action,
@@ -624,7 +598,7 @@ def results_card(
         label = resource or type_name(action, language)
         link = f"[open]({url})" if language != "es" else f"[abrir]({url})"
         lines.append(
-            f"| `{label}` | {what} | {link} | {cost_label(cost_tier(action), language)} | "
+            f"| `{label}` | {what} | {link} | {tier_label(tier(action), language)} | "
             f"{status_label(str(item.get('status') or ''), language)} |"
         )
     lines.append("")

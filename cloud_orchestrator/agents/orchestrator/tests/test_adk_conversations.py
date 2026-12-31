@@ -132,7 +132,6 @@ class AdkSession:
     def __init__(self) -> None:
         self.runner = make_runner(build_workflow(), "cloud-orchestrator-test")
         self.session_id = ""
-        self.pending = None
 
     async def start(self) -> None:
         session = await self.runner.session_service.create_session(
@@ -142,14 +141,12 @@ class AdkSession:
         self.session_id = session.id
 
     async def send(self, text: str) -> str:
-        reply, self.pending = await run_chat_turn(
+        return await run_chat_turn(
             self.runner,
             user_id="tester",
             session_id=self.session_id,
             text=text,
-            pending=self.pending,
         )
-        return reply
 
     async def state(self) -> dict[str, Any]:
         session = await self.runner.session_service.get_session(
@@ -447,12 +444,11 @@ def test_a_planner_that_sets_the_build_flag_itself_builds_nothing(monkeypatch):
         )
         runner = make_runner(workflow, "cloud-orchestrator-flag")
         session = await runner.session_service.create_session(app_name="cloud-orchestrator-flag", user_id="tester")
-        return await run_chat_turn(runner, user_id="tester", session_id=session.id, text="Create the VM.", pending=None)
+        return await run_chat_turn(runner, user_id="tester", session_id=session.id, text="Create the VM.")
 
     with fake_runner(strict=False) as cloud:
         _happy_cloud(cloud)
-        reply, pending = _run(run())
-    assert pending is None
+        reply = _run(run())
     assert "Nothing was created" in reply
     assert not any("instances" in cmd for cmd in cloud.commands)
 

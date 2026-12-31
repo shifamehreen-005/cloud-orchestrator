@@ -6,6 +6,7 @@ from collections import defaultdict, deque
 from dataclasses import dataclass, field
 from typing import Any, Iterable, Mapping, Sequence
 
+from orchestrator_core.costs import tier, tier_label
 from orchestrator_core.plan import Plan, PlanStep
 from orchestrator_core.registry import discover, get as registry_get
 from orchestrator_core.results import SECRET_KEYS, redact
@@ -461,7 +462,7 @@ def build_graph(plan: Any, secrets: Sequence[str] = ()) -> DagGraph:
         needs_approval = action_needs_approval and not approved_here
         short = _short_label(step.action, step.params)
         icon = _icon_for(service)
-        badge = cost
+        badge = tier_label(tier(step.action))
         label = f"{icon} {short} [{badge}]"
         if _contains_secret(label, secret_values) or _contains_secret(short, secret_values):
             short = _verb_of(step.action).replace("_", " ")
