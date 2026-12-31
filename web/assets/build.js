@@ -2,16 +2,16 @@
 import { createApi, friendlyError } from "./api.js";
 import { blob } from "./blobs.js";
 import { h, out, s } from "./dom.js";
-import { parseReply } from "./format.js";
+import { parseReply, parseSpans, pointToButton } from "./format.js";
 import { keys } from "./keys.js";
 import {
-  BUDGET, DONE_NOTE, MONEY_NOTE, NO_BILLING, TICK_TEXT, WALLETS, WALLET_QUESTION, WALLET_TITLE,
-  afterCleanup, cardLine, costText, isBillingBlock, mayBuild, needsTick, safeConsoleUrl, standingFrom,
+  BUDGET, DONE_NOTE, MONEY_NOTE, NO_BILLING, WALLETS, WALLET_QUESTION, WALLET_TITLE,
+  afterCleanup, cardLine, costText, isBillingBlock, mayBuild, needsTick, safeConsoleUrl, standingFrom, tickText,
 } from "./money.js";
 import { running } from "./running.js";
-import { IDEAS } from "./sample.js";
+import { IDEAS, SAMPLE_COST } from "./sample.js";
 import {
-  COLORS, PLAN_ONLY_NOTE, STEP_NAMES, blockSpots, describe, isYes, planKey, planPieces,
+  COLORS, STEP_NAMES, blockSpots, describe, isYes, planKey, planPieces,
   progressLine, shortName, stepStates, stillWorking, turnOutcome,
 } from "./steps.js";
 
@@ -23,8 +23,8 @@ const api = createApi(keys);
 // Kept while the tab is open, so visiting another page and coming back loses nothing.
 const fresh = () => ({
   step: CONNECT, far: CONNECT, chat: [], draft: IDEAS[0].text, snap: null, pieces: [], states: [],
-  busy: false, live: null, ticked: false, confirm: false, stopped: null, lost: false, asking: "",
-  problem: null, error: null, notice: "", cleared: 0, command: "",
+  busy: false, live: null, ticked: false, stopped: null, lost: false, asking: "",
+  error: null, notice: "", cleared: 0, command: "",
 });
 let S = fresh();
 let config = null; // null until the server answers
@@ -96,7 +96,7 @@ function draw(focus = false) {
     type: "button",
     class: i < S.step ? "past" : "",
     "aria-current": i === S.step ? "step" : null,
-    disabled: i !== S.step && (i > S.far || i === BUILD || S.busy || S.confirm || (i === CHECK && !S.pieces.length)),
+    disabled: i !== S.step && (i > S.far || i === BUILD || S.busy || (i === CHECK && !S.pieces.length)),
     onclick: () => goTo(i),
   }, name))));
   drawBlocks();
@@ -288,50 +288,51 @@ function send() {
   if (sample) return samplePlan();
   const text = S.draft.trim();
   if (!text) return document.getElementById("ask").focus();
-  // The server reads "yes" as "build it". Only the button on the plan may do that.
-  if (S.pieces.length && !S.snap?.needs_clarification && isYes(text)) {
+  // A yes builds the plan that is waiting. Only the button on the plan may send one.
+  if (S.snap?.agree_text && isYes(text, S.pieces)) {
     S.notice = "To build it, use the yes button on the plan. To change it, say what to change.";
     return draw();
   }
   S.chat.push({ me: true, text });
   S.draft = "";
-  turn(text + PLAN_ONLY_NOTE, false);
+  turn(text, false);
 }
 
 // ---- 3. Check ----
 
 function drawCheck() {
   const paid = S.pieces.some((p) => p.cost === "paid");
-  const line = typeof S.snap?.cost_line === "string" && !sample ? S.snap.cost_line.trim() : "";
+  const line = sample ? SAMPLE_COST : S.snap?.cost_line || "";
+  const problem = sample ? null : planProblem(S.snap);
+  const canAgree = sample || Boolean(S.snap?.agree_text);
   const n = S.pieces.length;
-  const yes = button("main", n === 1 ? "Yes, build it" : `Yes, build these ${n}`, build, !mayBuild(S.pieces, S.ticked));
+  const yes = button("main", S.pieces.some((p) => p.destructive) ? "Yes, go ahead" : n === 1 ? "Yes, build it" : `Yes, build these ${n}`, build, !mayBuild(S.pieces, S.ticked));
   return [
-    h("h1", null, "Here's the plan"),
+    h("h1", null, problem ? "This plan can't be built yet" : "Here's the plan"),
     h("p", null, pieceCount(n), projectName() && !sample && [", in ", h("strong", null, projectName())], "."),
     errorBox(),
-    S.problem && h("p", { class: "box bad" }, h("strong", null, "The project check found a problem. "), S.problem.text, S.problem.url && [" ", out(S.problem.url, S.problem.link)]),
+    problem && h("p", { class: "box bad", role: "alert" }, h("strong", null, spans(parseSpans(problem.reason))), " ", spans(parseSpans(problem.next || "")), problem.url && out(problem.url, problem.link)),
     h("ul", { class: "plain pieces" }, S.pieces.map((p, i) => h("li", { class: "piece" },
       h("span", { "aria-hidden": "true", style: `background: ${COLORS[i % COLORS.length]}` }),
-      h("div", null, h("strong", null, p.label), h("div", null, p.why),
+      h("div", null, h("strong", null, p.label), h("div", { class: p.destructive ? "paid" : null }, p.why),
         h("div", { class: "small soft" }, [p.service, p.name].filter(Boolean).join(" · "), " · ", h("span", { class: p.cost === "paid" ? "paid" : "" }, costText(p))))))),
-    !(paid && line) && h("p", { class: "box" }, h("strong", null, "About cost: "),
-      line || "small amounts of use are often free, but your account pays for anything above that.", " ", out(FREE_PAGE, "See Google's free limits")),
-    paid && line && redLine("", line),
-    needsTick(S.pieces) && h("label", { class: "tick" },
-      h("input", { type: "checkbox", checked: S.ticked, onchange: (e) => { S.ticked = e.target.checked; yes.disabled = !mayBuild(S.pieces, S.ticked); } }), TICK_TEXT),
+    line && (paid ? redLine("", spans(parseSpans(line))) : h("p", { class: "box" }, spans(parseSpans(line)), " ", out(FREE_PAGE, "See Google's free limits"))),
+    !canAgree && !problem && h("p", { class: "box info" }, "This plan isn't waiting for a yes any more. Ask for it again if you still want it."),
+    canAgree && needsTick(S.pieces) && h("label", { class: "tick" },
+      h("input", { type: "checkbox", checked: S.ticked, onchange: (e) => { S.ticked = e.target.checked; yes.disabled = !mayBuild(S.pieces, S.ticked); } }), tickText(S.pieces)),
     !sample && cardLine(wallet) && h("p", { class: "cardline" }, cardLine(wallet)),
-    h("div", { class: "row" }, yes, button("", "Change something", () => goTo(DESCRIBE))),
+    h("div", { class: "row" }, canAgree && yes, button(canAgree ? "" : "main", "Change something", () => goTo(DESCRIBE))),
   ];
 }
 
 function build() {
-  if (S.busy || !mayBuild(S.pieces, S.ticked)) return;
+  if (S.busy || !mayBuild(S.pieces, S.ticked) || !(sample || S.snap?.agree_text)) return;
   S.stopped = null;
   S.states = S.pieces.map(() => ({ state: "waiting" }));
   landed = 0;
   S.step = BUILD;
   if (sample) return sampleBuild();
-  turn("yes", true);
+  turn(S.snap.agree_text, true);
 }
 
 // ---- 4. Build ----
@@ -346,7 +347,7 @@ const stateRow = (p, i) => {
 };
 
 function drawBuild() {
-  const title = S.confirm ? "One more yes" : S.lost ? "We lost touch with the server" : S.stopped !== null ? "It didn't start" : "Building it now";
+  const title = S.lost ? "We lost touch with the server" : S.stopped !== null ? "It didn't start" : "Building it now";
   return [
     h("h1", null, title),
     S.busy && !sample && h("p", null, "Keep this tab open. If you close it, some pieces may still get built."),
@@ -355,19 +356,10 @@ function drawBuild() {
     S.stopped && h("div", { class: "box bad" }, replyParts(S.stopped)),
     h("ul", { class: "plain lines" }, S.pieces.map(stateRow)),
     liveLine(),
-    S.confirm && !S.busy && [
-      redLine("This costs money or can't be undone.", " Nothing that needs this yes has been built."),
-      h("div", { class: "row" }, button("main", "Yes, build it", () => answer("yes")), button("", "No, leave it out", () => answer("no"))),
-    ],
-    !S.busy && !S.confirm && h("div", { class: "row" },
+    !S.busy && h("div", { class: "row" },
       S.lost ? button("main", "Check again", recheck) : button("main", "Back to the plan", () => goTo(CHECK)),
       button("", "Change something", () => goTo(DESCRIBE))),
   ];
-}
-function answer(word) {
-  if (S.busy) return;
-  S.confirm = false;
-  turn(word, true);
 }
 
 // ---- 5. Your cloud ----
@@ -572,19 +564,17 @@ function land(snap, before, building) {
   const reply = keys.scrub(snap.reply);
   const outcome = turnOutcome(snap, events, before);
   if (!building || outcome === "built") S.pieces = planPieces(snap);
-  if (outcome === "confirm" || outcome === "built" || building) {
-    const over = outcome === "built" || (building && outcome !== "confirm");
+  if (outcome === "built" || building) {
     const ran = events.some((e) => e.kind === "step_end");
-    S.states = stepStates(S.pieces, events, over ? (ran ? snap.results : []) : undefined);
-    S.confirm = outcome === "confirm";
-    S.stopped = !S.confirm && !ran ? reply : null;
+    S.states = stepStates(S.pieces, events, ran ? snap.results : []);
+    S.stopped = !ran ? reply : null;
     if (isBillingBlock(snap, reply)) {
       S.stopped = "";
       S.error = NO_BILLING;
     }
     S.cleared = 0;
     S.command = "";
-    S.step = ran && !S.confirm ? CLOUD : BUILD;
+    S.step = ran ? CLOUD : BUILD;
     S.far = Math.max(S.far, running.count() || ran ? CLOUD : CHECK);
     if (S.step === CLOUD) S.ticked = false;
     return;
@@ -592,21 +582,17 @@ function land(snap, before, building) {
   if (outcome === "plan") {
     S.chat.push({ text: "The plan is ready. You can still ask me to change it." });
     S.ticked = false;
-    S.problem = planProblem(snap);
     S.step = CHECK;
     S.far = Math.max(S.far, CHECK);
   } else {
-    S.chat.push({ text: reply || "I didn't get an answer. Try saying it another way." });
+    S.chat.push({ text: pointToButton(reply, snap.agree_text) || "I didn't get an answer. Try saying it another way." });
   }
 }
 
-/** Why the project check would stop this plan, if it would. */
+/** Why this plan can't be built, and what to do. Null when nothing is wrong. */
 function planProblem(snap) {
-  if (String(snap.guard_status).toUpperCase() !== "BLOCK") return null;
-  const said = events.filter((e) => e.agent === "guard" && e.kind === "error").map((e) => e.message).pop() || "";
-  const reason = keys.scrub(said).replace(/^BLOCK \w+: /, "").replace(/Plan is plan-only[^;]*;?\s*/, "").trim();
-  if (isBillingBlock(snap, reason)) return NO_BILLING;
-  return { text: reason || "Building it will probably stop until that's fixed." };
+  if (!snap?.blocked) return null;
+  return isBillingBlock(snap, snap.blocked.reason) ? { ...NO_BILLING, reason: NO_BILLING.text } : snap.blocked;
 }
 
 async function recheck() {
@@ -736,13 +722,9 @@ async function load() {
   S.pieces = planPieces(snap);
   if (running.count()) S.far = CLOUD;
   if (!snap.empty && S.pieces.length) S.far = Math.max(S.far, CHECK);
-  S.chat = (snap.messages || []).filter((m) => !(m.role === "user" && /^(yes|no)$/.test(m.text)))
-    .map((m) => ({ me: m.role === "user", text: String(m.text).replace(PLAN_ONLY_NOTE.trim(), "").trim() }));
+  S.chat = (snap.messages || []).filter((m) => !(m.role === "user" && isYes(m.text, S.pieces)))
+    .map((m) => ({ me: m.role === "user", text: String(m.text) }));
   if (S.chat.length) S.draft = "";
-  if (snap.awaiting_confirmation) {
-    S.confirm = true;
-    S.step = BUILD;
-  }
 }
 
 export function mount() {

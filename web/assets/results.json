@@ -1,61 +1,82 @@
 {
-  "summary": "All 707 automated tests passed on 30 December 2026. They use a fake Gemini and a fake Google Cloud, so they cost nothing to run.",
+  "summary": "Automated tests on 30 December 2026: all 1142 passed. They use a fake Gemini and a fake Google Cloud, so they cost nothing to run.",
   "parts": [
     {
       "name": "Real chats",
-      "tag": "Being fixed",
-      "how": "We sent 16 beginner messages to the real website with real Gemini. Building was switched off.",
-      "what": "Nothing was built by accident. But some replies were confusing, and one plan left out a piece without saying so.",
-      "gap": "That the fixes work. We'll send the same messages again."
+      "tag": "36 chats",
+      "how": "We sent beginner messages to the real website with real Gemini, in two rounds. Building was switched off, and we never said yes.",
+      "what": "First round: 16 chats, 17 messages. 5 messages got a confusing reply about \"registered actions\". Nothing was built. Second round: 20 chats, 21 messages. 2 plans couldn't be checked because Google was busy, and the reply hid that. Nothing was built.",
+      "gap": "How it does after the latest fixes. We'll run another round."
+    },
+    {
+      "name": "Your yes",
+      "tag": "299 tests",
+      "how": "We tried to make it build without a clear yes: first messages, half answers, double clicks and hidden costs.",
+      "what": "All 299 passed. Before these tests, a reviewer found that some first messages built without a yes. That is fixed.",
+      "gap": "That a real person always understands what they agree to."
     },
     {
       "name": "Planner",
       "tag": "23 tests",
       "how": "We gave it scripted AI answers, good and bad, and checked the plan that came out.",
-      "what": "All 23 passed. The real chats still found problems these tests had missed.",
+      "what": "All 23 passed.",
       "gap": "How often real Gemini picks the right pieces."
     },
     {
       "name": "Guard",
-      "tag": "68 tests",
-      "how": "We tried unsafe names, wrong projects, surprise costs and plans nobody approved.",
-      "what": "All 68 passed.",
+      "tag": "23 tests",
+      "how": "We tried unsafe names, wrong projects, missing billing and spent budgets.",
+      "what": "All 23 passed.",
       "gap": "That it catches every bad plan."
     },
     {
       "name": "Worker",
       "tag": "33 tests",
       "how": "We ran plans against a fake Google Cloud, including steps that fail halfway.",
-      "what": "All 33 passed. A failed step is reported as failed.",
+      "what": "All 33 passed.",
       "gap": "A full build in a real account with this version."
+    },
+    {
+      "name": "Chat replies",
+      "tag": "116 tests",
+      "how": "We checked that replies are short, plain and never claim something was built when it wasn't.",
+      "what": "All 116 passed.",
+      "gap": "Every way a person might ask."
     },
     {
       "name": "Cloud services",
       "tag": "474 tests",
-      "how": "We checked the exact commands for all 18 services.",
+      "how": "We checked the exact commands for 18 services.",
       "what": "All 474 passed.",
       "gap": "That each service builds for real."
     },
     {
-      "name": "Your keys",
-      "tag": "Not built yet",
-      "how": "We'll search the page, logs and errors for a planted key.",
-      "what": "No result yet.",
-      "gap": "Everything here. It must pass before the site opens."
-    },
-    {
       "name": "Website",
-      "tag": "10 tests",
-      "how": "We checked that the server sends the right replies and page.",
-      "what": "All 10 passed.",
-      "gap": "Every button in a real browser."
+      "tag": "100 tests",
+      "how": "We checked the server, the pages, the cost labels and that pieces show up one at a time.",
+      "what": "All 100 passed.",
+      "gap": "Every button in every browser."
     },
     {
       "name": "Whole journey",
-      "tag": "1 offline test",
+      "tag": "1 test",
       "how": "We ran one request from the first message to the finished build, using fakes.",
       "what": "It passed.",
       "gap": "The same journey in a real Google Cloud, with clean-up."
+    },
+    {
+      "name": "Real builds",
+      "tag": "Not run yet",
+      "how": "We'll build small pieces in a real test project, check they exist, then delete them.",
+      "what": "Not run yet.",
+      "gap": "Everything here."
+    },
+    {
+      "name": "Your keys",
+      "tag": "Not run yet",
+      "how": "We'll use a real key, then search the page, logs and errors for it.",
+      "what": "Not run yet.",
+      "gap": "Everything here. It must pass before the site opens."
     }
   ]
 }

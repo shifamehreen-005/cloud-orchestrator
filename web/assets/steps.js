@@ -3,20 +3,23 @@
 export const STEP_NAMES = ["Connect", "Describe", "Check", "Build", "Your cloud"];
 export const COLORS = ["#46b78c", "#ffd166", "#ff8a5b", "#7fa8ff"];
 
-// Added to every message sent from Describe. The planner obeys these words, which is
-// what makes "This only makes a plan" true even if someone types "build it now".
-export const PLAN_ONLY_NOTE = "\n\nPlan only. Don't build anything yet.";
-
-// A message that is nothing but "yes, build it" belongs on the plan's yes button.
-const YES = /^\s*(yes|yep|yeah|ok|okay|sure|go ahead|do it|proceed|build|create|make|sí|si|dale)([\s,.!]+(yes|please|go|ahead|do|build|create|make|it|them|this|that|all|now))*[\s,.!]*$/i;
-export const isYes = (text) => YES.test(text || "");
+// Every word the server can read as a yes (agents/consent.py). A message made only of
+// these, or of the plan's own step names, belongs on the plan's yes button.
+const YES_WORDS = new Set("yes yep yeah yup ok okay sure go ahead do it proceed confirm confirmed agreed agree approve approved build create make set up them this that plan the all everything i we accept cost costs please now and then si vale dale claro adelante hazlo crealo crealos construyelo construyelos de acuerdo procede confirmo acepto apruebo autorizo el los coste costo costes costos todo todos todas por favor ahora ya y".split(" "));
+const plainWords = (text) => String(text || "").toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f'’`*"“”]/g, "")
+  .replace(/[,!¡;:]|\.+(?=\s|$)/g, " ").split(/\s+/).filter(Boolean);
+export function isYes(text, pieces = []) {
+  const said = plainWords(text);
+  const names = new Set(pieces.flatMap((p) => [...plainWords(p.id), ...plainWords(p.action)]));
+  return said.length > 0 && said.every((word) => YES_WORDS.has(word) || names.has(word));
+}
 
 // [match, label, short word for the block, why, service]
 const KINDS = [
   [/^storage\./, "A place for files", "files", "Holds the pictures and files people upload.", "Cloud Storage"],
   [/^firestore\./, "A list of records", "records", "Remembers each item and its details.", "Firestore"],
-  [/^pubsub\..*subscription/, "A listener", "listener", "Picks up each alert as it arrives.", "Pub/Sub"],
-  [/^pubsub\./, "An alert", "alerts", "Sends a message when something happens.", "Pub/Sub"],
+  [/^pubsub\..*subscription/, "A listener", "listener", "Holds each message until your app reads it.", "Pub/Sub"],
+  [/^pubsub\./, "An alert", "alerts", "Passes a message along. Your app still has to send the email or text.", "Pub/Sub"],
   [/^iam\./, "An app account", "account", "Lets your app use the other pieces safely.", "IAM"],
   [/^secret/, "A safe for secrets", "secret", "Keeps a password out of your code.", "Secret Manager"],
   [/^monitoring\..*alert/, "A health warning", "warning", "Tells you when something looks wrong.", "Cloud Monitoring"],
@@ -69,11 +72,11 @@ function nameOf(step) {
 const planSteps = (snap) => (Array.isArray(snap?.diagram?.plan?.steps) ? snap.diagram.plan.steps : []);
 export const planKey = (snap) => (planSteps(snap).length ? JSON.stringify(snap.diagram.plan) : "");
 
-/** The pieces to show, from plan_steps, or from the plan itself on an older server. */
+/** The pieces to show, from plan_steps, or from the plan itself when the server has no plan_steps. */
 export function planPieces(snap) {
   const steps = planSteps(snap);
   const costs = new Map((snap?.diagram?.nodes || []).map((n) => n?.data || n || {}).map((n) => [n.id, n.cost]));
-  if (Array.isArray(snap?.plan_steps) && snap.plan_steps.length) {
+  if (Array.isArray(snap?.plan_steps)) {
     return snap.plan_steps.map((p) => {
       const step = steps.find((s) => s.id === p.id);
       const known = describe(step?.action);
@@ -87,6 +90,7 @@ export function planPieces(snap) {
         service: known.service,
         cost: p.cost || "",
         cost_text: p.cost_text || "",
+        destructive: Boolean(p.destructive),
       };
     });
   }
@@ -139,9 +143,8 @@ export function stepStates(pieces, events, results) {
   });
 }
 
-/** Where a finished turn leads: chat, plan, confirm or built. */
+/** Where a finished turn leads: chat, plan or built. */
 export function turnOutcome(snap, events, planBefore) {
-  if (snap?.awaiting_confirmation) return "confirm";
   if (events.some((e) => e.kind === "step_end")) return "built";
   if (snap?.needs_clarification || !planPieces(snap).length) return "chat";
   if (planKey(snap) !== planBefore) return "plan";

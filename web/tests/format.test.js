@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { parseReply } from "../assets/format.js";
+import { parseReply, parseSpans, pointToButton } from "../assets/format.js";
 
 test("a question card becomes a heading, a line and a list", () => {
   assert.deepEqual(parseReply("### A few questions\n\nPlease answer:\n\n1. Which **region**?\n2. What name?"), [
@@ -24,10 +24,27 @@ test("only Google Cloud console links become links", () => {
   assert.deepEqual(parseReply("[open](javascript:x)")[0].spans, [{ text: "open" }]);
 });
 
+test("an answer points to the yes button, not to typing yes", () => {
+  const reply = "A bucket holds files.\n\nYour plan has not changed. Reply **yes** to build it.";
+  assert.equal(pointToButton(reply, "yes"), "A bucket holds files.\n\nYour plan hasn't changed. Press **See the plan** to build it.");
+  assert.equal(pointToButton(reply, ""), reply);
+  assert.equal(pointToButton("Hi", "yes"), "Hi");
+});
+
 test("tables, code and command blocks are kept", () => {
   assert.deepEqual(parseReply("| Step | Cost |\n| --- | --- |\n| `a` | low |"), [
     { type: "table", rows: [[[{ text: "Step" }], [{ text: "Cost" }]], [[{ text: "a", code: true }], [{ text: "low" }]]] },
   ]);
   assert.deepEqual(parseReply("```\ngcloud x\n```"), [{ type: "code", text: "gcloud x" }]);
   assert.deepEqual(parseReply(null), []);
+});
+
+test("a price link in the cost line can be clicked", () => {
+  const url = "https://cloud.google.com/compute/pricing";
+  assert.deepEqual(parseSpans(`Cost: see [the price](${url}).`), [{ text: "Cost: see " }, { text: "the price", href: url }, { text: "." }]);
+  assert.deepEqual(parseSpans("Turn it on at https://console.cloud.google.com/billing. Then try again."), [
+    { text: "Turn it on at " },
+    { text: "https://console.cloud.google.com/billing", href: "https://console.cloud.google.com/billing" },
+    { text: ". Then try again." },
+  ]);
 });

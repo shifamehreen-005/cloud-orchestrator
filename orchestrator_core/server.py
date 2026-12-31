@@ -400,11 +400,12 @@ class EventHub:
         with self._lock:
             self._history.clear()
 
-    def listen(self) -> asyncio.Queue:
+    def listen(self) -> tuple[asyncio.Queue, list[dict[str, Any]]]:
+        """A queue of new events, and the ones before it. No event is in both."""
         queue: asyncio.Queue = asyncio.Queue()
         with self._lock:
             self._queues.append(queue)
-        return queue
+            return queue, list(self._history)
 
     def unlisten(self, queue: asyncio.Queue) -> None:
         with self._lock:
@@ -650,13 +651,13 @@ def create_app(
 
     @app.get("/events")
     async def events_stream(request: Request) -> StreamingResponse:
-        queue = hub.listen()
+        queue, past = hub.listen()
 
         async def generate() -> AsyncIterator[str]:
             try:
                 hello = {"kind": "info", "agent": "orchestrator", "message": "event stream ready", "ts": time.time()}
                 yield f"event: ready\ndata: {json.dumps(hello)}\n\n"
-                for item in hub.history():
+                for item in past:
                     yield f"data: {json.dumps(item)}\n\n"
                 while True:
                     if await request.is_disconnected():

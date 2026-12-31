@@ -1,8 +1,8 @@
 // Turns the planner's small bit of Markdown into plain data. The page builds
 // elements from it with textContent, so nothing in a reply can run as HTML.
-import { safeConsoleUrl } from "./money.js";
+import { safeGoogleUrl } from "./money.js";
 
-const INLINE = /\*\*([^*]+)\*\*|`([^`]+)`|\[([^\]]+)\]\(([^)\s]+)\)/g;
+const INLINE = /\*\*([^*]+)\*\*|`([^`]+)`|\[([^\]]+)\]\(([^)\s]+)\)|(https:\/\/(?:console\.)?cloud\.google\.com\/[^\s<>()"'`]*[^\s<>()"'`.,;:!?])/g;
 
 export function parseSpans(line) {
   const spans = [];
@@ -11,14 +11,22 @@ export function parseSpans(line) {
     if (m.index > at) spans.push({ text: line.slice(at, m.index) });
     if (m[1]) spans.push({ text: m[1], bold: true });
     else if (m[2]) spans.push({ text: m[2], code: true });
+    else if (m[5]) spans.push({ text: m[5], href: m[5] });
     else {
-      const href = safeConsoleUrl(m[4]);
+      const href = safeGoogleUrl(m[4]);
       spans.push(href ? { text: m[3], href } : { text: m[3] });
     }
     at = m.index + m[0].length;
   }
   if (at < line.length) spans.push({ text: line.slice(at) });
   return spans;
+}
+
+/** The chat says how to type a yes. On this page only the button sends one. */
+export function pointToButton(reply, agreeText) {
+  const parts = String(reply ?? "").split("\n\n");
+  const rest = agreeText ? parts.filter((part) => !part.includes(`**${agreeText}**`)) : parts;
+  return (rest.length < parts.length ? [...rest, "Your plan hasn't changed. Press **See the plan** to build it."] : parts).join("\n\n");
 }
 
 export function parseReply(text) {

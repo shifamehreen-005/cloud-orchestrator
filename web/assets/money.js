@@ -56,23 +56,26 @@ export const NO_BILLING = {
   url: `${CONSOLE}billing`,
 };
 
-export const TICK_TEXT = "I understand this can cost money";
-
 export const cardLine = (wallet) => (wallet > 0 ? "Anything above the free limits goes to your card." : "");
 
 /** The project check stopped because billing is off. */
 export function isBillingBlock(snap, reply) {
-  return String(snap?.guard_status).toUpperCase() === "BLOCK" && /billing is (not enabled|disabled|off)/i.test(reply || "");
+  return String(snap?.guard_status).toUpperCase() === "BLOCK" && /(billing is (not enabled|disabled|off)|facturación está desactivada)/i.test(reply || "");
 }
 
 export function safeConsoleUrl(url) {
   return typeof url === "string" && url.startsWith(CONSOLE) ? url : "";
 }
 
+/** Google's own pages: prices, help and the Google Cloud site. */
+export function safeGoogleUrl(url) {
+  return typeof url === "string" && url.startsWith("https://cloud.google.com/") ? url : safeConsoleUrl(url);
+}
+
 const COST_TEXT = {
-  free: "usually costs nothing for small use",
-  low: "may cost a little with heavy use",
-  paid: "costs money while it exists",
+  free: "usually $0 for a small test",
+  low: "usually $0, more with heavy use",
+  paid: "can cost money even when nobody uses it",
 };
 
 export function costText(piece) {
@@ -81,8 +84,13 @@ export function costText(piece) {
   return COST_TEXT[piece?.cost] || "cost not known, so check Google's pricing";
 }
 
-/** Paid pieces need the tick box. So does a piece whose cost we don't know. */
-export const needsTick = (pieces) => pieces.some((p) => p.cost !== "free" && p.cost !== "low");
+/** Paid pieces need the tick box. So does a piece whose cost we don't know, or that can't be undone. */
+const maySpend = (p) => p.cost !== "free" && p.cost !== "low";
+export const needsTick = (pieces) => pieces.some((p) => maySpend(p) || p.destructive);
+/** What the tick agrees to, piece by piece. */
+export const tickText = (pieces) => ["I agree.",
+  ...pieces.filter(maySpend).map((p) => `${p.label} can cost money.`),
+  ...pieces.filter((p) => p.destructive).map((p) => `${p.why || p.label}${p.name ? ` (${p.name})` : ""}.`)].join(" ");
 export const mayBuild = (pieces, ticked) => pieces.length > 0 && (ticked || !needsTick(pieces));
 
 const MADE = new Set(["created", "exists_owned", "updated"]);

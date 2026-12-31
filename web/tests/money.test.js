@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   BUDGET, MONEY_NOTE, NO_BILLING, WALLETS, afterCleanup, barText, cardLine, costText,
-  isBillingBlock, mayBuild, needsTick, safeConsoleUrl, standingFrom,
+  isBillingBlock, mayBuild, needsTick, safeConsoleUrl, safeGoogleUrl, standingFrom, tickText,
 } from "../assets/money.js";
 
 const LIMITS = "https://cloud.google.com/free/docs/free-cloud-features#free-tier-usage-limits";
@@ -27,6 +27,7 @@ test("the paused-billing message is the owner's text", () => {
   assert.equal(NO_BILLING.text, "Google has paused billing on this project. If your free trial ended, upgrade to a paid account, then try again.");
   assert.equal(NO_BILLING.url, "https://console.cloud.google.com/billing");
   assert.equal(isBillingBlock({ guard_status: "BLOCK" }, "Billing is not enabled on project demo."), true);
+  assert.equal(isBillingBlock({ guard_status: "BLOCK" }, "La facturación está desactivada en el proyecto `demo`."), true);
   assert.equal(isBillingBlock({ guard_status: "BLOCK" }, "No permission to read billing for project demo."), false);
   assert.equal(isBillingBlock({ guard_status: "PASS" }, "Billing is not enabled"), false);
 });
@@ -41,16 +42,30 @@ test("a paid piece, or one with no known cost, needs the tick", () => {
   assert.equal(needsTick([{ cost: "free" }, { cost: "low" }]), false);
   assert.equal(needsTick([{ cost: "free" }, { cost: "paid" }]), true);
   assert.equal(needsTick([{ cost: "" }]), true);
+  assert.equal(needsTick([{ cost: "free", destructive: true }]), true);
   assert.equal(mayBuild([{ cost: "paid" }], false), false);
   assert.equal(mayBuild([{ cost: "paid" }], true), true);
   assert.equal(mayBuild([{ cost: "low" }], false), true);
   assert.equal(mayBuild([], true), false);
 });
 
+test("the tick says what is agreed", () => {
+  assert.equal(tickText([{ cost: "free", label: "Bucket" }, { cost: "paid", label: "Virtual machine" }]), "I agree. Virtual machine can cost money.");
+  assert.equal(
+    tickText([{ cost: "paid", label: "Virtual machine" }, { cost: "free", destructive: true, label: "Bucket", why: "Deletes the empty bucket", name: "demo-old" }]),
+    "I agree. Virtual machine can cost money. Deletes the empty bucket (demo-old).",
+  );
+});
+
 test("cost labels never promise that something is free", () => {
   for (const cost of ["free", "low", "paid", "", "odd"]) assert.doesNotMatch(costText({ cost }), /\bfree\b/i);
   assert.doesNotMatch(costText({ cost: "free", cost_text: "Free" }), /\bfree\b/i);
   assert.equal(costText({ cost: "paid", cost_text: "about $8 a month" }), "about $8 a month");
+});
+
+test("price links go to Google only", () => {
+  assert.equal(safeGoogleUrl("https://cloud.google.com/sql/docs/mysql/pricing"), "https://cloud.google.com/sql/docs/mysql/pricing");
+  for (const bad of ["https://cloud.google.com.evil.com/", "https://cloud.google.com@evil.com/", "http://cloud.google.com/", null]) assert.equal(safeGoogleUrl(bad), "");
 });
 
 test("only Google Cloud console links are used", () => {

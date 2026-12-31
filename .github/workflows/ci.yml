@@ -21,6 +21,11 @@ jobs:
           python -m pip install -e .
       - name: Run tests
         run: python -m pytest -q -n 4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Run website tests
+        run: node --test web/tests/
 
   secrets:
     # Runs on every push and pull request. It does not scan the whole history,

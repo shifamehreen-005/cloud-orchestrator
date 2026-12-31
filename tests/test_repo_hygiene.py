@@ -85,6 +85,7 @@ def test_ci_uses_python_311_and_pytest():
     assert "pip install -r requirements.txt" in workflow
     assert "pip install -e ." in workflow
     assert "python -m pytest -q" in workflow
+    assert "run: node --test web/tests/" in workflow
 
 
 def test_removed_legacy_scripts_are_gone():

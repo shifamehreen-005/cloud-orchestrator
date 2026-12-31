@@ -1,8 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  PLAN_ONLY_NOTE, blockSpots, isYes, planPieces, progressLine, shortName, stepStates, stillWorking, turnOutcome,
+  blockSpots, isYes, planPieces, progressLine, shortName, stepStates, stillWorking, turnOutcome,
 } from "../assets/steps.js";
+import { IDEAS, SAMPLE_COST } from "../assets/sample.js";
 
 const plan = { steps: [
   { id: "s1", action: "storage.create_bucket", params: { bucket: "dorm-photos" } },
@@ -16,6 +17,10 @@ test("pieces come from plan_steps when the server sends them", () => {
   assert.equal(p.label, "Photo shelf");
   assert.equal(p.service, "Cloud Storage");
   assert.equal(p.cost_text, "pennies");
+  assert.equal(p.destructive, false);
+  assert.equal(planPieces(snap({ plan_steps: [{ id: "s1", destructive: true }] }))[0].destructive, true);
+  // The server says no plan is on show, even if an old one is still in the diagram.
+  assert.deepEqual(planPieces(snap({ plan_steps: [] })), []);
 });
 
 test("pieces fall back to the plan, in plain words", () => {
@@ -70,14 +75,22 @@ test("each reply leads to the right step", () => {
   assert.equal(turnOutcome(snap(), [], JSON.stringify(plan)), "chat");
   assert.equal(turnOutcome(snap(), [], ""), "plan");
   assert.equal(turnOutcome({}, plain, ""), "chat");
-  assert.equal(turnOutcome(snap({ awaiting_confirmation: true }), plain, ""), "confirm");
   assert.equal(turnOutcome(snap(), [...plain, { kind: "step_end", ts: 3 }], ""), "built");
 });
 
 test("a bare yes is kept for the button on the plan", () => {
-  for (const text of ["yes", " Yes, build it", "go ahead", "build it now"]) assert.equal(isYes(text), true);
-  for (const text of ["ok make it bigger", "yes, in us-central1", "make it smaller", "yesterday I found a coat", "add an alert"]) assert.equal(isYes(text), false);
-  assert.match(PLAN_ONLY_NOTE, /plan only/i);
+  for (const text of ["yes", " Yes, build it", "go ahead", "build it now", "yes, I accept the cost", "Sí, acepto el costo", "adelante"]) assert.equal(isYes(text), true, text);
+  assert.equal(isYes("yes, I accept the cost and I approve s1", planPieces(snap())), true);
+  assert.equal(isYes("I approve storage.create_bucket", planPieces(snap())), true);
+  for (const text of ["ok make it bigger", "yes, in us-central1", "make it smaller", "yesterday I found a coat", "add an alert", "no", ""]) assert.equal(isYes(text), false);
+});
+
+test("an alert piece never promises an email", () => {
+  const honest = /pass(es)? a message along.* Your app still has to send the email or text\.$/i;
+  assert.match(planPieces(snap())[1].why, honest);
+  for (const p of IDEAS.flatMap((i) => i.pieces).filter((x) => x.action.startsWith("pubsub."))) assert.match(p.why, honest);
+  assert.match(SAMPLE_COST, /usually \$0/);
+  assert.match(SAMPLE_COST, /remove everything so you don't keep paying\.$/);
 });
 
 test("progress is said in plain words, with the right blob", () => {

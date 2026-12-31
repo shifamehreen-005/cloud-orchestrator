@@ -13,8 +13,8 @@ import uvicorn
 from fastapi.testclient import TestClient
 
 from orchestrator_core import runner
-from orchestrator_core.events import emit
-from orchestrator_core.server import EXAMPLE_PROMPTS, REPO_ROOT, AdkChatBackend, create_app
+from orchestrator_core.events import Event, emit
+from orchestrator_core.server import EXAMPLE_PROMPTS, REPO_ROOT, AdkChatBackend, EventHub, create_app
 from orchestrator_core.testing import fake_runner
 
 from cloud_orchestrator.agents.orchestrator.tests.test_conversation_ux import _happy_cloud
@@ -270,6 +270,16 @@ def test_sse_streams_bus_events():
         thread.join(timeout=5)
     assert any("bucket-ready" in line for line in received)
     assert PASSWORD not in "".join(received)
+
+
+def test_a_new_listener_gets_each_event_once():
+    hub = EventHub()
+    hub._on_event(Event("info", "worker", "before"))
+    queue, past = hub.listen()
+    hub._on_event(Event("info", "worker", "after"))
+    assert [item["message"] for item in past] == ["before"]
+    assert queue.empty()  # No loop is running, so "after" was not queued here.
+    assert len(hub.history()) == 2
 
 
 def test_reset_clears_session_and_events():
