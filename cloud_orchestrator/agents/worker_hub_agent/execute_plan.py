@@ -19,7 +19,7 @@ import time
 from collections import Counter, defaultdict, deque
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
-from typing import Any, Mapping, Optional
+from typing import Any, Callable, Mapping, Optional
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 if str(_REPO_ROOT) not in sys.path:
@@ -27,12 +27,12 @@ if str(_REPO_ROOT) not in sys.path:
 
 from pydantic import ValidationError
 
-from orchestrator_core import naming, plan_facts, runner, validate
+from orchestrator_core import naming, plan_facts, runner, secrecy, validate
 from orchestrator_core.events import emit
 from orchestrator_core.messages import already_gone, resource_from_step
 from orchestrator_core.plan import Plan, PlanStep
 from orchestrator_core.registry import Action, RunContext, discover, get
-from orchestrator_core.results import SECRET_KEYS, ActionResult, Status, redact
+from orchestrator_core.results import ActionResult, Status, redact
 
 logger = logging.getLogger("worker_hub.execute_plan")
 
@@ -59,31 +59,6 @@ class ExecutionSummary:
 
 def _env_truthy(name: str) -> bool:
     return os.environ.get(name, "").strip().lower() in _TRUTHY
-
-
-def _collect_secrets(obj: Any, found: list[str] | None = None) -> tuple[str, ...]:
-    if found is None:
-        found = []
-    if isinstance(obj, Mapping):
-        for key, value in obj.items():
-            if str(key).lower() in SECRET_KEYS:
-                if hasattr(value, "get_secret_value"):
-                    secret = value.get_secret_value()
-                else:
-                    secret = value
-                if isinstance(secret, str) and secret:
-                    found.append(secret)
-            else:
-                _collect_secrets(value, found)
-    elif isinstance(obj, (list, tuple)):
-        for item in obj:
-            _collect_secrets(item, found)
-    elif hasattr(obj, "get_secret_value"):
-        secret = obj.get_secret_value()
-        if isinstance(secret, str) and secret:
-            found.append(secret)
-    # Preserve order, drop duplicates.
-    return tuple(dict.fromkeys(found))
 
 
 def _result_dict(result: ActionResult, secrets: tuple[str, ...]) -> dict[str, Any]:
@@ -290,6 +265,32 @@ def _parse_params(action: Action, step: PlanStep):
     return action.params.model_validate(step.params)
 
 
+def _with_secrets(
+    action: Action, step: PlanStep, reveal: Optional[Callable[[dict[str, Any]], dict[str, Any]]]
+) -> tuple[Any, tuple[str, ...], Optional[ActionResult]]:
+    """The step's parameters with the real secrets, those secrets, and a failure if it cannot run."""
+
+    def failed(message: str) -> ActionResult:
+        return ActionResult(step.action, Status.FAILED, message=message)
+
+    try:
+        if reveal is None:
+            raise secrecy.Gone("A password or secret is no longer kept. Type it again.")
+        names = dict.fromkeys(secrecy.placeholders(step.params))
+        hidden = tuple(str(reveal({"secret": "{{" + name + "}}"})["secret"]) for name in names)
+        real = reveal(step.params)
+        params = action.params.model_validate(real)
+    except secrecy.Gone as exc:
+        return None, (), failed(str(exc))
+    except ValidationError as exc:
+        fields = ", ".join(str(error["loc"][0]) for error in exc.errors() if error["loc"])
+        return None, hidden, failed(f"The password or secret does not fit this step ({fields}).")
+    if plan_facts.risks(step.action, real) != plan_facts.risks(step.action, step.params):
+        # The user agreed to a plan that did not show this.
+        return None, hidden, failed("A hidden value changes what this step does. It was not run.")
+    return params, hidden, None
+
+
 def _tell_start(step: PlanStep, secrets: tuple[str, ...]) -> None:
     name = resource_from_step(step.model_dump())
     words = [step.id, step.action, "" if name == step.action else name]
@@ -318,7 +319,7 @@ def _run_handler(action: Action, params: Any, ctx: RunContext, secrets: tuple[st
         outcome = action.handler(params, ctx)
     except Exception as exc:  # noqa: BLE001 - worker must never crash
         message = redact(f"{type(exc).__name__}: {exc}", secrets)
-        logger.exception("handler %s raised", action.name)
+        logger.error("handler %s raised: %s", action.name, message)  # A traceback could hold a secret.
         return ActionResult(action.name, Status.FAILED, message=str(message)[:500])
     if not isinstance(outcome, ActionResult):
         return ActionResult(
@@ -355,9 +356,11 @@ def execute_plan(
     *,
     approved: Optional[list[str]] = None,
     dry_run: Optional[bool] = None,
+    reveal: Optional[Callable[[dict[str, Any]], dict[str, Any]]] = None,
 ) -> dict[str, Any]:
     """Parse, validate, and optionally execute a Plan.
 
+    `reveal` puts the real secrets in place of {{secret_1}}, just before a step runs.
     Returns a redacted summary dict. Never raises to the caller.
     """
     secrets: tuple[str, ...] = ()
@@ -366,7 +369,7 @@ def execute_plan(
     except (ValidationError, ValueError, json.JSONDecodeError, TypeError) as exc:
         return _failed_summary(error=f"invalid plan: {exc}")
 
-    secrets = _collect_secrets(parsed.model_dump())
+    secrets = secrecy.collect(parsed.model_dump())
     plan_hash = parsed.plan_hash()
 
     try:
@@ -551,6 +554,14 @@ def execute_plan(
         executed_any = True
         started = time.time()
         _tell_start(step, secrets)
+        if secrecy.placeholders(step.params):
+            params, hidden, problem = _with_secrets(action, step, reveal)
+            secrets = (*secrets, *hidden)
+            if problem is not None:
+                results.append(problem)
+                by_id_result[step.id] = problem
+                _tell_end(step, problem, secrets, started)
+                continue
         # Handlers know their action, not the step id. The approval counts for this step only.
         approved_here = {step.id, step.action} if _approved_for(step, run_ctx) else set()
         outcome = _run_handler(action, params, replace(run_ctx, approved=frozenset(approved_here)), secrets)

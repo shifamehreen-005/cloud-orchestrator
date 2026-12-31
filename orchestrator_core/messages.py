@@ -16,6 +16,7 @@ from orchestrator_core.costs import cost_line, removes, tier, tier_label
 from orchestrator_core.plain_words import message_note, purpose, type_name
 from orchestrator_core.plan_facts import facts
 from orchestrator_core.results import redact
+from orchestrator_core.secrecy import PLACEHOLDER, for_people
 
 CONSOLE = "https://console.cloud.google.com"
 MAX_QUESTIONS = 3
@@ -225,28 +226,7 @@ def _already_answered(topic: str, conversation: str) -> bool:
     if topic == "prefix":
         return bool(re.search(r"\b(prefix|prefijo)\b", lowered))
     if topic == "password":
-        match = re.search(
-            r"\b(?:password|passwd|secret|contraseña)\b\s*[:=]?\s*(\S+)",
-            lowered,
-        )
-        if not match:
-            return False
-        value = match.group(1).strip(".,;:!?")
-        skip = {
-            "safely",
-            "safe",
-            "please",
-            "in",
-            "for",
-            "the",
-            "a",
-            "store",
-            "hidden",
-            "value",
-        }
-        if value in skip:
-            return False
-        return any(ch.isdigit() for ch in value) or len(value) >= 8
+        return bool(PLACEHOLDER.search(text)) or redact(text) != text
     if topic == "project":
         return bool(re.search(r"\bproject\s+[a-z][a-z0-9-]{4,28}[a-z0-9]\b", lowered))
     return False
@@ -265,7 +245,7 @@ def select_questions(
         if not question or question in seen:
             continue
         topic = _topic_of(question)
-        corrects = re.search(r"\bnot valid\b|\bno es válid", question)
+        corrects = re.search(r"\bnot valid\b|\bno es válid|\bno longer have\b|\bya no tengo\b", question)
         if topic and topic != "approval" and not corrects and _already_answered(topic, conversation):
             continue
         seen.add(question)
@@ -660,8 +640,7 @@ def error_card(
 
 def sanitize_user_text(text: str, secrets: Iterable[str] = ()) -> str:
     """Redact secrets. Leave Markdown intact."""
-    cleaned = str(redact(text or "", tuple(s for s in secrets if s)))
-    return cleaned
+    return str(for_people(text or "", secrets))
 
 
 def looks_internal(text: str) -> bool:

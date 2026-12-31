@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from orchestrator_core import secrecy
 from orchestrator_core.registry import discover
 from orchestrator_core.testing import fake_runner
 
@@ -250,7 +251,9 @@ def test_dorm_request_end_to_end_offline(monkeypatch):
         outputs.append(json.dumps(report, default=str))
         assert str(report.get("status") or "").upper() != "BLOCK", report
 
-        summary = execute_plan(state[sess.PLANNED_PLAN])
+        summary = execute_plan(
+            state[sess.PLANNED_PLAN], reveal=lambda params: secrecy.fill(state[sess.SECRET_HOLDER], params)
+        )
         reply = format_worker_reply(summary)
         outputs.extend([json.dumps(summary, default=str), reply])
 

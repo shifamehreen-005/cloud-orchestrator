@@ -10,6 +10,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 from typing import Any, Callable, Optional
 
+from orchestrator_core import secrecy
 from orchestrator_core.events import emit
 from orchestrator_core.messages import (
     check_it_card,
@@ -23,12 +24,12 @@ from orchestrator_core.messages import (
     select_questions,
 )
 from orchestrator_core.plan import Plan
-from orchestrator_core.results import SECRET_KEYS, redact
+from orchestrator_core.results import redact
 
 from cloud_orchestrator.agents import consent
 from cloud_orchestrator.agents.orchestrator.blocked import blocked_words, warning_words
 from cloud_orchestrator.agents.planner_agent import session as sess
-from cloud_orchestrator.agents.planner_agent.planner import detect_language, plan_turn
+from cloud_orchestrator.agents.planner_agent.planner import detect_language, mask, plan_turn
 
 CompleteFn = Callable[[str], str]
 
@@ -57,36 +58,9 @@ def _language(state: Any, user_text: str = "") -> str:
 
 
 def _secrets_from_state(state: Any) -> tuple[str, ...]:
-    found: list[str] = []
-    blob = conversation_blob(state)
+    """Secrets to hide in the reply: the kept ones, and any the model wrote into the plan."""
     plan = _get(state, sess.CURRENT_PLAN) or _get(state, sess.PLANNED_PLAN) or {}
-    if isinstance(plan, dict):
-        for step in plan.get("steps") or []:
-            params = (step or {}).get("params") or {}
-            for key, value in params.items():
-                lowered = str(key).lower()
-                if lowered.endswith(("_id", "_name")):
-                    continue  # secret_id is the secret's name, which the user should see.
-                if lowered in SECRET_KEYS or any(token in lowered for token in ("password", "secret", "token", "api_key")):
-                    if isinstance(value, str) and value:
-                        found.append(value)
-    # Values the user typed after a password label.
-    import re
-
-    for match in re.finditer(
-        r"(?:password|passwd|secret|contraseña)\s*[:=]?\s*(\S+)",
-        blob,
-        flags=re.I,
-    ):
-        value = match.group(1).strip(".,;")
-        if value and value.lower() not in {"safely", "safe"}:
-            found.append(value)
-    uniq: list[str] = []
-    for item in found:
-        if item and item not in uniq and item != "***":
-            uniq.append(item)
-    uniq.sort(key=len, reverse=True)
-    return tuple(uniq)
+    return (*secrecy.kept(str(_get(state, sess.SECRET_HOLDER) or "")), *secrecy.collect(plan))
 
 
 def _user_text(state: Any, latest: str = "") -> str:
@@ -300,6 +274,7 @@ def run_turn(
     """Plan one turn offline, optionally check and build, then speak once."""
     if state is None:
         state = {}
+    user_text = mask(user_text, state)
     language = detect_language(
         " ".join([user_text, str(state.get(sess.ORIGINAL_USER_REQUEST) or "")])
     )

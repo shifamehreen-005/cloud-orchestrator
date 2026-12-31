@@ -13,7 +13,9 @@ from google.adk.tools.tool_context import ToolContext
 
 from cloud_orchestrator.agents.consent import AGREED, may_build
 from cloud_orchestrator.agents.direct_tool import always_call
+from cloud_orchestrator.agents.planner_agent.session import SECRET_HOLDER
 from cloud_orchestrator.models import resolve_model
+from orchestrator_core import secrecy
 from orchestrator_core.devlog import attach
 
 from .execute_plan import execute_plan, format_worker_reply
@@ -52,7 +54,12 @@ def execute_session_plan(tool_context: Optional[ToolContext] = None) -> dict[str
         return _refused("This plan has no yes from the user, or the guard has not cleared it.")
     state[AGREED] = ""  # One yes, one run.
     plan = state.get("planned_plan")
-    summary = dict(execute_plan(plan, approved=list(plan.get("approved") or [])))
+    holder = str(state.get(SECRET_HOLDER) or "")
+    summary = dict(
+        execute_plan(plan, approved=list(plan.get("approved") or []), reveal=lambda params: secrecy.fill(holder, params))
+    )
+    if not summary.get("dry_run"):
+        secrecy.forget(holder, secrecy.placeholders(plan))
     summary["reply"] = format_worker_reply(summary)
     state["worker_results"] = list(summary.get("results") or [])
     state["worker_summary"] = summary

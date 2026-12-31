@@ -10,4 +10,7 @@ try:
 except ImportError:  # pragma: no cover
     from guard import guard_agent
 
+from cloud_orchestrator.adk_runtime import web_app
+
 root_agent = guard_agent
+app = web_app(root_agent, "guard_agent")

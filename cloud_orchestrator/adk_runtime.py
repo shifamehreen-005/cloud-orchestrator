@@ -4,6 +4,49 @@ from __future__ import annotations
 
 from typing import Any, Iterable
 
+from google.adk.plugins.base_plugin import BasePlugin
+
+from orchestrator_core import secrecy
+
+
+def holder_key(app_name: str, user_id: str, session_id: str) -> str:
+    """Which secrets belong to a session. See orchestrator_core/secrecy.py."""
+    return f"{app_name}/{user_id}/{session_id}"
+
+
+def session_holder(session: Any) -> str:
+    return holder_key(session.app_name, session.user_id, session.id)
+
+
+class KeepSecretsOut(BasePlugin):
+    """Masks what the user typed before ADK saves it or shows it to any agent."""
+
+    def __init__(self) -> None:
+        super().__init__(name="keep_secrets_out")
+        self._sessions: set[str] = set()
+
+    async def on_user_message_callback(self, *, invocation_context: Any, user_message: Any) -> Any:
+        session = invocation_context.session
+        holder = session_holder(session)
+        self._sessions.add(holder)
+        asked, seen = secrecy.asked_for(session.state), str(dict(session.state))
+        message = user_message.model_copy(deep=True)
+        for part in message.parts or []:
+            if part.text:
+                part.text = secrecy.take(holder, part.text, asked=asked, seen=seen)
+        return message
+
+    async def close(self) -> None:
+        for holder in self._sessions:
+            secrecy.forget(holder)
+
+
+def web_app(root: Any, name: str):
+    """What `adk web` loads: the agent, with secrets kept out of its sessions."""
+    from google.adk.apps import App
+
+    return App(name=name, root_agent=root, plugins=[KeepSecretsOut()])
+
 
 def make_runner(root: Any, app_name: str):
     """Build an InMemoryRunner for a BaseAgent or a Workflow node."""
@@ -13,6 +56,7 @@ def make_runner(root: Any, app_name: str):
     app = App(
         name=app_name,
         root_agent=root,
+        plugins=[KeepSecretsOut()],
         resumability_config=ResumabilityConfig(is_resumable=True),
     )
     return InMemoryRunner(app=app)

@@ -4,6 +4,8 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any
 
+from orchestrator_core.secrecy import HIDDEN as REDACTED, clean as redact  # noqa: F401 - used by every service
+
 
 class Status(str, Enum):
     CREATED = "created"
@@ -18,10 +20,6 @@ class Status(str, Enum):
 
 FAIL_STATUSES = {Status.FAILED, Status.NOT_SUPPORTED, Status.NEEDS_APPROVAL}
 
-SECRET_KEYS = {"value", "password", "secret", "secret_value", "api_key", "token", "root_password"}
-
-REDACTED = "***"
-
 
 @dataclass
 class ActionResult:
@@ -34,22 +32,3 @@ class ActionResult:
     @property
     def ok(self) -> bool:
         return self.status not in FAIL_STATUSES
-
-
-def redact(obj: Any, secrets: tuple[str, ...] = ()) -> Any:
-    """Return a copy with secret-looking keys and any known secret strings replaced by ***."""
-    if isinstance(obj, dict):
-        return {
-            k: (REDACTED if str(k).lower() in SECRET_KEYS else redact(v, secrets))
-            for k, v in obj.items()
-        }
-    if isinstance(obj, (list, tuple)):
-        return type(obj)(redact(v, secrets) for v in obj)
-    if isinstance(obj, str):
-        for s in secrets:
-            if s:
-                obj = obj.replace(s, REDACTED)
-        return obj
-    if hasattr(obj, "get_secret_value"):
-        return REDACTED
-    return obj

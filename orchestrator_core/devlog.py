@@ -10,15 +10,13 @@ from __future__ import annotations
 import json
 import logging
 import os
-import re
 import sys
 import threading
 import time
 from datetime import datetime
 from typing import Any, Callable, Iterable, Optional, TextIO
 
-from orchestrator_core import events
-from orchestrator_core.results import REDACTED, SECRET_KEYS, redact
+from orchestrator_core import events, secrecy
 
 logger = logging.getLogger("orchestrator_core.devlog")
 
@@ -58,13 +56,6 @@ KIND_LEVEL = {
 WARN_STATUSES = {"warn", "warning", "unknown", "needs_approval"}
 FAIL_STATUSES = {"failed", "fail", "error", "block", "not_supported"}
 OK_STATUSES = {"created", "exists_owned", "updated", "deleted", "ok", "pass", "passed"}
-
-_ASSIGN_SECRET = re.compile(
-    r"(?i)\b("
-    + "|".join(re.escape(k) for k in sorted(SECRET_KEYS | {"passwd", "pwd"}))
-    + r")\b(\s*[:=]\s*)([^\s\"',}]+)"
-)
-_BEARER = re.compile(r"(?i)\b(bearer\s+)(\S+)")
 
 _PLAIN_MARK = {
     "phase": "*",
@@ -133,51 +124,9 @@ def agent_emoji(name: str) -> str:
     return events.AGENTS.get(canonical_agent(name), "•")
 
 
-def _collect_secret_values(obj: Any, found: list[str]) -> None:
-    if isinstance(obj, dict):
-        for key, value in obj.items():
-            if str(key).lower() in SECRET_KEYS:
-                if hasattr(value, "get_secret_value"):
-                    secret = value.get_secret_value()
-                else:
-                    secret = value
-                if isinstance(secret, str) and secret and secret != REDACTED:
-                    found.append(secret)
-            else:
-                _collect_secret_values(value, found)
-    elif isinstance(obj, (list, tuple)):
-        for item in obj:
-            _collect_secret_values(item, found)
-    elif hasattr(obj, "get_secret_value"):
-        secret = obj.get_secret_value()
-        if isinstance(secret, str) and secret:
-            found.append(secret)
-
-
 def scrub(obj: Any, extra_secrets: Iterable[str] = ()) -> Any:
-    """Redact secret keys, SecretStr values, assignment patterns, and known secrets."""
-    found: list[str] = [s for s in extra_secrets if s]
-    _collect_secret_values(obj, found)
-    cleaned = redact(obj, tuple(found))
-    return _scrub_strings(cleaned, tuple(found))
-
-
-def _scrub_strings(obj: Any, secrets: tuple[str, ...]) -> Any:
-    if isinstance(obj, dict):
-        return {k: _scrub_strings(v, secrets) for k, v in obj.items()}
-    if isinstance(obj, (list, tuple)):
-        return type(obj)(_scrub_strings(v, secrets) for v in obj)
-    if isinstance(obj, str):
-        text = obj
-        for secret in secrets:
-            if secret:
-                text = text.replace(secret, REDACTED)
-        text = _ASSIGN_SECRET.sub(lambda m: f"{m.group(1)}{m.group(2)}{REDACTED}", text)
-        text = _BEARER.sub(lambda m: f"{m.group(1)}{REDACTED}", text)
-        return text
-    if hasattr(obj, "get_secret_value"):
-        return REDACTED
-    return obj
+    """Hide every secret in `obj`, also where its value is repeated elsewhere in it."""
+    return secrecy.for_people(obj, (*extra_secrets, *secrecy.collect(obj)))
 
 
 def _safe_event_dict(event: events.Event) -> dict[str, Any]:

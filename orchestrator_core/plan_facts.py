@@ -11,11 +11,10 @@ import json
 import re
 from typing import Any, Mapping
 
-from orchestrator_core import naming
+from orchestrator_core import naming, secrecy
 from orchestrator_core.registry import get
-from orchestrator_core.results import SECRET_KEYS, redact
 
-PLACES = frozenset({"location", "region", "zone", "location_id", "cloud_run_region", "dest_location"})
+PLACES = frozenset({"location", "region", "location_id", "cloud_run_region", "dest_location"})
 HARMLESS = frozenset({"description", "use_partitioned_tables"})
 # The step's own name can also be under these keys. It is in the plan's Name column.
 _OWN_NAME = frozenset({"display_name", "pipeline", "endpoint"})
@@ -52,7 +51,7 @@ _SPANISH = {
     "source_ranges": "Direcciones permitidas", "status": "Estado", "subnet": "Sección", "subscription": "Suscripción", "subnet_mode": "Tipo de red",
     "tag": "Etiqueta", "target": "Etapa", "target_tags": "Máquinas con la etiqueta", "temp_location": "Carpeta temporal",
     "template": "Plantilla", "threshold_value": "Avisa desde", "to_target": "Etapa", "topic": "Tema", "type": "Tipo", "uri": "Archivo",
-    "username": "Usuario", "value": "Valor", "values_yaml": "Ajustes", "version": "Versión",
+    "username": "Usuario", "value": "Valor", "values_yaml": "Ajustes", "version": "Versión", "zone": "Zona",
 }
 _ENGLISH = {
     "allow": "Open ports", "auto_ack": "Removes messages once read", "env": "Settings your app reads",
@@ -77,7 +76,7 @@ def facts(action: str, params: Mapping[str, Any] | None, language: str = "en", s
 
 
 def risks(action: str, params: Mapping[str, Any] | None, language: str = "en") -> list[str]:
-    """The sentences that need their own approval: project roles, public access, auto-delete, open addresses."""
+    """The sentences that need their own approval: project roles, access for many, auto-delete, open addresses."""
     return [text for text, risky in _sentences(action, params, language, "") if risky]
 
 
@@ -179,13 +178,22 @@ def _grant(action: str, left: dict[str, Any], language: str) -> tuple[str, bool]
     elif role == "roles/editor":
         text += _t(language, " That role can change or delete almost everything.",
                    " Ese rol puede cambiar o borrar casi todo.")
-    return text, whole or member.lower() in _EVERYONE
+    return text, whole or _is_many(member)
+
+
+def _parts(member: str) -> list[str]:
+    return [part.strip() for part in member.lower().split(":")]
+
+
+def _is_many(member: str) -> bool:
+    """Everyone, a whole domain or a group, however it was written."""
+    return bool(_EVERYONE & set(_parts(member))) or _parts(member)[0] in {"group", "domain"}
 
 
 def _who(member: str, language: str) -> str:
-    if member.lower() == "allusers":
+    if "allusers" in _parts(member):
         return _t(language, "anyone on the internet", "cualquiera en internet")
-    if member.lower() == "allauthenticatedusers":
+    if "allauthenticatedusers" in _parts(member):
         return _t(language, "anyone with a Google account", "cualquiera con una cuenta de Google")
     kind, _, address = member.partition(":")
     address = f"`{_clean(address or member)}`"
@@ -250,25 +258,21 @@ def _label(key: str, language: str) -> str:
     return known or plain[:1].upper() + plain[1:]
 
 
-def _is_secret(key: str) -> bool:
-    key = key.lower()
-    return not key.endswith(("_id", "_name")) and (
-        key in SECRET_KEYS or any(word in key for word in ("password", "secret", "token", "api_key"))
-    )
-
-
 def _value(key: str, value: Any, language: str) -> str:
     hidden = _t(language, "not shown here", "no se muestra aquí")
-    if _is_secret(key) or hasattr(value, "get_secret_value"):
+    if secrecy.is_secret_name(key) or hasattr(value, "get_secret_value"):
         return hidden
     if key in _SETTINGS and isinstance(value, dict):
         return f"{_ticks(list(value))} ({_t(language, 'values', 'valores')} {hidden})"
     if isinstance(value, bool):
         return _t(language, "yes", "sí") if value else "no"
+    value = secrecy.show(value)
+    if value is None:
+        return hidden
     if isinstance(value, (list, tuple)) and all(isinstance(v, (str, int, float)) for v in value):
         return _ticks([str(v) for v in value])
     if isinstance(value, (dict, list, tuple)):
-        value = json.dumps(redact(value), ensure_ascii=False, default=str)
+        value = json.dumps(value, ensure_ascii=False, default=str)
     text = _clean(value)
     if len(text) > _MAX_VALUE:
         more = len(text) - _MAX_VALUE

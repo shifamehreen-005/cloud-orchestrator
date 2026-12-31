@@ -578,6 +578,22 @@ def fill_defaults(plan: Plan) -> None:
             step.params["zone"] = default_location(plan, "zone")
 
 
+def keys_go_elsewhere(language: str) -> str:
+    return _t(
+        language,
+        "Keys go on the Connect step, not in the chat. I did not keep the one you pasted.",
+        "Las claves van en el paso Connect, no en el chat. No guardé la que pegaste.",
+    )
+
+
+def type_it_again(language: str) -> str:
+    return _t(
+        language,
+        "I no longer have the password or secret you typed. Please type it again.",
+        "Ya no tengo la contraseña o el secreto que escribiste. Escríbelo de nuevo, por favor.",
+    )
+
+
 def who_gets_access(language: str) -> str:
     return _t(
         language,

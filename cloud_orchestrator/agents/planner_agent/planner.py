@@ -6,18 +6,20 @@ import json
 import logging
 import os
 import re
+import uuid
 from dataclasses import dataclass, field
 from typing import Any, Callable, Optional
 
-from orchestrator_core import busy, naming
+from orchestrator_core import busy, naming, secrecy
 from orchestrator_core.plain_words import clean_why
 from orchestrator_core.plan import Plan, PlanStep
 from orchestrator_core.registry import Maturity, get
-from orchestrator_core.results import SECRET_KEYS, redact
+from orchestrator_core.results import redact
 from orchestrator_core.validate import ValidationError, check
 
 from cloud_orchestrator.agents import consent
 
+from .access import member_to_use
 from .diagram import diagram_payload
 from .menu import load_registry, menu_json, service_of, user_named_service
 from . import replies
@@ -27,7 +29,6 @@ logger = logging.getLogger("cloud_orchestrator.planner")
 
 CompleteFn = Callable[[str], str]
 
-_SECRET_PARAM_NAMES = set(SECRET_KEYS) | {"data", "passwd", "pwd", "secret_data"}
 _REGIONAL_PARAM_NAMES = {"location", "region", "zone", "location_id"}
 _NAME_PARAM_KINDS = {
     "bucket": "bucket",
@@ -127,13 +128,7 @@ class PlannerResult:
                 }
                 for s in self.plan.steps
             ]
-            hidden = tuple(
-                value
-                for s in self.plan.steps
-                for key, value in s.params.items()
-                if _is_secret_param(str(key)) and isinstance(value, str) and value
-            )
-            payload = redact(payload, hidden)
+            payload = redact(payload, secrecy.collect(payload["plan"]))
         return payload
 
 
@@ -267,45 +262,40 @@ def merge_user_context(prompt: str, state: Any) -> str:
 
 
 def _known_secrets(state: Any, plan_like: Any = None) -> tuple[str, ...]:
-    found: list[str] = []
-    blobs = [_conversation_text(state)]
-    if isinstance(plan_like, dict):
-        blobs.append(json.dumps(plan_like, default=str))
-    elif isinstance(plan_like, Plan):
-        blobs.append(plan_like.model_dump_json())
-    text = "\n".join(blobs)
-    # Collect values the user typed after password/secret labels.
-    for match in re.finditer(
-        r"(?:password|passwd|secret|contraseña)\s*[:=]?\s*(\S+)",
-        text,
-        flags=re.I,
-    ):
-        found.append(match.group(1).strip(".,;"))
-    if isinstance(plan_like, Plan):
-        for step in plan_like.steps:
-            for key, value in (step.params or {}).items():
-                if _is_secret_param(key) and isinstance(value, str) and value:
-                    found.append(value)
-    elif isinstance(plan_like, dict):
-        for step in plan_like.get("steps") or []:
-            params = (step or {}).get("params") or {}
-            for key, value in params.items():
-                if _is_secret_param(str(key)) and isinstance(value, str) and value:
-                    found.append(value)
-    # Unique, longest first so replacements do not leave fragments.
-    uniq = []
-    for item in found:
-        if item and item not in uniq and item != "***":
-            uniq.append(item)
-    uniq.sort(key=len, reverse=True)
-    return tuple(uniq)
+    """The secrets kept for this session, and any the model wrote into a plan."""
+    plan = plan_like.model_dump() if isinstance(plan_like, Plan) else plan_like
+    return (*secrecy.kept(str(_state_get(state, sess.SECRET_HOLDER) or "")), *secrecy.collect(plan))
 
 
-def _is_secret_param(name: str) -> bool:
-    lowered = (name or "").lower()
-    if lowered.endswith(("_id", "_name")):
-        return False  # secret_id names a secret; it is not the secret.
-    return lowered in _SECRET_PARAM_NAMES or "password" in lowered or "secret" in lowered
+def _holder(state: Any) -> str:
+    """The key of this session's secrets. The ADK tool sets it; offline turns make one."""
+    holder = str(_state_get(state, sess.SECRET_HOLDER) or "")
+    if not holder:
+        holder = uuid.uuid4().hex
+        _state_set(state, sess.SECRET_HOLDER, holder)
+    return holder
+
+
+def mask(prompt: str, state: Any) -> str:
+    """The message with placeholders for its secrets. Safe to do twice."""
+    seen = _conversation_text(state) + json.dumps(_state_get(state, sess.CURRENT_PLAN), default=str)
+    return secrecy.take(_holder(state), prompt or "", asked=secrecy.asked_for(state), seen=seen)
+
+
+def _drop_wiped(state: Any) -> None:
+    """A placeholder whose value was wiped must not look like an answer any more."""
+
+    def without(text: Any) -> str:
+        text = str(text)
+        for name in secrecy.gone(_holder(state), text):
+            text = re.sub(r"\{\{\s*" + name + r"\s*\}\}", "not kept any more", text)
+        return text
+
+    if original := _state_get(state, sess.ORIGINAL_USER_REQUEST):
+        _state_set(state, sess.ORIGINAL_USER_REQUEST, without(original))
+    for key in (sess.CONVERSATION, sess.USER_ANSWERS):
+        if items := _state_get(state, key):
+            _state_set(state, key, [without(item) for item in items])
 
 
 def parse_model_json(raw: str) -> dict[str, Any]:
@@ -385,6 +375,7 @@ Rules:
 - Ask only for what THIS request needs. Do not add Firestore unless the user asked for a database, records, or documents.
 - Pub/Sub is global. Do not ask for a region when the plan is only Pub/Sub topics or subscriptions.
 - Never invent a password or secret. If a secret is needed and the user did not give one, ask.
+- {{{{secret_1}}}} stands for a secret the user typed. Copy it exactly, braces too, to where that secret belongs. Never use it for anything else, and never ask what it is.
 - Follow-ups must return the FULL updated plan, not only the new step.
 - If the environment project is "{env_project or "unset"}" and the user did not name another project, use the environment project.
 - Refuse requests to create a huge number of resources (for example 1000 buckets). Ask the user to pick a small number.
@@ -572,12 +563,7 @@ def _number_steps(plan: Plan) -> dict[str, str]:
     return new
 
 
-def _typed(address: str, conversation: str) -> bool:
-    """True when the user wrote this whole address, not just a longer one that contains it."""
-    return bool(re.search(rf"(?<![\w.+@-]){re.escape(address)}(?![\w@-]|\.\w)", conversation or "", re.I))
-
-
-def _check_access(plan: Plan, conversation: str) -> None:
+def _check_access(plan: Plan, messages: list[str]) -> None:
     """Access goes to an address the user typed, or to the app account this plan makes.
 
     Anything else came from the model, so it is removed and the user is asked.
@@ -595,8 +581,8 @@ def _check_access(plan: Plan, conversation: str) -> None:
         account = naming.apply_prefix(account, "account_id", naming.env_prefix())
         if kind == "serviceAccount" and domain == f"{plan.project}.iam.gserviceaccount.com" and account in own:
             step.params["member"] = f"serviceAccount:{own[account]}"
-        elif not address or not _typed(address, conversation):
-            step.params["member"] = ""
+        else:
+            step.params["member"] = member_to_use(step.params["member"], messages)
 
 
 def _secret_mentioned(value: str, conversation: str) -> bool:
@@ -639,7 +625,9 @@ def _collect_questions(
     plan: Plan,
     conversation: str,
     language: str,
+    missing: bool = False,
 ) -> list[str]:
+    """`missing`: a secret in this plan is not kept any more."""
     questions: list[str] = []
     if not plan.project:
         questions.append(
@@ -661,13 +649,15 @@ def _collect_questions(
                 )
             )
 
+    if missing:
+        questions.append(replies.type_it_again(language))
     for step in plan.steps:
         for req in _required_params(step.action):
             value = (step.params or {}).get(req)
             empty = value is None or value == "" or value == []
             if not empty:
                 continue
-            if _is_secret_param(req):
+            if secrecy.is_secret_name(req):
                 questions.append(
                     _t(
                         language,
@@ -686,7 +676,7 @@ def _collect_questions(
         ):
             secret_val = ""
             for key, value in (step.params or {}).items():
-                if _is_secret_param(str(key)):
+                if secrecy.is_secret_name(key):
                     secret_val = str(value or "")
             if not secret_val:
                 questions.append(
@@ -696,7 +686,7 @@ def _collect_questions(
                         "¿Qué contraseña o secreto debo guardar? No inventaré uno.",
                     )
                 )
-            elif not _secret_mentioned(secret_val, conversation):
+            elif not secrecy.PLACEHOLDER.search(secret_val) and not _secret_mentioned(secret_val, conversation):
                 questions.append(
                     _t(
                         language,
@@ -706,7 +696,7 @@ def _collect_questions(
                 )
                 # Drop the invented value.
                 for key in list(step.params):
-                    if _is_secret_param(str(key)):
+                    if secrecy.is_secret_name(key):
                         step.params[key] = ""
         for problem in _validate_step_names(step):
             questions.append(problem)
@@ -997,7 +987,12 @@ def _consent_turn(state: Any, decision: consent.Decision, language: str) -> Plan
         agree = consent.how_to_agree(plan.steps, language)
         return _say(state, _t(language, "Nothing was built yet. ", "Todavía no se construyó nada. ") + agree, language)
     _state_set(state, consent.WAITING, None)
+    if decision.kind == consent.BUILD and secrecy.gone(_holder(state), [s.params for s in plan.steps]):
+        again = replies.type_it_again(language)
+        _write_clarification(state, [again], language, again)
+        return PlannerResult(reply=again, questions=[again], needs_clarification=True, language=language)
     if decision.kind == consent.CANCEL:
+        secrecy.forget(_holder(state))
         for key in (sess.CURRENT_PLAN, sess.PLANNED_PLAN):
             _state_set(state, key, None)
         for key in (sess.PLAN_HASH, sess.ORIGINAL_USER_REQUEST):
@@ -1069,6 +1064,13 @@ def plan_turn(
 ) -> PlannerResult:
     """Handle one user message. `complete_fn` is required in tests (scripted replies)."""
     load_registry()
+    state = {} if state is None else state
+    prompt = mask(prompt, state)
+    if secrecy.GOOGLE_KEY in prompt:
+        stored = str(_state_get(state, sess.REPLY_LANGUAGE) or "en")
+        language = "es" if "es" in (stored, detect_language(prompt)) else "en"
+        return _say(state, replies.keys_go_elsewhere(language), language)
+    _drop_wiped(state)
     decision = consent.decide(prompt, state)
     _start_turn(state)
     if decision.kind != consent.ASK_MODEL:
@@ -1123,7 +1125,8 @@ def _model_turn(prompt: str, state: Any, complete_fn: Optional[CompleteFn]) -> P
 
     def _once(extra: str = "") -> tuple[dict[str, Any], str]:
         raw = _ask(completer, user_block + extra, secrets)
-        return parse_model_json(raw), raw
+        # The model saw placeholders only. This makes sure no real value gets past here.
+        return secrecy.put_back(_holder(state), parse_model_json(raw)), raw
 
     def truth(spoken: str) -> str:
         return _truth(state, spoken)
@@ -1234,7 +1237,7 @@ def _model_turn(prompt: str, state: Any, complete_fn: Optional[CompleteFn]) -> P
     region_question = replies.settle_region(
         plan, any(_step_needs_region(s) for s in plan.steps), latest, conversation, language
     )
-    _check_access(plan, conversation)
+    _check_access(plan, [*conversation.split("\n"), latest])  # The latest message has the last word.
     whys = _step_whys(parsed, plan, conversation, secrets)
     numbers = _number_steps(plan)  # Again, because some steps were left out or added.
     _state_set(state, sess.STEP_WHYS, {numbers[old]: why for old, why in whys.items()})
@@ -1250,7 +1253,8 @@ def _model_turn(prompt: str, state: Any, complete_fn: Optional[CompleteFn]) -> P
         )
 
     questions = list(model_questions) + ([region_question] if region_question else [])
-    questions.extend(_collect_questions(plan, conversation, language))
+    missing = bool(secrecy.gone(_holder(state), [s.params for s in plan.steps]))
+    questions.extend(_collect_questions(plan, conversation, language, missing))
     # Unique
     seen = set()
     uniq_q = []

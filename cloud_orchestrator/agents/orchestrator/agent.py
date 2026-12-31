@@ -14,6 +14,7 @@ if str(_REPO_ROOT) not in sys.path:
 from google.adk import Event, Workflow
 from google.adk.agents.context import Context
 
+from cloud_orchestrator.adk_runtime import web_app
 from cloud_orchestrator.agents.orchestrator.conversation import (
     emit_phase,
     reply_from_state,
@@ -193,3 +194,4 @@ def attach_workflow(workflow: Workflow) -> Workflow:
 
 
 root_agent = attach_workflow(build_workflow())
+app = web_app(root_agent, "orchestrator")

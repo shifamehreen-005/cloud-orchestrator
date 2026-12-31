@@ -6,7 +6,7 @@ Start with:
 
 The process wraps the ADK InMemoryRunner and streams the frozen event
 bus over Server-Sent Events. Tests inject a fake chat backend. No secrets
-leave this module: replies, snapshots, events, and logs go through redact.
+leave this module: replies, snapshots, events, and logs go through secrecy.
 """
 
 from __future__ import annotations
@@ -31,9 +31,9 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Stre
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from orchestrator_core import secrecy
 from orchestrator_core.events import Event, subscribe
 from orchestrator_core.registry import discover, get
-from orchestrator_core.results import SECRET_KEYS, redact
 
 logger = logging.getLogger("orchestrator_core.server")
 
@@ -58,6 +58,7 @@ USER_ID = "local-user"
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8080
 EVENT_HISTORY = 500
+SHOWN = "shown-messages"  # Holds nothing: wiped as soon as the message is masked.
 CONSOLE = "https://console.cloud.google.com"
 
 EXAMPLE_PROMPTS = (
@@ -144,30 +145,8 @@ class ChatBackend(Protocol):
     async def state(self) -> dict[str, Any]: ...
 
 
-def collect_secrets(obj: Any, found: Optional[list[str]] = None) -> tuple[str, ...]:
-    """Pull secret-looking values out of nested data so replies can be scrubbed."""
-    if found is None:
-        found = []
-    if isinstance(obj, Mapping):
-        for key, value in obj.items():
-            if str(key).lower() in SECRET_KEYS:
-                secret = value.get_secret_value() if hasattr(value, "get_secret_value") else value
-                if isinstance(secret, str) and secret and secret not in found:
-                    found.append(secret)
-            else:
-                collect_secrets(value, found)
-    elif isinstance(obj, (list, tuple)):
-        for item in obj:
-            collect_secrets(item, found)
-    elif hasattr(obj, "get_secret_value"):
-        secret = obj.get_secret_value()
-        if isinstance(secret, str) and secret and secret not in found:
-            found.append(secret)
-    return tuple(found)
-
-
 def scrub(obj: Any, secrets: tuple[str, ...] = ()) -> Any:
-    return redact(obj, secrets)
+    return secrecy.for_people(obj, secrets)
 
 
 def _plan_dict(state: Mapping[str, Any]) -> dict[str, Any]:
@@ -232,7 +211,7 @@ def resource_cards(state: Mapping[str, Any], history: list[dict[str, Any]]) -> l
     """Build result cards from worker session state and step_end events."""
     project = _project_of(state)
     region = _region_of(state)
-    secrets = collect_secrets(state)
+    secrets = secrecy.collect(state)
     cards: list[dict[str, Any]] = []
     seen: set[tuple[str, str]] = set()
 
@@ -305,7 +284,7 @@ def load_dag_module() -> Any:
 
 
 def diagram_payload(state: Mapping[str, Any], history: list[dict[str, Any]]) -> dict[str, Any]:
-    secrets = collect_secrets(state)
+    secrets = secrecy.collect(state)
     mermaid = str(state.get("diagram_mermaid") or "")
     plan = _plan_dict(state)
     statuses: dict[str, str] = {}
@@ -457,8 +436,17 @@ class AdkChatBackend:
 
     async def reset(self) -> None:
         self._ensure_runner()
+        self._forget_secrets()
         self._session_id = ""
         await self._create_session()
+
+    async def close(self) -> None:
+        self._forget_secrets()
+
+    def _forget_secrets(self) -> None:
+        from cloud_orchestrator.adk_runtime import holder_key
+
+        secrecy.forget(holder_key(self._app_name, USER_ID, self._session_id))
 
     async def _create_session(self) -> None:
         assert self._runner is not None
@@ -513,7 +501,7 @@ def build_snapshot(
 ) -> dict[str, Any]:
     from cloud_orchestrator.agents.orchestrator.plan_view import plan_view
 
-    secrets = collect_secrets(state)
+    secrets = secrecy.collect(state)
     history = hub.history()
     prefix = _prefix_of(state)
     safe_messages = [
@@ -580,6 +568,8 @@ def create_app(
             logger.info("chat backend start deferred: %s", type(exc).__name__)
         yield
         hub.stop()
+        if close := getattr(chat, "close", None):
+            await close()
 
     app = FastAPI(title="Cloud Orchestrator", lifespan=lifespan)
     app.state.ui = state
@@ -627,6 +617,7 @@ def create_app(
             raise HTTPException(status_code=400, detail="message is empty")
         async with state.lock:
             logger.info("chat turn chars=%s", len(text))
+            asked = secrecy.asked_for(await chat.state())
             try:
                 reply = await chat.send(text)
             except Exception as exc:
@@ -636,9 +627,12 @@ def create_app(
                     "Check the terminal for a redacted error, then try again."
                 )
             session_state = await chat.state()
-            secrets = collect_secrets(session_state)
+            secrets = secrecy.collect(session_state)
             safe_reply = str(scrub(reply or "", secrets) or "")
-            state.messages.append({"role": "user", "text": str(scrub(text, secrets))})
+            # Read the same way as the agents did: a bare answer can be a password too.
+            shown = secrecy.take(SHOWN, text, asked=asked)
+            secrecy.forget(SHOWN)
+            state.messages.append({"role": "user", "text": str(scrub(shown, secrets))})
             state.messages.append({"role": "assistant", "text": safe_reply})
             snap = build_snapshot(session_state, hub, state.messages)
             snap["reply"] = safe_reply

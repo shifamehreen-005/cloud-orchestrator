@@ -9,7 +9,7 @@ from typing import Any, Iterable, Mapping, Sequence
 from orchestrator_core.costs import removes, tier, tier_label
 from orchestrator_core.plan import Plan, PlanStep
 from orchestrator_core.registry import discover, get as registry_get
-from orchestrator_core.results import SECRET_KEYS, redact
+from orchestrator_core.results import redact
 
 STATUS_COLORS = {
     "pending": "grey",
@@ -325,9 +325,6 @@ def _short_label(action: str, params: Mapping[str, Any]) -> str:
 
 def _public_details(step: PlanStep, cost: str, needs_approval: bool) -> dict[str, Any]:
     params = redact(dict(step.params or {}))
-    for key in list(params):
-        if str(key).lower() in SECRET_KEYS:
-            params[key] = "***"
     return {
         "id": step.id,
         "action": step.action,
