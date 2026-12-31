@@ -244,17 +244,20 @@ def test_a_late_answer_never_replaces_what_you_are_doing(site, page):
     waiting = []
     for path in ("snapshot", "session/start"):
         page.route(f"**/api/{path}", lambda route: waiting.append(route))
-    page.goto("/build#sample")
+    page.goto("/build")
+    for _ in range(100):  # The bar's own question, and the build page's.
+        if len(waiting) == 2:
+            break
+        page.wait_for_timeout(20)
+    assert len(waiting) == 2
+    button(page, "Try a sample instead").click()
     button(page, "Make a plan").click()
     title(page, "Here's the plan")
-    page.wait_for_function("() => true")
-    page.unroute("**/api/snapshot")
-    page.unroute("**/api/session/start")
-    assert waiting
     with page.expect_response(lambda r: "/api/s" in r.url):
         for route in waiting:
             route.continue_()
     page.wait_for_timeout(300)
+    title(page, "Here's the plan")
     yes(page, "Yes, build these 3")
     title(page, "It's in your cloud")
     expect(standing(page).locator("li")).to_have_count(3)
@@ -265,14 +268,21 @@ def test_a_late_answer_keeps_your_words_and_brings_the_old_chat(site, page):
     get_plan(page, "a place for photos")
     waiting = []
     page.route("**/api/session/start", lambda route: waiting.append(route))
-    page.reload()
-    page.get_by_role("button", name="Next: describe it").click()
+    page.goto("/")
+    page.get_by_role("link", name="Try a sample, no keys needed").click()
+    title(page, "What are you making?")
+    page.locator("#rail").get_by_role("button", name="Connect").click()
+    button(page, "Next: describe it").click()
     page.locator("#ask").fill("and a list of names")
-    assert waiting
+    for _ in range(100):
+        if waiting:
+            break
+        page.wait_for_timeout(20)
     with page.expect_response("**/api/session/start"):
         waiting[0].continue_()
     expect(page.locator("#card")).to_contain_text("a place for photos")
     expect(page.locator("#ask")).to_have_value("and a list of names")
+    expect(page.locator("#ask")).to_be_focused()
 
 
 def test_two_browsers_have_two_chats(site, page, browser):

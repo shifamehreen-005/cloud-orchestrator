@@ -40,6 +40,7 @@ let lastNews = 0;
 let source = null;
 let timer = 0;
 let landed = 0;
+let opening = null; // the one request that opens the chat
 
 const needs = (what) => Boolean(config?.[what]);
 /** True once the server can do this. Until then the page says "coming soon". */
@@ -634,9 +635,10 @@ async function turn(message, plan, secrets) {
   S.unsure = false;
   running.building(building);
   work(building ? "guard" : "planner", building ? "Checking the plan once more" : "Reading what you asked for");
-  listen();
   draw(true);
   if (!building) document.getElementById("live")?.scrollIntoView({ block: "nearest" });
+  await opening; // Two requests without a cookie would open two chats.
+  listen();
   let snap = null;
   try {
     snap = await api.chat(message, plan, secrets);
@@ -646,8 +648,8 @@ async function turn(message, plan, secrets) {
     fail(error);
     if (!building) {
       // Give the words back so they can be sent again.
-      const mine = S.chat.pop();
-      if (mine?.me) S.draft = mine.text;
+      S.chat.pop();
+      S.draft = message;
       const now = await api.snapshot().catch(() => null);
       if (now) {
         takeSnapshot(now);
@@ -783,6 +785,7 @@ function leaveSample() {
   sample = null;
   S = parked || fresh();
   parked = null;
+  if (config) openChat().then(() => { if (!sample && S.step !== CONNECT) drawAround(); });
 }
 function samplePlan() {
   S.pieces = sample.idea.pieces;
@@ -867,10 +870,27 @@ async function load() {
     S.error = friendlyError(error.code, error.message);
     return;
   }
-  const snap = await api.snapshot().catch(() => null);
-  if (!snap || S.snap) return;
-  if (snap.busy && !sample) follow(snap);
-  else adopt(snap);
+  if (!sample) await openChat(); // The sample sends nothing.
+}
+
+/** The server's chat for this browser: a new one, or the one it already has. */
+function openChat() {
+  opening ||= api.start().catch(() => null).then((snap) => {
+    if (snap) firstAnswer(snap);
+    else opening = null;
+  });
+  return opening;
+}
+
+/** It can be late. It fills the visitor's own chat, never the sample, and only while that chat is unused. */
+function firstAnswer(snap) {
+  const shown = S;
+  if (sample) S = parked;
+  if (!S.snap && !S.busy && !S.chat.length) {
+    if (snap.busy && !sample) follow(snap);
+    else adopt(snap);
+  }
+  S = shown;
 }
 
 /** Reloaded in the middle of a turn: there is no plan to show until the server is done. */
@@ -900,7 +920,17 @@ function adopt(snap) {
   if (!snap.empty && S.pieces.length) S.far = Math.max(S.far, CHECK);
   S.chat = (snap.messages || []).filter((m) => !(m.role === "user" && isYes(m.text, S.pieces)))
     .map((m) => ({ me: m.role === "user", text: String(m.text) }));
-  if (S.chat.length) S.draft = "";
+  if (S.chat.length && S.draft === IDEAS[0].text) S.draft = ""; // Words the visitor typed stay.
+}
+
+/** Draws again without taking the cursor out of the message box. */
+function drawAround() {
+  const box = document.activeElement?.id === "ask" ? document.activeElement : null;
+  draw();
+  if (!box) return;
+  const now = document.getElementById("ask");
+  now?.focus({ preventScroll: true });
+  now?.setSelectionRange(box.selectionStart, box.selectionEnd);
 }
 
 export function mount() {
@@ -912,7 +942,7 @@ export function mount() {
     if (want === "#cloud" && running.count() && !S.busy) {
       if (sample) leaveSample();
       goTo(CLOUD);
-    } else if (!sample || S.step === CONNECT) draw();
+    } else if (!sample || S.step === CONNECT) drawAround();
   });
   return () => { emptyBoxes(); emptyPasswords(); }; // Runs when the visitor goes to another page.
 }

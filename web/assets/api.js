@@ -49,6 +49,8 @@ export function createApi(keys, fetcher = (...args) => fetch(...args)) {
   return {
     config: () => call("/api/config", { optional: true }),
     snapshot: () => call("/api/snapshot", { optional: true }),
+    /** Opens this browser's chat, or goes on with it. Only the build page asks, and only once. */
+    start: () => call("/api/session/start", { method: "POST", optional: true }),
     /**
      * `plan` is the plan on screen, and only a yes sends it. The server refuses a yes for any other plan.
      * `secrets` are the passwords for that plan, by step and field. They are never part of the message.
