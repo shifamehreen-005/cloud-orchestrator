@@ -9,7 +9,9 @@ https://googleapis.github.io/python-genai/#create-a-client
 from __future__ import annotations
 
 import logging
+import os
 import re
+import threading
 import time
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -97,12 +99,29 @@ def check(model: str) -> dict[str, Any]:
     return {"ok": True, "message": ""}
 
 
+_own: tuple[Any, Any] = (None, None)  # What it was made from, and the client.
+_own_lock = threading.Lock()
+
+
+def _own_client(make: Callable[[], Any]) -> Any:
+    """The connection of the computer's own login, kept because signing in again takes seconds.
+
+    A visitor's key never comes here: it gets a client that is closed after the request.
+    """
+    global _own
+    settings = {k: v for k, v in os.environ.items() if k.startswith(("GOOGLE_", "GEMINI_", "CLOUDSDK_"))}
+    with _own_lock:
+        if _own[0] != (make, settings):
+            _own = ((make, settings), make())
+        return _own[1]
+
+
 def _call(work: Callable[[Any], Any], timeout: Optional[int] = None) -> Any:
     from google import genai
 
     held = _held.get()
     if held is None and not is_public():
-        return work(genai.Client())
+        return work(_own_client(genai.Client))
     if held is None or not held.key:
         raise Problem("no_key")
     try:
