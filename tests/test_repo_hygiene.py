@@ -55,11 +55,12 @@ def test_fake_runner_records_commands_and_never_needs_real_gcloud():
     ]
 
 
-def test_agents_md_and_cursor_rule_follow_plan_section_2():
+def test_agents_md_holds_the_rules_and_cursor_rule_points_to_it():
     agents = (REPO_ROOT / "AGENTS.md").read_text()
     rule = (REPO_ROOT / ".cursor" / "rules" / "follow-plan.mdc").read_text()
-    assert "Follow PLAN.md Section 2." in agents
-    assert "Follow PLAN.md Section 2." in rule
+    for needle in ("fake_runner", "shell=True", "--project", "--quiet", "--help", "offline_tested", ".env"):
+        assert needle in agents, needle
+    assert "Follow AGENTS.md." in rule
     assert "pip install -e ." in agents
 
 

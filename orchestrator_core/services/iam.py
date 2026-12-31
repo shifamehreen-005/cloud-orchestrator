@@ -1,6 +1,6 @@
 """IAM service plugin: service accounts and role grants.
 
-See PLAN.md Section 3. Handlers never enable APIs, never print, and never
+See docs/build-on-it.md. Handlers never enable APIs, never print, and never
 rewrite caller-supplied IDs.
 """
 

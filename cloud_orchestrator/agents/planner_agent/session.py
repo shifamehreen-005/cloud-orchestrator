@@ -1,4 +1,4 @@
-"""Session keys owned or read by the planner. See docs/session_state.md."""
+"""Session keys owned or read by the planner. See docs/how-it-works.md."""
 
 from __future__ import annotations
 

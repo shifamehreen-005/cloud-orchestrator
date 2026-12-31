@@ -42,7 +42,7 @@ def select_scenarios(scenarios: list[Scenario], include_paid: bool) -> tuple[lis
     skipped: list[ScenarioScore] = []
     for scenario in scenarios:
         if scenario.expensive:
-            skipped.append(skip_score(scenario, "expensive tier skipped; PLAN.md cost policy says not tonight"))
+            skipped.append(skip_score(scenario, "expensive tier skipped; it is too expensive to run here"))
             continue
         if scenario.paid and not include_paid:
             skipped.append(skip_score(scenario, "PAID scenario skipped; pass --include-paid to run it"))

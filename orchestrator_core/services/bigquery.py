@@ -1,4 +1,4 @@
-"""BigQuery service plugin. Uses the bq CLI only. See PLAN.md Section 3 and task S7."""
+"""BigQuery service plugin. Uses the bq CLI only. See docs/build-on-it.md."""
 
 from __future__ import annotations
 

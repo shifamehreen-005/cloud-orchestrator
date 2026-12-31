@@ -1,11 +1,10 @@
 # Eval scenarios for Cloud Orchestrator.
 #
 # The December test report with the original 19 prompt texts is not in this
-# repository. Those 19 cases below are reconstructed from PLAN.md: Section 1.1
-# findings, Section 4 task P named conversations, Section 4 cost policy, and
-# Section 8 demo checks. They are not claimed to be verbatim report quotes.
-# The dorm prompt and the multi-turn set are written from PLAN.md Sections 4, 7,
-# and 8. Placeholders: {project}, {prefix}, {region}, {password}.
+# repository. Those 19 cases below are reconstructed from its findings, named
+# conversations, a cost policy and demo checks. They are not claimed to be
+# verbatim report quotes. The dorm prompt and the multi-turn set are written
+# for this repository. Placeholders: {project}, {prefix}, {region}, {password}.
 
 defaults:
   region: us-central1

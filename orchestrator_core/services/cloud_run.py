@@ -1,4 +1,4 @@
-"""Cloud Run service plugin. See PLAN.md Section 3 and task S10."""
+"""Cloud Run service plugin. See docs/build-on-it.md."""
 
 from __future__ import annotations
 

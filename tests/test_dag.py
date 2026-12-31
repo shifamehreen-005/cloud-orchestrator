@@ -273,14 +273,13 @@ def test_repo_has_no_signed_url_diagram_path():
     assert "generate_signed_url" not in dag
     assert "storage.Client" not in dag
     signed_impl = []
-    skip_docs = {"PLAN.md", "CHANGELOG.md", "TESTING.md", "session_state.md"}
     for path in REPO_ROOT.rglob("*"):
         skip_dirs = {".git", ".venv", "node_modules", "__pycache__", ".pytest_cache"}
         if skip_dirs.intersection(path.relative_to(REPO_ROOT).parts):
             continue
         if not path.is_file() or path.suffix not in {".py", ".html", ".js"}:
             continue
-        if path.name in skip_docs or path.name.startswith("test_"):
+        if path.name.startswith("test_"):
             continue
         text = path.read_text(errors="ignore")
         if "generate_signed_url" in text:

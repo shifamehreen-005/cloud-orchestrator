@@ -1,4 +1,4 @@
-"""Dataproc Serverless PySpark batches and cluster delete (PLAN.md S16).
+"""Dataproc Serverless PySpark batches and cluster delete.
 
 submit_pyspark_batch uses Dataproc Serverless (`gcloud dataproc batches submit
 pyspark`). The main Python file must already be on Cloud Storage. Local files

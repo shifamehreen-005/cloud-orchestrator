@@ -1,1 +1,1 @@
-"""Live eval harness. See PLAN.md task E."""
+"""Live eval harness. See docs/build-on-it.md."""

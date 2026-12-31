@@ -1,4 +1,4 @@
-"""Cloud Deploy actions for an existing delivery pipeline (PLAN.md S17).
+"""Cloud Deploy actions for an existing delivery pipeline.
 
 Creating a pipeline is not supported. promote_release and rollback operate on
 a pipeline that already exists. Rollback uses `gcloud deploy targets rollback`

@@ -24,13 +24,18 @@ from scripts import cleanup, gen_service_table, setup_cloud
 
 OWNED_DOCS = [
     REPO / "README.md",
-    REPO / "SETUP.md",
-    REPO / "docs" / "architecture.md",
-    REPO / "docs" / "DEMO_SCRIPT.md",
-    REPO / "docs" / "LIVE_TEST_CHECKLIST.md",
-    REPO / "docs" / "deploy_own_cloud_run.md",
+    REPO / "AGENTS.md",
+    REPO / "docs" / "how-it-works.md",
+    REPO / "docs" / "run-it-yourself.md",
+    REPO / "docs" / "build-on-it.md",
+    REPO / "docs" / "services.md",
+    REPO / "docs" / "from-hackathon-to-now.md",
     REPO / "CHANGELOG.md",
 ]
+
+
+def _doc(name: str) -> str:
+    return (REPO / name).read_text(encoding="utf-8")
 
 
 def test_owned_docs_exist():
@@ -39,28 +44,30 @@ def test_owned_docs_exist():
 
 
 def test_readme_has_required_sections_and_no_invented_eval_numbers():
-    text = (REPO / "README.md").read_text(encoding="utf-8")
-    for needle in (
-        "bring-your-own-cloud",
-        "```mermaid",
-        "5-minute quickstart",
-        "Safety model",
-        "Maturity",
-        "Limits",
-        "<!-- service-table:start -->",
-        "<!-- service-table:end -->",
-        "<!-- fill after live eval -->",
-        "offline_tested",
-        "experimental",
-        "stable",
-    ):
-        assert needle in text, needle
-    assert "creds/worker.json" not in text
-    assert "GOOGLE_APPLICATION_CREDENTIALS" not in text
+    readme = _doc("README.md")
+    for needle in ("bring-your-own-cloud", "5-minute quickstart", "Limits", "<!-- fill after live eval -->"):
+        assert needle in readme, needle
+    design = _doc("docs/how-it-works.md")
+    assert "```mermaid" in design
+    assert "Safety model" in design
+    services = _doc("docs/services.md")
+    for needle in ("Maturity", "offline_tested", "experimental", "stable"):
+        assert needle in services, needle
+    rows = {line.split("`")[1]: line for line in services.splitlines() if line.startswith("| `")}
+    for name, entry in gen_service_table.discover().items():
+        if not entry.handler.__module__.startswith("orchestrator_core.services."):
+            continue
+        service, verb = name.split(".", 1)
+        assert verb in rows[service], name
+        assert entry.maturity.value in rows[service], name
+    for path in OWNED_DOCS:
+        text = path.read_text(encoding="utf-8")
+        assert "GOOGLE_APPLICATION_CREDENTIALS" not in text, path
+    assert "creds/worker.json" not in readme
 
 
-def test_setup_md_uses_adc_and_no_service_account_keys():
-    text = (REPO / "SETUP.md").read_text(encoding="utf-8")
+def test_setup_doc_uses_adc_and_no_service_account_keys():
+    text = _doc("docs/run-it-yourself.md")
     for needle in (
         "gcloud auth login",
         "gcloud auth application-default login",
@@ -92,8 +99,8 @@ def test_env_example_has_required_keys_and_no_secrets():
     assert "BEGIN PRIVATE KEY" not in text
 
 
-def test_demo_script_matches_plan_section_8():
-    text = (REPO / "docs" / "DEMO_SCRIPT.md").read_text(encoding="utf-8")
+def test_demo_steps_are_documented():
+    text = _doc("docs/run-it-yourself.md")
     for needle in (
         "plain English",
         "lost-and-found",

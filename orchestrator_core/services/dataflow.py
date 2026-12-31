@@ -1,4 +1,4 @@
-"""Dataflow Flex Template jobs (PLAN.md S16).
+"""Dataflow Flex Template jobs.
 
 Only Google-provided Flex templates are launched. Custom template paths return
 NOT_SUPPORTED with the Google bucket pattern and how to pick a provided name.

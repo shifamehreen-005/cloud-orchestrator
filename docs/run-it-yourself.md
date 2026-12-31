@@ -1,0 +1,98 @@
+# Run it yourself
+
+## What you need
+
+- Python 3.11 or newer
+- [Google Cloud CLI](https://cloud.google.com/sdk/docs/install) (`gcloud` and `bq`)
+- A project you control, with billing on. Set a budget alert.
+
+## Setup
+
+Run everything from the repo root (`cloud-orchestrator`), not from `cloud_orchestrator`.
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+pip install -e .
+gcloud auth login
+gcloud auth application-default login
+./scripts/setup.sh --project YOUR_PROJECT_ID --name-prefix demo
+```
+
+On Windows, use `py -m venv .venv`, `.venv\Scripts\activate`, and `python scripts/setup_cloud.py` instead of `./scripts/setup.sh`.
+
+The script checks your tools, login and billing, runs `gcloud config set project` and `gcloud auth application-default set-quota-project`, asks before enabling APIs, and writes `.env`. It does not create a service-account key and does not use `creds/worker.json`.
+
+## `.env` settings
+
+You can also copy `.env.example` to `.env` and edit it. Never commit it.
+
+| Setting | Meaning |
+| --- | --- |
+| `GOOGLE_CLOUD_PROJECT` | Your project id |
+| `GOOGLE_CLOUD_LOCATION` | Model location, default `global` |
+| `GOOGLE_GENAI_USE_VERTEXAI` | `true` for Vertex AI, `false` for an API key |
+| `GOOGLE_API_KEY` | Only with an API key. `gcloud` login is still needed. |
+| `MODEL` | Default `gemini-3.5-flash-lite` |
+| `ALLOWED_PROJECTS` | Comma-separated projects it may touch. Empty means no limit. |
+| `NAME_PREFIX` | Prefix on resource names, such as `demo` |
+| `DRY_RUN` | `true` creates nothing |
+
+## Start the web page
+
+```bash
+python -m orchestrator_core.server
+```
+
+Open http://127.0.0.1:8080. Change it with `--host`, `--port`, `UI_HOST` or `UI_PORT`. Keep it on localhost.
+
+- Chat is on the left.
+- Tabs on the right: Progress, Diagram, Results, Cleanup.
+- Paid or destructive steps show Approve and Decline.
+- The terminal shows each agent's steps. `LOG_STYLE` is `pretty`, `plain` or `json`.
+
+## Start `adk web`
+
+```bash
+adk web cloud_orchestrator/agents
+```
+
+It opens at http://127.0.0.1:8000. Chat with `orchestrator`. To try it without Gemini, set `FAKE_LLM=1` in your shell, not in `.env`.
+
+## Try it
+
+Ask in plain English:
+
+1. "Dorm lost-and-found: photos, item records, notifications, and a status page."
+2. Answer the questions. Use a dummy password on any recording.
+3. Read the plan, then reply `yes` to create.
+4. "Also add a subscription."
+5. Try a name with shell characters. It should be rejected.
+
+Quote pass rates only from your own `evals/results` files.
+
+## Clean up
+
+```bash
+python scripts/cleanup.py --prefix demo
+```
+
+It lists matches and asks once before deleting. `--list-only` only lists. Then check the console: paid resources bill until deleted. It does not delete Cloud Deploy pipelines.
+
+## Common errors
+
+| Problem | Fix |
+| --- | --- |
+| `gcloud` not found | Install the CLI, open a new terminal |
+| No active account | `gcloud auth login` |
+| Default credentials missing | `gcloud auth application-default login` |
+| Quota or API not enabled | `gcloud auth application-default set-quota-project YOUR_PROJECT_ID`, then enable the API |
+| Billing errors | `gcloud billing projects describe YOUR_PROJECT_ID` |
+| Model not found (404) | Use the default `MODEL` with location `global` |
+| Project is blocked | Check `ALLOWED_PROJECTS` in `.env`, restart |
+| `.sh` will not run on Windows | Run the matching `.py` script |
+
+## Hosting
+
+This is made to run locally. Do not publish it for strangers. `deploy-to-cloud-run.sh` allows unauthenticated access, so do not use it as it is. If you host it in your own project, keep it private behind [Identity-Aware Proxy](https://cloud.google.com/run/docs/securing/identity-aware-proxy-cloud-run).

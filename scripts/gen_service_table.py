@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Generate the README services table from the action registry.
+"""Print the services table from the action registry.
 
-The table is the same source of truth the planner and worker use, so the
-README cannot drift from the code. Run from the repo root:
+The table is the same source of truth the planner and worker use. --write
+needs a --readme file that holds the service-table markers. Run from the repo root:
 
     python scripts/gen_service_table.py
     python scripts/gen_service_table.py --write

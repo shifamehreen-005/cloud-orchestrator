@@ -1,6 +1,6 @@
 """VPC service plugin: networks, subnets, firewall rules, Serverless VPC Access.
 
-See PLAN.md Section 3 and task S13. Handlers never enable APIs, never print,
+See docs/build-on-it.md. Handlers never enable APIs, never print,
 and never open SSH to the world.
 """
 from __future__ import annotations
