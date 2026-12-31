@@ -58,12 +58,13 @@ def still(agent: str, words: Union[str, Callable[[], str]], at_once: bool = True
     """Says what is happening now, and again every few seconds until the block ends."""
     began, over = time.monotonic(), threading.Event()
 
-    def say(waited: str = "") -> None:
-        emit("info", agent, (words() if callable(words) else words) + waited)
+    def say(waited: int = 0, again: bool = False) -> None:
+        doing = words() if callable(words) else words
+        emit("info", agent, f"{doing} ({waited} s)" if again else doing, data={"waited": waited, "doing": doing} if again else {})
 
     def go_on() -> None:
         while not over.wait(EVERY_S):
-            say(f" ({time.monotonic() - began:.0f} s)")
+            say(int(time.monotonic() - began), again=True)
 
     if at_once:
         say()

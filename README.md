@@ -2,7 +2,7 @@
 
 Describe a backend in plain English. Cloud Orchestrator plans it, checks the plan, and can create it in **your** Google Cloud project.
 
-It is a bring-your-own-cloud tool. You run it on your own machine with your own login.
+It is a bring-your-own-cloud tool. On your own computer it uses your own login. On a website, each visitor brings their own Gemini key and Google Cloud.
 
 ## How it works
 
@@ -34,7 +34,8 @@ It installs what is needed the first time, then opens the page. You can look aro
 
 ## Limits
 
-- One project at a time, using your login.
+- One project at a time.
+- On a website, some services are not available yet, such as BigQuery and Vertex AI. They work on your own computer.
 - Tests are offline, with a fake Google Cloud CLI and a fake model.
 - No action is marked `stable`. There is no saved live result.
 - GKE, Vertex AI, Dataflow, Dataproc and Cloud Deploy are experimental and paid.

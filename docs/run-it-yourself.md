@@ -121,3 +121,12 @@ This goes by name only, so it may include things the tool did not make. It shows
 ## Put it online
 
 `Dockerfile` makes an image without any login or key in it. `render.yaml` puts it on [Render](https://render.com/docs/blueprint-spec), on the free plan. Render asks for `PUBLIC_HOST`: the name of your site, such as `my-site.onrender.com`. With `PUBLIC=1` nothing about a visitor is saved. Never put your own key or Google login on the server.
+
+Visitors bring their own, on the page's Connect step:
+
+- A Gemini key.
+- A Google Cloud code from Cloud Shell, which runs out after about an hour, and the project to build in. Only that project can be used.
+
+Both go with each request, are used for that request only, and are never saved on the server. Without them nothing is planned or built. BigQuery, Vertex AI, Dataflow, Dataproc, Cloud Deploy, log exports and file uploads don't work online yet. The page says so before the yes.
+
+On your own computer you can use the Connect step too, or leave it empty and use your own login.

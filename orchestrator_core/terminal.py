@@ -8,8 +8,9 @@ import logging
 import os
 import re
 import sys
+import threading
 import warnings
-from typing import Any, Iterable, TextIO
+from typing import Any, Iterable, Optional, TextIO
 
 from orchestrator_core import clean_up, costs, ledger, runner, secrecy, secret_box
 from orchestrator_core.clean_up import COMMAND
@@ -30,6 +31,12 @@ _ENDS = {
     "not_saved": ("⚠️", "Already there, and the new password was not saved:"),
 }
 _RED, _PLAIN = "\x1b[1;31m", "\x1b[0m"
+_UP = "\x1b[1A\x1b[2K"  # Back to the line before, and empty it.
+_EACH_S = 30  # How often a wait is said again where a line can't be replaced.
+
+_screen = threading.RLock()  # Several visitors and the waits write here at once.
+_waiting: Optional[TextIO] = None  # Its last line is a wait, so the next line takes its place.
+_last_wait = ("", 0)
 
 _on_exit = False
 
@@ -65,12 +72,36 @@ def _say(lines: Iterable[str], warning: str = "") -> None:
     _write(f"\n{text}\n", out)
 
 
-def _write(text: str, out: TextIO) -> None:
-    try:
-        out.write(fit(text, out))
-        out.flush()
-    except (OSError, ValueError):  # The terminal is gone. That must not stop a build.
-        logger.debug("the terminal could not be written to")
+def _write(text: str, out: TextIO, wait: bool = False) -> None:
+    global _waiting, _last_wait
+    with _screen:
+        start = _UP if _waiting is out else ""
+        _waiting = out if wait and _can_replace(out) else None
+        _last_wait = _last_wait if wait else ("", 0)
+        try:
+            out.write(start + fit(text, out))
+            out.flush()
+        except (OSError, ValueError):  # The terminal is gone. That must not stop a build.
+            logger.debug("the terminal could not be written to")
+
+
+def _can_replace(out: TextIO) -> bool:
+    # With --verbose the logs write here too, and one of them could be wiped.
+    return out.isatty() and os.environ.get("TERM") not in ("dumb", "linux") and logging.getLogger().level != logging.INFO
+
+
+def _wait_line(doing: str, waited: int) -> None:
+    """One line that counts. In a file it is said when it changes, and then each half minute."""
+    global _last_wait
+    if _quiet():
+        return
+    out = _stream()
+    with _screen:
+        said, at = _last_wait
+        if not _can_replace(out) and said == doing and waited - at < _EACH_S:
+            return
+        _last_wait = (doing, waited)
+        _write(f"⏳ {plain(doing)} ({waited} s)\n", out, wait=True)
 
 
 def fit(text: str, out: TextIO) -> str:
@@ -111,6 +142,8 @@ def progress(event: Event) -> None:
         _step_end(event)
     elif event.kind == "info" and event.message.startswith("Removing "):
         line("🧹", plain(event.message))
+    elif event.kind == "info" and data.get("waited") is not None:
+        _wait_line(str(data.get("doing") or ""), int(data["waited"]))
     elif event.agent != "orchestrator":
         return  # The logs say these once more, with details.
     elif event.kind == "question":
@@ -184,6 +217,8 @@ class _OneLine(logging.Formatter):
     """That something broke, without the text, which can hold what a user typed."""
 
     def format(self, record: logging.LogRecord) -> str:
+        global _waiting
+        _waiting = None  # This line must stay.
         kind = f" ({record.exc_info[0].__name__})" if record.exc_info and record.exc_info[0] else ""
         return fit(f"❌ An error in {record.name}{kind}. Start with --verbose to see it.", _stream())
 

@@ -2,6 +2,7 @@
 
 import io
 import logging
+import time
 
 import pytest
 from fastapi.testclient import TestClient
@@ -128,3 +129,67 @@ def test_verbose_brings_the_logs_back_without_secrets(logs):
     except ValueError:
         logging.getLogger("google_adk").info("Sending with password=%s", PASSWORD, exc_info=True)
     assert "Sending with" in logs.getvalue() and "ValueError" in logs.getvalue() and PASSWORD not in logs.getvalue()
+
+
+# --- a long wait ---
+
+
+class Plain(io.StringIO):
+    encoding = "utf-8"
+
+
+def wait(words, waited):
+    terminal.progress(events.Event("info", "guard", f"{words} ({waited} s)", data={"waited": waited, "doing": words}))
+
+
+def on_screen(text: str) -> list[str]:
+    """The lines a terminal shows after it did what the text says."""
+    shown: list[str] = []
+    for part in text.splitlines():
+        while part.startswith(terminal._UP):
+            part = part[len(terminal._UP):]
+            shown.pop()
+        shown.append(part)
+    return [line for line in shown if line]
+
+
+def test_a_wait_is_one_line_that_counts_and_goes_when_there_is_news(screen):  # noqa: F811
+    terminal.line("🔍", "Checking the plan")
+    for waited in (4, 8):
+        wait("Checking your budget", waited)
+        assert on_screen(screen.getvalue()) == ["🔍 Checking the plan", f"⏳ Checking your budget ({waited} s)"]
+    terminal.line("📋", "Plan ready: 1 piece")
+    assert on_screen(screen.getvalue()) == ["🔍 Checking the plan", "📋 Plan ready: 1 piece"]
+
+
+def test_an_error_line_is_never_wiped_by_a_wait(screen, logs):  # noqa: F811
+    wait("Checking your budget", 4)
+    terminal.set_up_logs(verbose=False)
+    logging.getLogger("uvicorn.error").error("x")
+    wait("Checking your budget", 8)
+    assert screen.getvalue().count(terminal._UP) == 0
+
+
+def test_in_a_file_a_wait_is_said_when_it_changes_and_each_half_minute(monkeypatch):
+    out = Plain()
+    monkeypatch.setattr(terminal, "_stream", lambda: out)
+    monkeypatch.setattr(terminal, "_quiet", lambda: False)
+    terminal.line("🔧", "Building Database")
+    for waited in range(4, 70, 4):
+        wait("Still working on it: Database", waited)
+    wait("Checking your budget", 4)
+    assert out.getvalue().splitlines() == [
+        "🔧 Building Database", *(f"⏳ Still working on it: Database ({n} s)" for n in (4, 36, 68)), "⏳ Checking your budget (4 s)"]
+
+
+def test_the_first_word_of_a_wait_is_not_said_twice(lines):
+    with events.still("planner", "Working out your plan"):
+        pass
+    assert lines() == []
+
+
+def test_a_real_wait_reaches_the_terminal(lines, screen, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(events, "EVERY_S", 0.03)
+    with events.still("planner", "Working out your plan"):
+        time.sleep(0.2)
+    assert on_screen(screen.getvalue()) == ["⏳ Working out your plan (0 s)"]
