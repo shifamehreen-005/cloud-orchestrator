@@ -1,5 +1,5 @@
 {
-  "summary": "Automated tests on 31 December 2026: all 1698 passed. They use a fake Gemini and a fake Google Cloud, so they cost nothing to run.",
+  "summary": "Automated tests on 31 December 2026: all 1815 passed. They use a fake Gemini and a fake Google Cloud, so they cost nothing to run.",
   "parts": [
     {
       "name": "Real chats",
@@ -10,9 +10,9 @@
     },
     {
       "name": "Your yes",
-      "tag": "299 tests",
+      "tag": "327 tests",
       "how": "We tried to make it build without a clear yes: first messages, half answers, double clicks and hidden costs.",
-      "what": "All 299 passed. Before these tests, a reviewer found that some first messages built without a yes. That is fixed.",
+      "what": "All 327 passed. Before these tests, a reviewer found that some first messages built without a yes. That is fixed.",
       "gap": "That a real person always understands what they agree to."
     },
     {
@@ -38,9 +38,9 @@
     },
     {
       "name": "Chat replies",
-      "tag": "294 tests",
+      "tag": "252 tests",
       "how": "We checked that replies are short, plain and never claim something was built when it wasn't.",
-      "what": "All 294 passed.",
+      "what": "All 252 passed.",
       "gap": "Every way a person might ask."
     },
     {
@@ -52,10 +52,24 @@
     },
     {
       "name": "Website",
-      "tag": "102 tests",
+      "tag": "165 tests",
       "how": "We checked the server, the pages, the cost labels and that pieces show up one at a time.",
-      "what": "All 102 passed.",
+      "what": "All 165 passed.",
       "gap": "Every button in every browser."
+    },
+    {
+      "name": "Real browser",
+      "tag": "25 tests",
+      "how": "We clicked through the site in Chrome: a sample, a build, a double click, a restarted server and erased keys.",
+      "what": "All 25 passed.",
+      "gap": "Other browsers, phones and screen readers."
+    },
+    {
+      "name": "Secrets",
+      "tag": "181 tests",
+      "how": "We typed made-up passwords and keys in many ways, then looked for them in the plan, the chat, the logs and what the AI is sent.",
+      "what": "All 181 passed.",
+      "gap": "A password that looks like an ordinary word, with nothing to say it is one."
     },
     {
       "name": "Whole journey",
@@ -63,6 +77,13 @@
       "how": "We ran one request from the first message to the finished build, using fakes.",
       "what": "It passed.",
       "gap": "The same journey in a real Google Cloud, with clean-up."
+    },
+    {
+      "name": "Upkeep",
+      "tag": "74 tests",
+      "how": "We checked the diagram, the logs, the scripts, the documents and that tests don't disturb each other.",
+      "what": "All 74 passed.",
+      "gap": "Nothing here says that a build works."
     },
     {
       "name": "Real builds",

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { parseReply, parseSpans, pointToButton } from "../assets/format.js";
+import { parseReply, parseSpans, plainText, pointToButton } from "../assets/format.js";
 
 test("a question card becomes a heading, a line and a list", () => {
   assert.deepEqual(parseReply("### A few questions\n\nPlease answer:\n\n1. Which **region**?\n2. What name?"), [
@@ -47,4 +47,16 @@ test("a price link in the cost line can be clicked", () => {
     { text: "https://console.cloud.google.com/billing", href: "https://console.cloud.google.com/billing" },
     { text: ". Then try again." },
   ]);
+});
+
+test("no Markdown marks are left anywhere", () => {
+  assert.equal(plainText("### Results\n**demo-photos** is `ready`"), "Results\ndemo-photos is ready");
+  assert.equal(plainText("## **A"), "A");
+  assert.equal(plainText(undefined), "");
+  const messy = ["###No space", "- ### A heading in a list", "1. **open", "**a *b* c**", "| ### x | **y |", "text ### more **", "**`demo-x`** is here"];
+  for (const line of messy) {
+    const shown = JSON.stringify(parseReply(line));
+    assert.doesNotMatch(shown, /##|\*\*|`/, line);
+  }
+  assert.equal(parseSpans("Pick #1 or C#")[0].text, "Pick #1 or C#");
 });

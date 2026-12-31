@@ -15,7 +15,7 @@ from test_web_ui import BUCKET_PLAN, FakeChat, _happy_cloud, scripted_server, ye
 WEB = REPO_ROOT / "web"
 ASSETS = WEB / "assets"
 SCRIPTS = sorted(ASSETS.glob("*.js"))
-TYPES = {".js": "text/javascript", ".css": "text/css", ".json": "application/json"}
+TYPES = {".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".woff2": "font/woff2", ".txt": "text/plain"}
 
 
 @pytest.fixture()
@@ -36,7 +36,7 @@ def test_page_is_served_and_self_contained(client, path):
     scripts = re.findall(r"<script\b[^>]*>", html)
     assert scripts == ['<script type="module" src="/assets/site.js">']
     sheets = re.findall(r'<link rel="stylesheet" href="([^"]+)"', html)
-    assert [s for s in sheets if not s.startswith("https://fonts.googleapis.com/")] == ["/assets/style.css"]
+    assert sheets == ["/assets/style.css"]
     assert not re.search(r"<(iframe|img|object|embed)\b", html)
     assert not re.search(r"\son\w+=", html)
 
@@ -44,7 +44,7 @@ def test_page_is_served_and_self_contained(client, path):
         assert client.get(link).status_code == 200, link
 
 
-@pytest.mark.parametrize("name", sorted(p.name for p in ASSETS.iterdir()))
+@pytest.mark.parametrize("name", sorted(p.relative_to(ASSETS).as_posix() for p in ASSETS.rglob("*") if p.is_file()))
 def test_asset_is_served_with_the_right_type(client, name):
     response = client.get(f"/assets/{name}")
     assert response.status_code == 200
@@ -108,8 +108,8 @@ def test_results_file_has_every_part():
     data = json.loads((ASSETS / "results.json").read_text(encoding="utf-8"))
     assert data["summary"]
     assert [p["name"] for p in data["parts"]] == [
-        "Real chats", "Your yes", "Planner", "Guard", "Worker", "Chat replies", "Cloud services", "Website",
-        "Whole journey", "Real builds", "Your keys",
+        "Real chats", "Your yes", "Planner", "Guard", "Worker", "Chat replies", "Cloud services", "Website", "Real browser",
+        "Secrets", "Whole journey", "Upkeep", "Real builds", "Your keys",
     ]
     for part in data["parts"]:
         assert all(part[key] for key in ("tag", "how", "what", "gap"))

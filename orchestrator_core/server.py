@@ -27,6 +27,7 @@ from typing import Any, AsyncIterator, Callable, Mapping, Optional, Protocol
 from urllib.parse import quote
 
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -35,6 +36,7 @@ from orchestrator_core import secrecy
 from orchestrator_core.events import Event, subscribe
 from orchestrator_core.plain_words import type_name
 from orchestrator_core.registry import discover, get
+from orchestrator_core.web_guard import WebGuard, allowed_hosts, is_public
 
 logger = logging.getLogger("orchestrator_core.server")
 
@@ -53,6 +55,7 @@ PAGES = {
 mimetypes.add_type("text/javascript", ".js")
 mimetypes.add_type("text/css", ".css")
 mimetypes.add_type("application/json", ".json")
+mimetypes.add_type("font/woff2", ".woff2")
 
 APP_NAME = "cloud-orchestrator-ui"
 USER_ID = "local-user"
@@ -64,6 +67,10 @@ CONSOLE = "https://console.cloud.google.com"
 PLAN_CHANGED = "The plan changed. Please check it again."
 KEY_IN_MESSAGE = "That looks like a key. Keys go on the Connect step."
 KEY_HEADERS = ("x-gemini-key", "x-gcp-token")
+MAX_MESSAGE = 8000
+TOO_LONG = f"That message is too long. Keep it under {MAX_MESSAGE:,} characters."
+# A feature is there when its route is. The pages read this and say "coming soon" for the rest.
+FEATURES = {"cleanup": "/api/cleanup", "keys": "/api/key/check", "google": "/api/gcp/check"}
 
 EXAMPLE_PROMPTS = (
     "Dorm lost-and-found: photos, item records, notifications, and a status page.",
@@ -136,7 +143,7 @@ _CONSOLE_BY_SERVICE = {
 
 
 class ChatIn(BaseModel):
-    message: str = Field(min_length=1, max_length=8000)
+    message: str = Field(min_length=1, max_length=MAX_MESSAGE)
     # Which plan was on screen when the yes button was pressed. Only a yes needs them.
     plan_id: Optional[str] = Field(default=None, max_length=100)
     plan_hash: Optional[str] = Field(default=None, max_length=100)
@@ -599,8 +606,30 @@ def create_app(
         if close := getattr(chat, "close", None):
             await close()
 
-    app = FastAPI(title="Cloud Orchestrator", lifespan=lifespan)
+    # No /docs page: it would load its scripts from another site.
+    app = FastAPI(title="Cloud Orchestrator", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     app.state.ui = state
+    app.add_middleware(WebGuard, hosts=allowed_hosts())
+
+    @app.exception_handler(RequestValidationError)
+    async def bad_request(_request: Request, exc: RequestValidationError) -> JSONResponse:
+        """Says what is wrong without repeating what was sent."""
+        too_long = any(e["type"] == "string_too_long" and e["loc"][-1] == "message" for e in exc.errors())
+        error = {"code": "too_long", "message": TOO_LONG} if too_long else {"code": "bad_request", "message": "The page sent something we can't read. Reload it and try again."}
+        return JSONResponse({"error": error}, status_code=422)
+
+    @app.get("/api/config")
+    async def config() -> dict[str, Any]:
+        """Never asks the agents or Google, so it always answers."""
+        public = is_public()
+        paths = {getattr(route, "path", "") for route in app.routes}
+        return {
+            "public": public,
+            "needs_key": public,
+            "needs_gcp": public,
+            "limits": {"message": MAX_MESSAGE},
+            "features": {name: path in paths for name, path in FEATURES.items()},
+        }
 
     @app.get("/health")
     async def health() -> dict[str, Any]:
@@ -658,15 +687,14 @@ def create_app(
                 return {**snap, "reply": PLAN_CHANGED, "plan_changed": True}
             logger.info("chat turn chars=%s", len(text))
             asked = secrecy.asked_for(before)
-            state.busy = True
+            state.busy, failed = True, False
             try:
                 reply = await chat.send(text)
             except Exception as exc:
                 logger.info("chat turn failed: %s", type(exc).__name__)
-                reply = (
-                    "The orchestrator could not finish that turn. "
-                    "Check the terminal for a redacted error, then try again."
-                )
+                failed = True
+                then = "Try again in a moment." if is_public() else "Check the terminal for a redacted error, then try again."
+                reply = f"The orchestrator could not finish that turn. {then}"
             finally:
                 state.busy = False
             session_state = await chat.state()
@@ -682,8 +710,7 @@ def create_app(
             state.messages.append({"role": "user", "text": str(scrub(shown, secrets))})
             state.messages.append({"role": "assistant", "text": safe_reply})
             snap = build_snapshot(session_state, hub, state.messages)
-            snap["reply"] = safe_reply
-            return snap
+            return {**snap, "reply": safe_reply, "failed": failed}
 
     @app.get("/dag")
     async def dag() -> dict[str, Any]:
@@ -729,6 +756,8 @@ def create_app(
     @app.get("/dag-ui/")
     @app.get("/dag-ui/{path:path}")
     async def dag_ui(path: str = "") -> Any:
+        if is_public():
+            raise HTTPException(status_code=404, detail="not found")
         if not DAG_WEB_DIR.is_dir():
             return JSONResponse(
                 {"available": False, "reason": "web/dag is not installed yet"},

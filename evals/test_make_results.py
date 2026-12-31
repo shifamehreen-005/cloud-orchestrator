@@ -29,6 +29,9 @@ def saved(tmp_path):
     (tmp_path / "junit.xml").write_text(
         f'<testsuites><testsuite timestamp="2031-05-09T10:00:00">{"".join(cases)}</testsuite></testsuites>'
     )
+    (tmp_path / "browser.xml").write_text(
+        f'<testsuites><testsuite timestamp="2031-05-09T10:00:00">{case("e2e.test_build_page") * 12}</testsuite></testsuites>'
+    )
     (tmp_path / "node.txt").write_text("✔ x\nℹ tests 20\nℹ pass 20\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\n", encoding="utf-8")
     lost = {"reply": "I could not find any registered actions for this.", "progress": []}
     fine = {"reply": "Hello", "progress": [{"kind": "phase"}]}
@@ -41,7 +44,8 @@ def saved(tmp_path):
 def run(folder) -> dict:
     out = folder / "results.json"
     make_results.main([
-        "--junit", str(folder / "junit.xml"), "--node", str(folder / "node.txt"), "--live", str(folder), "--out", str(out),
+        "--junit", str(folder / "junit.xml"), "--node", str(folder / "node.txt"), "--browser", str(folder / "browser.xml"),
+        "--live", str(folder), "--out", str(out),
     ])
     return json.loads(out.read_text(encoding="utf-8"))
 
@@ -49,10 +53,12 @@ def run(folder) -> dict:
 def test_every_number_is_counted(saved):
     data = run(saved)
     parts = {p["name"]: p for p in data["parts"]}
-    assert "on 9 May 2031: 189 of 190 passed, 1 failed." in data["summary"]
+    assert "on 9 May 2031: 201 of 202 passed, 1 failed." in data["summary"]
     assert parts["Cloud services"]["tag"] == "67 tests"
     assert "2 services" in parts["Cloud services"]["how"]
     assert parts["Website"]["tag"] == "23 tests"
+    assert parts["Real browser"]["tag"] == "12 tests"
+    assert parts["Upkeep"]["tag"] == "7 tests"
     assert parts["Guard"]["what"] == "50 of 51 passed, 1 failed."
     assert parts["Whole journey"]["tag"] == "1 test"
     assert parts["Real chats"]["tag"] == "6 chats"
@@ -60,8 +66,16 @@ def test_every_number_is_counted(saved):
     assert first.startswith("First round: 2 chats, 3 messages. 2 messages got a confusing reply")
     assert second.startswith("Second round: 4 chats, 5 messages. 1 plan couldn't be checked")
     # A number typed into the text would show up here.
-    counted = {"9", "2031", "189", "190", "1", "67", "2", "23", "41", "50", "51", "6", "3", "4", "5", "0"}
+    counted = {"9", "2031", "201", "202", "12", "7", "1", "67", "2", "23", "41", "50", "51", "6", "3", "4", "5", "0"}
     assert set(re.findall(r"\d+", json.dumps(data))) <= counted
+
+
+def test_every_test_is_counted_in_a_named_part(saved):
+    shown = [p["tag"] for p in run(saved)["parts"] if p["tag"].endswith(("test", "tests"))]
+    assert sum(int(tag.split()[0]) for tag in shown) == 202
+    (saved / "junit.xml").write_text((saved / "junit.xml").read_text().replace("tests.test_dag", "tests.test_brand_new"))
+    with pytest.raises(SystemExit, match="test_brand_new"):
+        run(saved)
 
 
 def test_what_was_not_run_says_so(saved):

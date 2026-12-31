@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-import os
 import re
 
 from orchestrator_core.busy import busy_line, is_busy
+from orchestrator_core.web_guard import is_public
 
 _AGAIN = ("Then send your request again.", "Luego envía tu petición otra vez.")
 _BILLING = "https://console.cloud.google.com/billing"
@@ -75,7 +75,7 @@ def blocked_words(status: str, message: str, project: str, language: str) -> tup
         why = ("The safety check did not run, so this plan can't be built yet.",
                "La revisión de seguridad no se hizo, así que este plan aún no se puede construir.")
         return why[pick], ("Send your request again.", "Envía tu petición otra vez.")[pick]
-    if "ALLOWED_PROJECTS" in message and _is_public():
+    if "ALLOWED_PROJECTS" in message and is_public():
         # A visitor can't change our settings.
         return (
             ("This project isn't available here.", "Este proyecto no está disponible aquí.")[pick],
@@ -88,10 +88,6 @@ def blocked_words(status: str, message: str, project: str, language: str) -> tup
         return busy_line(language), ("Wait a minute, then send your request again.", "Espera un minuto y envía tu petición otra vez.")[pick]
     why = ("The project check did not pass.", "La revisión del proyecto no pasó.")
     return f"{why[pick]} {message}".strip(), f"{('Fix this.', 'Corrige esto.')[pick]} {_AGAIN[pick]}"
-
-
-def _is_public() -> bool:
-    return (os.environ.get("PUBLIC") or "").strip().lower() in {"1", "true", "yes", "on"}
 
 
 # The plan already says these, or they are not a warning.

@@ -2,10 +2,12 @@
 
     python -m pytest -q -n 4 --junitxml=junit.xml
     node --test web/tests/ > node.txt
-    python evals/make_results.py --junit junit.xml --node node.txt --live FOLDER
+    python -m pytest -q e2e --junitxml=browser.xml
+    python evals/make_results.py --junit junit.xml --node node.txt --browser browser.xml --live FOLDER
 
 FOLDER holds round1.json and round2.json, the saved chats with real Gemini.
-Every number on the page is counted here. Never type one in.
+Every number on the page is counted here. Never type one in. A test file that no part
+names stops the script, so add it to _PARTS.
 """
 
 from __future__ import annotations
@@ -23,13 +25,16 @@ OUT = Path(__file__).resolve().parents[1] / "web" / "assets" / "results.json"
 # The first match wins.
 _PARTS = (
     ("Cloud services", r"^tests\.services\."),
-    ("Your yes", r"test_consent$|test_safety_gates$|test_plan_costs$"),
+    ("Real browser", r"^e2e\."),
+    ("Your yes", r"test_consent$|test_safety_gates$|test_plan_costs$|test_page_yes$"),
+    ("Secrets", r"test_secrecy$|test_secrets_stay_out$"),
     ("Planner", r"planner_agent"),
     ("Guard", r"guard_agent"),
     ("Worker", r"worker_hub_agent"),
     ("Whole journey", r"end_to_end"),
-    ("Website", r"test_web_ui$|test_website$"),
+    ("Website", r"test_web_ui$|test_website$|test_web_guard$"),
     ("Chat replies", r"orchestrator\.tests"),
+    ("Upkeep", r"^evals\.|^scripts\.|test_(?:devlog|dag|repo_hygiene|adk_defaults|isolation)$"),
 )
 
 
@@ -40,7 +45,9 @@ def count_junit(path: Path) -> tuple[dict[str, dict[str, int]], int, str]:
     services = set()
     for case in root.iter("testcase"):
         where = case.get("classname", "")
-        part = next((name for name, pattern in _PARTS if re.search(pattern, where)), "Everything else")
+        part = next((name for name, pattern in _PARTS if re.search(pattern, where)), "")
+        if not part:
+            raise SystemExit(f"{where} belongs to no part of the Tests page. Add it to _PARTS.")
         bad = case.find("failure") is not None or case.find("error") is not None
         result = "failed" if bad else "skipped" if case.find("skipped") is not None else "passed"
         parts.setdefault(part, {"passed": 0, "failed": 0, "skipped": 0})[result] += 1
@@ -134,7 +141,10 @@ def build(parts: dict[str, dict[str, int]], services: int, day: str, node: dict[
             tested("Chat replies", "We checked that replies are short, plain and never claim something was built when it wasn't.", "Every way a person might ask."),
             tested("Cloud services", f"We checked the exact commands for {_n(services, 'service')}.", "That each service builds for real."),
             tested("Website", "We checked the server, the pages, the cost labels and that pieces show up one at a time.", "Every button in every browser."),
+            tested("Real browser", "We clicked through the site in Chrome: a sample, a build, a double click, a restarted server and erased keys.", "Other browsers, phones and screen readers."),
+            tested("Secrets", "We typed made-up passwords and keys in many ways, then looked for them in the plan, the chat, the logs and what the AI is sent.", "A password that looks like an ordinary word, with nothing to say it is one."),
             tested("Whole journey", "We ran one request from the first message to the finished build, using fakes.", "The same journey in a real Google Cloud, with clean-up."),
+            tested("Upkeep", "We checked the diagram, the logs, the scripts, the documents and that tests don't disturb each other.", "Nothing here says that a build works."),
             {
                 "name": "Real builds",
                 "tag": "Not run yet",
@@ -157,10 +167,12 @@ def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description="Write the Tests page's results from saved test runs.")
     parser.add_argument("--junit", type=Path, required=True)
     parser.add_argument("--node", type=Path, required=True)
+    parser.add_argument("--browser", type=Path, required=True)
     parser.add_argument("--live", type=Path, required=True)
     parser.add_argument("--out", type=Path, default=OUT)
     args = parser.parse_args(argv)
     parts, services, day = count_junit(args.junit)
+    parts.update(count_junit(args.browser)[0])
     live = [count_live(args.live / f"round{n}.json") for n in (1, 2)]
     data = build(parts, services, day, count_node(args.node.read_text(encoding="utf-8")), live)
     args.out.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")

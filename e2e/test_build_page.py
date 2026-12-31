@@ -7,6 +7,12 @@ import json
 from playwright.sync_api import expect
 
 
+LANDED = {
+    "public": False, "needs_key": False, "needs_gcp": False, "limits": {"message": 8000},
+    "features": {"cleanup": True, "keys": True, "google": True},
+}
+
+
 def step(sid, action, **params):
     return {"id": sid, "action": action, "params": params, "depends_on": []}
 
@@ -227,7 +233,7 @@ def test_a_server_restart_forgets_nothing_on_the_page(site, page):
     page.once("dialog", lambda dialog: dialog.accept())
     page.reload()
     expect(bar(page)).to_contain_text("1 piece is still running")
-    page.get_by_role("link", name="See or remove them").click()
+    page.get_by_role("link", name="See them").click()
     expect(standing(page)).to_contain_text("demo-photos")
     expect(standing(page)).to_contain_text("Was built. Check Google Cloud")
 
@@ -250,6 +256,7 @@ def test_starting_over_keeps_the_list(site, page):
 
 
 def test_remove_everything_clears_the_saved_list(site, page):
+    page.route("**/api/config", lambda route: route.fulfill(json=LANDED))
     page.route("**/api/cleanup", lambda route: route.fulfill(
         json={"results": [{"id": i, "status": "gone"} for i in route.request.post_data_json["ids"]], "standing": []}))
     build_two(site, page)
@@ -285,7 +292,7 @@ CODE = "PLANTED-cloud-code-2"
 
 def ask_for_keys(page):
     """A server that wants keys, until the real one does."""
-    page.route("**/api/config", lambda route: route.fulfill(json={"public": True, "needs_key": True, "needs_gcp": True, "limits": {}}))
+    page.route("**/api/config", lambda route: route.fulfill(json={**LANDED, "public": True, "needs_key": True, "needs_gcp": True}))
     page.route("**/api/key/check", lambda route: route.fulfill(json={"ok": True, "message": ""}))
     page.route("**/api/gcp/check", lambda route: route.fulfill(json={"ok": True, "message": "", "projects": [{"id": "demo-project", "name": "Demo"}]}))
     page.route("**/api/session/end", lambda route: route.fulfill(json={"ok": True}))
@@ -368,3 +375,99 @@ def test_closing_the_page_erases_the_keys(site, page):
     expect(page.locator("#card")).not_to_contain_text("Key added")
     expect(button(page, "Next: describe it")).to_be_disabled()
     assert len(ended) == 1
+
+
+# --- what the pages say ---
+
+
+def test_nothing_loads_from_another_site(site, context):
+    """Also proves that the safety headers let the pages work."""
+    page = context.new_page()
+    asked, blocked = [], []
+    page.on("request", lambda r: asked.append(r.url))
+    page.on("console", lambda m: blocked.append(m.text) if "Content Security Policy" in m.text else None)
+    for path in ("/", "/tech", "/tests", "/sources", "/build"):
+        page.goto(path)
+        expect(page.locator("h1")).to_be_visible()
+    assert page.evaluate("document.fonts.ready.then(() => document.fonts.check('16px Figtree') && document.fonts.check('700 16px \"Bricolage Grotesque\"'))")
+    assert [url for url in asked if not url.startswith((site.url, "data:"))] == []
+    assert blocked == []
+
+
+def test_promises_change_by_themselves_when_a_feature_lands(site, page):
+    soon = page.get_by_text("coming soon", exact=False)
+    page.goto("/")
+    expect(soon.first).to_be_visible()
+    today = soon.count()
+    page.goto("/build")
+    expect(page.locator("#card .note")).to_contain_text("coming soon")
+    expect(page.locator("#card")).not_to_contain_text("Remove everything")
+    page.route("**/api/config", lambda route: route.fulfill(json=LANDED))
+    page.goto("/")
+    expect(page.locator("[data-soon]:visible")).to_have_count(0)
+    assert today > 0
+    page.goto("/build")
+    expect(page.locator("#card .note")).to_contain_text("press Remove everything")
+
+
+def test_online_without_keys_it_says_coming_soon(site, page):
+    page.route("**/api/config", lambda route: route.fulfill(json={**LANDED, "needs_key": True, "needs_gcp": True, "features": {}}))
+    page.goto("/build")
+    expect(page.locator("#card")).to_contain_text("Coming soon")
+    expect(page.locator("#gemini-key")).to_have_count(0)
+    expect(button(page, "Next: describe it")).to_be_disabled()
+    expect(button(page, "Try a sample instead")).to_be_enabled()
+
+
+def test_a_failed_config_can_be_tried_again(site, page):
+    page.route("**/api/config", lambda route: route.fulfill(status=500, json={}))
+    page.goto("/build")
+    expect(button(page, "Next: describe it")).to_be_disabled()
+    page.unroute("**/api/config")
+    button(page, "Try again").click()
+    expect(button(page, "Next: describe it")).to_be_enabled()
+
+
+def test_a_long_message_is_named_and_kept(site, page):
+    open_describe(page)
+    send(page, "photos " * 1200)
+    expect(page.locator("#card")).to_contain_text("That message is too long. Keep it under 8,000 characters.")
+    assert len(page.locator("#ask").input_value()) == 8400
+
+
+def test_the_confirmation_gets_the_focus(site, page):
+    page.route("**/api/config", lambda route: route.fulfill(json=LANDED))
+    build_two(site, page)
+    title(page, "It's in your cloud")
+    expect(bar(page)).to_contain_text("See or remove them")
+    button(page, "Remove everything").click()
+    expect(page.locator(".sure")).to_be_focused()
+    button(page, "Keep them").click()
+    expect(button(page, "Remove everything")).to_be_focused()
+
+
+def test_a_piece_has_one_name_on_every_step(site, page):
+    site.cloud_ok.clear()
+    site.block_on = "topics"
+    site.answers = [plan(PHOTOS, FOUND)]
+    get_plan(page, "photos and an alert")
+    names = page.locator(".pieces .piece strong").all_text_contents()
+    yes(page, "Yes, build these 2")
+    expect(page.locator("#card .lines li strong")).to_have_text(names)
+    site.cloud_ok.set()
+    title(page, "It's in your cloud")
+    expect(standing(page).locator("strong")).to_have_text(names)
+
+
+def test_a_build_that_breaks_off_does_not_claim_to_know(site, page):
+    site.answers = [plan(PHOTOS)]
+    get_plan(page, "a place for photos")
+
+    async def broken(_text):
+        raise RuntimeError("the turn died")
+
+    site.app.state.ui.backend.send = broken
+    yes(page, "Yes, build it")
+    title(page, "We're not sure it started")
+    expect(page.locator("#card .lines")).to_contain_text("Not sure. Check Google Cloud")
+    expect(page.locator("#card")).not_to_contain_text("**")

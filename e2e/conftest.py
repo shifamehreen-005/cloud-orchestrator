@@ -68,7 +68,7 @@ class Site:
     def start(self) -> None:
         if old := getattr(self, "thread", None):
             old.join(timeout=20)
-        app = scripted_server(self.monkeypatch, [])
+        app = self.app = scripted_server(self.monkeypatch, [])
         self.monkeypatch.setattr(fake_llm, "complete_json", self._model)
         self.server = uvicorn.Server(
             uvicorn.Config(app, host="127.0.0.1", port=self.port, log_level="warning", timeout_graceful_shutdown=1)

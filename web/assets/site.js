@@ -11,6 +11,7 @@ const PAGES = { "/": "about", "/build": "build", "/tech": "tech", "/tests": "tes
 const SCRIPTS = { build: "./build.js", tech: "./tech.js", tests: "./tests.js" };
 let leave = null;
 let trip = 0;
+let features = null; // what the server can do today
 
 function drawBar() {
   let bar = document.getElementById("bar");
@@ -22,13 +23,21 @@ function drawBar() {
     bar = h("div", { id: "bar", role: "status" });
     document.body.prepend(bar);
   }
-  bar.replaceChildren(h("div", { class: "wrap" }, barText(running.count()), h("a", { href: "/build#cloud" }, "See or remove them")));
+  bar.replaceChildren(h("div", { class: "wrap" }, barText(running.count()), h("a", { href: "/build#cloud" }, features?.cleanup ? "See or remove them" : "See them")));
+}
+
+/** The pages say "coming soon" until the server says the feature is there. */
+async function dropSoon() {
+  features ||= (await createApi(keys).config().catch(() => null))?.features;
+  for (const note of document.querySelectorAll("[data-soon]")) note.hidden = note.dataset.soon.split(" ").every((name) => features?.[name] === true);
+  drawBar();
 }
 
 async function start() {
   const mine = trip;
   placeBlobs();
   drawBar();
+  dropSoon();
   const script = SCRIPTS[document.body.dataset.page];
   if (!script) return;
   const page = await import(script);

@@ -10,6 +10,7 @@ const WORDS = {
   no_project: "Pick a Google Cloud project first.",
   busy: "Something is already running. Wait for it to finish, then try again.",
   key_in_message: KEY_WARNING,
+  too_long: "That message is too long. Make it shorter and send it again.",
   session_gone: "This session has ended. Start again.",
   offline: "We couldn't reach the server. Check your connection, then try again.",
 };

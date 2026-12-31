@@ -5,3 +5,4 @@ import "./keys.test.js";
 import "./format.test.js";
 import "./api.test.js";
 import "./memory.test.js";
+import "./style.test.js";

@@ -1,5 +1,6 @@
 // What the build page works out from the server's snapshot and live events.
 
+import { plainText } from "./format.js";
 import { sameName } from "./money.js";
 
 export const STEP_NAMES = ["Connect", "Describe", "Check", "Build", "Your cloud"];
@@ -162,6 +163,20 @@ export function keepBuilt(before, now) {
   });
 }
 
+/** The title while building. `unsure`: the turn broke off, so a piece may exist. */
+export function buildTitle({ lost, stopped, unsure }) {
+  if (lost) return "We lost touch with the server";
+  if (unsure) return "We're not sure it started";
+  return stopped !== null ? "It didn't start" : "Building it now";
+}
+
+/** The title of the last step: how many pieces are there, and the ones that didn't finish. */
+export function cloudTitle(count, unfinished, practice) {
+  if (count) return unfinished.length ? "Some of it is in your cloud" : "It's in your cloud";
+  if (practice) return "That was a practice run";
+  return unfinished.some((p) => p.state === "unknown") ? "We're not sure what got built" : "Nothing new was built";
+}
+
 /** Where a finished turn leads: chat, plan or built. */
 export function turnOutcome(snap, events, planBefore) {
   if (events.some((e) => e.kind === "step_end")) return "built";
@@ -191,7 +206,7 @@ export function progressLine(event, pieces = []) {
   if (event.kind === "plan") return { blob, text: "The plan is drawn up" };
   if (event.kind === "question") return { blob, text: "Working out what to ask you" };
   if (event.kind !== "info" || !message || /^(tool |event stream|pass |warn |using )/i.test(message)) return null;
-  return { blob, text: message.slice(0, 140) };
+  return { blob, text: plainText(message).slice(0, 140) };
 }
 
 export const stillWorking = (lastNews, now) => now - lastNews >= 20000;

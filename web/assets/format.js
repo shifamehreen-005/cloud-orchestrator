@@ -4,21 +4,27 @@ import { safeGoogleUrl } from "./money.js";
 
 const INLINE = /\*\*([^*]+)\*\*|`([^`]+)`|\[([^\]]+)\]\(([^)\s]+)\)|(https:\/\/(?:console\.)?cloud\.google\.com\/[^\s<>()"'`]*[^\s<>()"'`.,;:!?])/g;
 
+/** Text without Markdown marks, for the places that show one plain line. */
+export const plainText = (text) => String(text ?? "").replace(/^\s*#{1,6}\s+/gm, "").replace(/#{2,6}\s*|\*\*|`/g, "");
+// Marks that were never closed, or sit where no heading can be.
+const tidy = (text) => text.replace(/#{2,6}\s*|\*\*|`/g, "");
+
 export function parseSpans(line) {
   const spans = [];
+  const plain = (text) => { if (tidy(text)) spans.push({ text: tidy(text) }); };
   let at = 0;
   for (const m of line.matchAll(INLINE)) {
-    if (m.index > at) spans.push({ text: line.slice(at, m.index) });
-    if (m[1]) spans.push({ text: m[1], bold: true });
+    if (m.index > at) plain(line.slice(at, m.index));
+    if (m[1]) spans.push({ text: tidy(m[1]), bold: true });
     else if (m[2]) spans.push({ text: m[2], code: true });
     else if (m[5]) spans.push({ text: m[5], href: m[5] });
     else {
       const href = safeGoogleUrl(m[4]);
-      spans.push(href ? { text: m[3], href } : { text: m[3] });
+      spans.push(href ? { text: tidy(m[3]), href } : { text: tidy(m[3]) });
     }
     at = m.index + m[0].length;
   }
-  if (at < line.length) spans.push({ text: line.slice(at) });
+  if (at < line.length) plain(line.slice(at));
   return spans;
 }
 
@@ -46,7 +52,7 @@ export function parseReply(text) {
       continue;
     }
     if (!line || /^(Progress|Progreso): /.test(line) || /^\|[\s|:-]+\|$/.test(line)) continue;
-    const heading = line.match(/^#{1,6}\s+(.*)$/);
+    const heading = line.match(/^(?:#\s+|#{2,6}\s*)(.*)$/);
     const numbered = line.match(/^\d+[.)]\s+(.*)$/);
     const bullet = line.match(/^[-*•]\s+(.*)$/);
     if (heading) blocks.push({ type: "heading", spans: parseSpans(heading[1]) });

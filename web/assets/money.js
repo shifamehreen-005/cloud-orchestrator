@@ -15,11 +15,19 @@ export const MONEY_NOTE = {
   ],
 };
 
+const SOON = " A Remove button for this page is coming soon.";
+/** Only promise Remove everything once the server can do it. */
+export const moneyLines = (canRemove) => (canRemove ? MONEY_NOTE.lines
+  : [...MONEY_NOTE.lines.slice(0, -1), ["When you're done, delete what you built in Google Cloud.", ` The last step links to each piece.${SOON}`]]);
+
 export const DONE_NOTE = {
   strong: "Done testing? Remove everything.",
   text: " These stay in your account and can cost money, even after you close this page.",
   sample: " This sample costs nothing, but real pieces stay in your account and can cost money, even after you close this page.",
 };
+
+export const doneNote = (canRemove) => (canRemove ? DONE_NOTE
+  : { ...DONE_NOTE, strong: "Done testing? Delete these in Google Cloud.", text: `${DONE_NOTE.text}${SOON}` });
 
 export const WALLET_TITLE = "Your Google credit";
 export const WALLET_QUESTION = "Where are you with Google Cloud?";

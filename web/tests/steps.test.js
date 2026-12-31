@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  blockSpots, describe, isYes, landing, planPieces, progressLine, shortName, stepStates, stillWorking, turnOutcome,
+  blockSpots, buildTitle, cloudTitle, describe, isYes, landing, planPieces, progressLine, shortName, stepStates, stillWorking, turnOutcome,
 } from "../assets/steps.js";
 import { IDEAS, SAMPLE_COST } from "../assets/sample.js";
 
@@ -126,4 +126,16 @@ test("the server's facts reach the page, and a delete lands no block", () => {
   assert.equal(pieces[1].approval, "Anyone on the internet can open this");
   assert.deepEqual(landing(pieces).map((b) => [b.piece.id, b.at]), [["s2", 1]]);
   assert.match(describe("monitoring.create_alert").why, /It doesn't email you yet\.$/);
+});
+
+test("the title says when we can't be sure", () => {
+  assert.equal(buildTitle({ lost: false, stopped: null, unsure: false }), "Building it now");
+  assert.equal(buildTitle({ lost: true, stopped: null, unsure: false }), "We lost touch with the server");
+  assert.equal(buildTitle({ lost: false, stopped: "x", unsure: false }), "It didn't start");
+  assert.equal(buildTitle({ lost: false, stopped: "x", unsure: true }), "We're not sure it started");
+  assert.equal(cloudTitle(2, [], false), "It's in your cloud");
+  assert.equal(cloudTitle(1, [{ state: "failed" }], false), "Some of it is in your cloud");
+  assert.equal(cloudTitle(0, [], true), "That was a practice run");
+  assert.equal(cloudTitle(0, [{ state: "failed" }], false), "Nothing new was built");
+  assert.equal(cloudTitle(0, [{ state: "failed" }, { state: "unknown" }], false), "We're not sure what got built");
 });

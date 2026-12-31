@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  BUDGET, MONEY_NOTE, NO_BILLING, WALLETS, afterCleanup, barText, cardLine, costText,
+  BUDGET, DONE_NOTE, MONEY_NOTE, NO_BILLING, doneNote, moneyLines, WALLETS, afterCleanup, barText, cardLine, costText,
   isBillingBlock, mayBuild, needsTick, safeConsoleUrl, safeGoogleUrl, standingFrom, tickText,
 } from "../assets/money.js";
 
@@ -140,4 +140,12 @@ test("a delete has no cost, and a risky piece needs the tick", () => {
   assert.equal(mayBuild([open], false), false);
   assert.equal(mayBuild([open], true), true);
   assert.equal(tickText([open]), "I agree. Anyone on the internet can open this (demo-web).");
+});
+
+test("Remove everything is only promised when it exists", () => {
+  assert.deepEqual(moneyLines(true), MONEY_NOTE.lines);
+  const today = JSON.stringify([moneyLines(false), doneNote(false)]);
+  assert.doesNotMatch(today, /Remove everything/);
+  assert.match(today, /coming soon/);
+  assert.deepEqual(doneNote(true), DONE_NOTE);
 });

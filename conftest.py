@@ -16,8 +16,12 @@ for _name in (
     "ALLOWED_PROJECTS",
     "NAME_PREFIX",
     "DRY_RUN",
+    "PUBLIC",
 ):
     os.environ.pop(_name, None)
+
+# FastAPI's test client calls itself "testserver". tests/test_web_guard.py checks the real names.
+os.environ["PUBLIC_HOST"] = "testserver,localhost,127.0.0.1"
 
 # Offline tests must not call Gemini. Agents constructed after this see the fake LLM.
 os.environ["FAKE_LLM"] = "1"
