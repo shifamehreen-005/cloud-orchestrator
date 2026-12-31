@@ -60,26 +60,8 @@ def _client(turns: list[dict[str, Any]] | None = None) -> TestClient:
     return TestClient(create_app(FakeChat(turns), load_env=False))
 
 
-def test_index_has_empty_state_and_static_assets():
+def test_snapshot_starts_empty():
     with _client() as client:
-        page = client.get("/")
-        assert page.status_code == 200
-        html = page.text
-        assert "What to type" in html
-        assert "Progress" in html
-        assert "Diagram" in html
-        assert "Results" in html
-        assert "Cleanup" in html
-        css = client.get("/static/style.css")
-        js = client.get("/static/app.js")
-        assert css.status_code == 200
-        assert js.status_code == 200
-        assert "EventSource" in js.text
-        assert "Approve" in html
-        assert "Decline" in html
-        assert "awaiting_confirmation" in js.text
-        assert 'sendMessage("yes")' in js.text
-        assert 'sendMessage("no")' in js.text
         snap = client.get("/api/snapshot").json()
         assert snap["empty"] is True
         assert snap["awaiting_confirmation"] is False

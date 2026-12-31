@@ -1,0 +1,60 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createApi, friendlyError } from "../assets/api.js";
+import { createKeys } from "../assets/keys.js";
+import { NO_BILLING } from "../assets/money.js";
+
+const KEY = "PLANTED-gemini-value";
+const reply = (status, body) => ({ ok: status < 400, status, json: async () => { if (body === undefined) throw new Error("x"); return body; } });
+
+function setup(...answers) {
+  const calls = [];
+  const keys = createKeys(() => 0);
+  keys.setGemini(KEY);
+  const api = createApi(keys, async (url, init) => { calls.push({ url, init }); const a = answers.shift(); if (a instanceof Error) throw a; return a; });
+  return { api, calls, keys };
+}
+
+test("the key travels in a header, never in the URL or body", async () => {
+  const { api, calls } = setup(reply(200, { reply: "hi" }));
+  await api.chat("hello");
+  assert.equal(calls[0].init.headers["X-Gemini-Key"], KEY);
+  assert.doesNotMatch(calls[0].url + calls[0].init.body, /PLANTED/);
+});
+
+test("a missing route is null, not a crash", async () => {
+  const { api } = setup(reply(404, { detail: "Not Found" }), reply(404), reply(405));
+  assert.equal(await api.config(), null);
+  assert.equal(await api.checkKey(), null);
+  assert.equal(await api.cleanup(["1"]), null);
+});
+
+test("errors become plain words with no key in them", async () => {
+  const { api } = setup(reply(401, { error: { code: "bad_key", message: `Key ${KEY} is wrong.` } }), new Error(`net ${KEY}`), reply(500));
+  await assert.rejects(api.chat("x"), (e) => e.code === "bad_key" && !/PLANTED/.test(e.message));
+  await assert.rejects(api.chat("x"), (e) => e.code === "offline" && !/PLANTED/.test(e.message));
+  await assert.rejects(api.chat("x"), (e) => e.message.length > 10);
+});
+
+test("a server saying session_gone with 404 is an error, not a missing route", async () => {
+  const { api } = setup(reply(404, { error: { code: "session_gone", message: "Gone." } }));
+  await assert.rejects(api.cleanup(["1"]), { code: "session_gone" });
+});
+
+test("cleanup always sends confirm", async () => {
+  const { api, calls } = setup(reply(200, { results: [] }));
+  await api.cleanup(["1", "2"]);
+  assert.deepEqual(JSON.parse(calls[0].init.body), { ids: ["1", "2"], confirm: true });
+});
+
+test("paused billing uses the owner's words and link", () => {
+  assert.deepEqual(friendlyError("no_billing", "whatever"), NO_BILLING);
+  assert.equal(friendlyError("odd", "Server words.").text, "Server words.");
+});
+
+test("ending the session survives the tab closing", () => {
+  const { api, calls } = setup(reply(200, {}));
+  api.end();
+  assert.equal(calls[0].url, "/api/session/end");
+  assert.equal(calls[0].init.keepalive, true);
+});

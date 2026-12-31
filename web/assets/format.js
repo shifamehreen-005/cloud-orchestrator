@@ -1,0 +1,51 @@
+// Turns the planner's small bit of Markdown into plain data. The page builds
+// elements from it with textContent, so nothing in a reply can run as HTML.
+import { safeConsoleUrl } from "./money.js";
+
+const INLINE = /\*\*([^*]+)\*\*|`([^`]+)`|\[([^\]]+)\]\(([^)\s]+)\)/g;
+
+export function parseSpans(line) {
+  const spans = [];
+  let at = 0;
+  for (const m of line.matchAll(INLINE)) {
+    if (m.index > at) spans.push({ text: line.slice(at, m.index) });
+    if (m[1]) spans.push({ text: m[1], bold: true });
+    else if (m[2]) spans.push({ text: m[2], code: true });
+    else {
+      const href = safeConsoleUrl(m[4]);
+      spans.push(href ? { text: m[3], href } : { text: m[3] });
+    }
+    at = m.index + m[0].length;
+  }
+  if (at < line.length) spans.push({ text: line.slice(at) });
+  return spans;
+}
+
+export function parseReply(text) {
+  const blocks = [];
+  const lines = String(text ?? "").split(/\r?\n/);
+  const last = () => blocks[blocks.length - 1];
+  const addTo = (type, key, value) => {
+    if (last()?.type !== type) blocks.push({ type, [key]: [] });
+    last()[key].push(value);
+  };
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i].trim();
+    if (line.startsWith("```")) {
+      const body = [];
+      for (i += 1; i < lines.length && !lines[i].trim().startsWith("```"); i += 1) body.push(lines[i]);
+      if (!/^```mermaid/i.test(line)) blocks.push({ type: "code", text: body.join("\n") });
+      continue;
+    }
+    if (!line || /^(Progress|Progreso): /.test(line) || /^\|[\s|:-]+\|$/.test(line)) continue;
+    const heading = line.match(/^#{1,6}\s+(.*)$/);
+    const numbered = line.match(/^\d+[.)]\s+(.*)$/);
+    const bullet = line.match(/^[-*•]\s+(.*)$/);
+    if (heading) blocks.push({ type: "heading", spans: parseSpans(heading[1]) });
+    else if (numbered) addTo("ol", "items", parseSpans(numbered[1]));
+    else if (bullet) addTo("ul", "items", parseSpans(bullet[1]));
+    else if (/^\|.*\|$/.test(line)) addTo("table", "rows", line.slice(1, -1).split("|").map((c) => parseSpans(c.trim())));
+    else blocks.push({ type: "text", spans: parseSpans(line) });
+  }
+  return blocks;
+}

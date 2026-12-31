@@ -1,82 +1,131 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Cloud Orchestrator</title>
-  <link rel="stylesheet" href="/static/style.css">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>About Cloud Orchestrator</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@600;700;800&amp;family=Figtree:wght@400;500;600;700&amp;display=swap">
+<link rel="stylesheet" href="/assets/style.css">
+<script type="module" src="/assets/site.js"></script>
 </head>
-<body>
-  <header class="top">
-    <div>
-      <h1>Cloud Orchestrator</h1>
-      <p class="tagline">Describe a backend in plain English. Review the plan, then build it in your own project.</p>
-    </div>
-    <button type="button" id="reset-btn" class="ghost">New session</button>
-  </header>
+<body data-page="about">
+<header class="top"><div class="wrap">
+<a class="brand" href="/">Cloud Orchestrator</a>
+<nav aria-label="Main">
+<a href="/" aria-current="page">About</a>
+<a href="/tech">Tech</a>
+<a href="/tests">Tests</a>
+<a href="/sources">Sources</a>
+<a href="/build" class="go">Build</a>
+</nav>
+</div></header>
+<main>
+<section class="hero"><div class="wrap">
+<div class="words">
+<h1>Say what you need. Get it built in Google Cloud.</h1>
+<p>Describe your app in plain words. You'll see a plan and what may cost money. Nothing is built until you say yes, and it all goes in your own account.</p>
+<div class="row">
+<a class="btn main" href="/build">Start building</a>
+<a class="btn white" href="/build#sample">Try a sample, no keys needed</a>
+</div>
+</div>
+<div class="art">
+<svg viewBox="0 -3 480 423" role="img" aria-label="A smiling cloud in a yellow hard hat lowers a block onto a stack of blocks labelled photos, records and alerts">
+<g>
+<path d="M150 158c-34 0-58-22-58-50 0-27 22-47 49-48 10-30 38-48 72-48 38 0 68 23 76 56 31 0 55 19 55 45s-24 45-56 45z" fill="#ffffff" stroke="#14213d" stroke-width="5" stroke-linejoin="round"/>
+<path d="M150 44c4-30 30-44 62-44s58 14 62 44z" fill="#ffb703" stroke="#14213d" stroke-width="5" stroke-linejoin="round"/>
+<path d="M136 46h152" stroke="#14213d" stroke-width="10" stroke-linecap="round"/>
+<path d="M212 2v38" stroke="#14213d" stroke-width="5"/>
+<circle cx="188" cy="92" r="6" fill="#14213d"/><circle cx="240" cy="92" r="6" fill="#14213d"/>
+<path d="M200 110c8 9 20 9 28 0" fill="none" stroke="#14213d" stroke-width="5" stroke-linecap="round"/>
+<path d="M214 160v44" stroke="#14213d" stroke-width="5"/>
+</g>
+<g class="blk">
+<rect x="134" y="204" width="160" height="66" rx="10" fill="#ff8a5b" stroke="#14213d" stroke-width="5"/>
+<text x="214" y="246" text-anchor="middle" font-family="Figtree, sans-serif" font-weight="700" font-size="24" fill="#14213d">alerts</text>
+</g>
+<rect x="70" y="282" width="160" height="66" rx="10" fill="#ffd166" stroke="#14213d" stroke-width="5"/>
+<text x="150" y="324" text-anchor="middle" font-family="Figtree, sans-serif" font-weight="700" font-size="24" fill="#14213d">records</text>
+<rect x="238" y="282" width="160" height="66" rx="10" fill="#7bd3b2" stroke="#14213d" stroke-width="5"/>
+<text x="318" y="324" text-anchor="middle" font-family="Figtree, sans-serif" font-weight="700" font-size="24" fill="#14213d">photos</text>
+<rect x="30" y="352" width="410" height="70" rx="10" fill="#1d56db" stroke="#14213d" stroke-width="5"/>
+<text x="235" y="394" text-anchor="middle" font-family="Figtree, sans-serif" font-weight="700" font-size="24" fill="#ffffff">your Google Cloud</text>
+</svg>
+</div>
+</div></section>
 
-  <main class="layout">
-    <section class="chat-pane" aria-label="Chat">
-      <div id="empty-state" class="empty">
-        <h2>What to type</h2>
-        <p>Say what you want to run, which Google Cloud project to use, and a short name prefix. The assistant asks for anything that is missing, including a password when a database needs one. It never invents secrets.</p>
-        <p>Try one of these:</p>
-        <div class="examples" id="examples"></div>
-      </div>
-      <div id="transcript" class="transcript" hidden></div>
-      <div id="confirm-bar" class="confirm-bar" hidden>
-        <p>This step costs money or cannot be undone.</p>
-        <div class="row">
-          <button type="button" id="approve-btn">Approve</button>
-          <button type="button" id="decline-btn" class="ghost">Decline</button>
-        </div>
-      </div>
-      <form id="chat-form" class="composer">
-        <label class="sr-only" for="chat-input">Message</label>
-        <textarea id="chat-input" rows="3" placeholder="Describe the backend you want…" required></textarea>
-        <button type="submit" id="send-btn">Send</button>
-      </form>
-    </section>
+<section class="wrap part">
+<h2>You wanted somewhere to keep photos. You got a list of cloud chores.</h2>
+<div class="two">
+<div>
+<h3>Doing it yourself</h3>
+<ul class="plain chores">
+<li>Pick the right service</li>
+<li>Turn on its API</li>
+<li>Choose a region</li>
+<li>Find a name nobody has used</li>
+<li>Set permissions</li>
+<li>Work out the cost</li>
+<li>Remember to delete it</li>
+</ul>
+</div>
+<div>
+<h3>With Cloud Orchestrator</h3>
+<p class="quote">"I'm making a lost-and-found for my dorm. I need a place for photos, a list of items, and an alert when something is found."</p>
+<p>It asks about anything that's missing, then shows you the plan.</p>
+</div>
+</div>
+</section>
 
-    <section class="side-pane" aria-label="Run details">
-      <nav class="tabs" role="tablist">
-        <button type="button" class="tab active" data-tab="progress" role="tab" aria-selected="true">Progress</button>
-        <button type="button" class="tab" data-tab="diagram" role="tab" aria-selected="false">Diagram</button>
-        <button type="button" class="tab" data-tab="results" role="tab" aria-selected="false">Results</button>
-        <button type="button" class="tab" data-tab="cleanup" role="tab" aria-selected="false">Cleanup</button>
-      </nav>
+<section class="wrap part">
+<h2>From a sentence to something real</h2>
+<ol class="plain four">
+<li style="--c: #1d56db"><h3>1. Connect</h3><p>Add your Gemini key and a Google Cloud code that stops working after about an hour.</p></li>
+<li style="--c: #ffb703"><h3>2. Describe</h3><p>Say what you're making. You don't need to know what any service is called.</p></li>
+<li style="--c: #ff8a5b"><h3>3. Check</h3><p>See each piece, why you need it and whether it may cost money. Change it or say no.</p></li>
+<li style="--c: #46b78c"><h3>4. Build</h3><p>Watch it appear, open it in Google Cloud, and remove it when you're done.</p></li>
+</ol>
+</section>
 
-      <div id="tab-progress" class="tab-panel" role="tabpanel">
-        <p class="hint">Live timeline of planning, checks, and build steps.</p>
-        <ol id="progress-list" class="timeline"></ol>
-        <p id="progress-empty" class="muted">No steps yet. Send a message to start.</p>
-      </div>
+<section class="wrap">
+<div class="keys">
+<div>
+<h2>Your keys stay yours</h2>
+<p>We never ask for your Google password or a key file.</p>
+<a href="/tech">See where a key goes</a>
+</div>
+<ul>
+<li>They stay in the open tab. We don't save them.</li>
+<li>Close or reload the tab and they're gone.</li>
+<li>They're also erased after 30 minutes without use.</li>
+<li>While connected, this site can act in your Google Cloud, so it always asks before it builds or deletes.</li>
+</ul>
+</div>
+</section>
 
-      <div id="tab-diagram" class="tab-panel" role="tabpanel" hidden>
-        <p class="hint">Plan graph. The interactive view loads here when it is installed.</p>
-        <div id="diagram-empty" class="muted">No diagram yet. After a plan is ready, it appears here.</div>
-        <iframe id="diagram-frame" title="Plan diagram" hidden></iframe>
-        <pre id="diagram-mermaid" class="mermaid" hidden></pre>
-      </div>
-
-      <div id="tab-results" class="tab-panel" role="tabpanel" hidden>
-        <p class="hint">What was made, where to open it, and the cost tier.</p>
-        <div id="results-list" class="cards"></div>
-        <p id="results-empty" class="muted">No resources yet. Results show up after a build.</p>
-      </div>
-
-      <div id="tab-cleanup" class="tab-panel" role="tabpanel" hidden>
-        <p class="hint">Deletes resources whose names start with this session’s prefix. The script asks before it deletes.</p>
-        <div id="cleanup-empty" class="muted">A cleanup command appears after a plan sets a name prefix.</div>
-        <div id="cleanup-box" hidden>
-          <p>Prefix: <code id="cleanup-prefix"></code></p>
-          <pre id="cleanup-command"></pre>
-          <button type="button" id="copy-cleanup" class="ghost">Copy command</button>
-        </div>
-      </div>
-    </section>
-  </main>
-
-  <script src="/static/app.js"></script>
+<section class="fit"><div class="wrap two">
+<div>
+<h2>Good for</h2>
+<ul>
+<li>Students and first-time builders</li>
+<li>Hackathon teams short on time</li>
+<li>Learning what the pieces are and how they fit</li>
+</ul>
+</div>
+<div>
+<h2>Not for</h2>
+<ul>
+<li>Systems a business already depends on</li>
+<li>Private or regulated data</li>
+<li>Exact price quotes. Always check Google's own pricing</li>
+</ul>
+</div>
+</div></section>
+</main>
+<footer class="wrap foot">
+<p>Started as a team project at the 2025 Google ADK Hackathon, then rebuilt so anyone can use it. Not a Google product.</p>
+<a href="https://github.com/shifamehreen-005/cloud-orchestrator">Code on GitHub</a>
+</footer>
 </body>
 </html>

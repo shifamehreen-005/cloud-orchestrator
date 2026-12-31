@@ -1,0 +1,59 @@
+// Calls to our own server. A route the server doesn't have yet answers null.
+import { NO_BILLING } from "./money.js";
+
+const WORDS = {
+  bad_key: "That Gemini key didn't work. Check it and paste it again.",
+  no_quota: "Your Gemini key has run out of uses for now. Try again later, or use another key.",
+  bad_token: "That Google Cloud code didn't work. Get a new one and paste it again.",
+  expired_token: "Your Google Cloud code has run out. Get a new one and paste it again.",
+  no_project: "Pick a Google Cloud project first.",
+  busy: "Something is already running. Wait for it to finish, then try again.",
+  session_gone: "This session has ended. Start again.",
+  offline: "We couldn't reach the server. Check your connection, then try again.",
+};
+const UNKNOWN = "Something went wrong on our side. Try again in a moment.";
+
+/** Words, and sometimes a link, for an error code. */
+export function friendlyError(code, message = "") {
+  if (code === "no_billing") return NO_BILLING;
+  return { text: message || WORDS[code] || UNKNOWN };
+}
+
+function apiError(code, message) {
+  return Object.assign(new Error(message), { code });
+}
+
+export function createApi(keys, fetcher = (...args) => fetch(...args)) {
+  async function call(path, { method = "GET", body, optional = false } = {}) {
+    const init = { method, headers: { ...keys.headers() }, cache: "no-store" };
+    if (body !== undefined) {
+      init.headers["Content-Type"] = "application/json";
+      init.body = JSON.stringify(body);
+    }
+    let response;
+    try {
+      response = await fetcher(path, init);
+    } catch {
+      throw apiError("offline", WORDS.offline);
+    }
+    const data = await response.json().catch(() => null);
+    if (response.ok && data) return data;
+    const code = String(data?.error?.code || "");
+    if (!code && optional && [404, 405, 501].includes(response.status)) return null;
+    throw apiError(code || "unknown", keys.scrub(friendlyError(code, data?.error?.message).text));
+  }
+
+  return {
+    config: () => call("/api/config", { optional: true }),
+    snapshot: () => call("/api/snapshot", { optional: true }),
+    chat: (message) => call("/api/chat", { method: "POST", body: { message } }),
+    reset: () => call("/api/session/reset", { method: "POST" }),
+    checkKey: () => call("/api/key/check", { method: "POST", optional: true }),
+    checkGcp: () => call("/api/gcp/check", { method: "POST", optional: true }),
+    cleanup: (ids) => call("/api/cleanup", { method: "POST", body: { ids, confirm: true }, optional: true }),
+    /** Sent as the tab closes, so nobody waits for the answer. */
+    end() {
+      Promise.resolve(fetcher("/api/session/end", { method: "POST", headers: { ...keys.headers() }, keepalive: true })).catch(() => {});
+    },
+  };
+}

@@ -16,6 +16,7 @@ import asyncio
 import importlib
 import json
 import logging
+import mimetypes
 import os
 import threading
 import time
@@ -39,6 +40,18 @@ logger = logging.getLogger("orchestrator_core.server")
 REPO_ROOT = Path(__file__).resolve().parents[1]
 WEB_DIR = REPO_ROOT / "web"
 DAG_WEB_DIR = WEB_DIR / "dag"
+ASSETS_DIR = WEB_DIR / "assets"
+PAGES = {
+    "/": "index.html",
+    "/build": "build.html",
+    "/tech": "tech.html",
+    "/tests": "tests.html",
+    "/sources": "sources.html",
+}
+# Windows can map .js to text/plain, and browsers refuse to run modules served that way.
+mimetypes.add_type("text/javascript", ".js")
+mimetypes.add_type("text/css", ".css")
+mimetypes.add_type("application/json", ".json")
 
 APP_NAME = "cloud-orchestrator-ui"
 USER_ID = "local-user"
@@ -593,11 +606,15 @@ def create_app(
         return {"ok": True, "adk": adk_version, "dag": load_dag_module() is not None}
 
     @app.get("/")
-    async def index() -> FileResponse:
-        index_path = WEB_DIR / "index.html"
-        if not index_path.is_file():
-            raise HTTPException(status_code=500, detail="web/index.html is missing")
-        return FileResponse(index_path)
+    @app.get("/build")
+    @app.get("/tech")
+    @app.get("/tests")
+    @app.get("/sources")
+    async def page(request: Request) -> FileResponse:
+        path = WEB_DIR / PAGES[request.url.path]
+        if not path.is_file():
+            raise HTTPException(status_code=500, detail=f"web/{path.name} is missing")
+        return FileResponse(path)
 
     @app.get("/api/snapshot")
     async def snapshot() -> dict[str, Any]:
@@ -712,8 +729,8 @@ def create_app(
             raise HTTPException(status_code=404, detail="not found")
         return FileResponse(target)
 
-    if WEB_DIR.is_dir():
-        app.mount("/static", StaticFiles(directory=str(WEB_DIR)), name="static")
+    if ASSETS_DIR.is_dir():
+        app.mount("/assets", StaticFiles(directory=str(ASSETS_DIR)), name="assets")
 
     return app
 

@@ -1,0 +1,118 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  BUDGET, MONEY_NOTE, NO_BILLING, WALLETS, afterCleanup, barText, cardLine, costText,
+  isBillingBlock, mayBuild, needsTick, safeConsoleUrl, standingFrom,
+} from "../assets/money.js";
+
+const LIMITS = "https://cloud.google.com/free/docs/free-cloud-features#free-tier-usage-limits";
+
+test("the three account choices keep the owner's words", () => {
+  assert.deepEqual(WALLETS.map((w) => w.name), ["New here", "Credit used up", "Already paying"]);
+  assert.equal(WALLETS[0].text, "New accounts can get $300 of credit for 90 days. Google asks for a card to sign up.");
+  assert.equal(WALLETS[1].text, "If your trial ended, Google stops your projects, so nothing will build until you upgrade to a paid account. After that, small use within Google's monthly free limits still costs nothing, and anything above goes to your card.");
+  assert.equal(WALLETS[2].text, "Small use within Google's monthly free limits costs nothing. Anything above goes to your card.");
+  assert.deepEqual(WALLETS.map((w) => w.url), ["https://cloud.google.com/free", LIMITS, LIMITS]);
+  assert.deepEqual(WALLETS.map((w) => w.link), ["See Google's offer", "See the free limits", "See the free limits"]);
+  assert.equal(BUDGET.url, "https://console.cloud.google.com/billing/budgets");
+});
+
+test("only people without credit see the card line", () => {
+  assert.equal(cardLine(0), "");
+  assert.equal(cardLine(1), "Anything above the free limits goes to your card.");
+  assert.equal(cardLine(2), cardLine(1));
+});
+
+test("the paused-billing message is the owner's text", () => {
+  assert.equal(NO_BILLING.text, "Google has paused billing on this project. If your free trial ended, upgrade to a paid account, then try again.");
+  assert.equal(NO_BILLING.url, "https://console.cloud.google.com/billing");
+  assert.equal(isBillingBlock({ guard_status: "BLOCK" }, "Billing is not enabled on project demo."), true);
+  assert.equal(isBillingBlock({ guard_status: "BLOCK" }, "No permission to read billing for project demo."), false);
+  assert.equal(isBillingBlock({ guard_status: "PASS" }, "Billing is not enabled"), false);
+});
+
+test("the red note says who pays and how to stop", () => {
+  assert.equal(MONEY_NOTE.title, "Real builds use your own money");
+  assert.equal(MONEY_NOTE.lines.length, 5);
+  assert.match(MONEY_NOTE.lines[4][0], /press Remove everything/);
+});
+
+test("a paid piece, or one with no known cost, needs the tick", () => {
+  assert.equal(needsTick([{ cost: "free" }, { cost: "low" }]), false);
+  assert.equal(needsTick([{ cost: "free" }, { cost: "paid" }]), true);
+  assert.equal(needsTick([{ cost: "" }]), true);
+  assert.equal(mayBuild([{ cost: "paid" }], false), false);
+  assert.equal(mayBuild([{ cost: "paid" }], true), true);
+  assert.equal(mayBuild([{ cost: "low" }], false), true);
+  assert.equal(mayBuild([], true), false);
+});
+
+test("cost labels never promise that something is free", () => {
+  for (const cost of ["free", "low", "paid", "", "odd"]) assert.doesNotMatch(costText({ cost }), /\bfree\b/i);
+  assert.doesNotMatch(costText({ cost: "free", cost_text: "Free" }), /\bfree\b/i);
+  assert.equal(costText({ cost: "paid", cost_text: "about $8 a month" }), "about $8 a month");
+});
+
+test("only Google Cloud console links are used", () => {
+  const good = "https://console.cloud.google.com/storage/browser/x?project=demo";
+  assert.equal(safeConsoleUrl(good), good);
+  for (const bad of [
+    "javascript:alert(1)", "http://console.cloud.google.com/", "https://console.cloud.google.com.evil.com/",
+    "https://console.cloud.google.com@evil.com/", "https://evil.com/https://console.cloud.google.com/", "", null, 5,
+  ]) assert.equal(safeConsoleUrl(bad), "");
+});
+
+const made = (action, resource, status = "created") => ({ action, resource, status });
+
+test("the server's own standing list wins when it is there", () => {
+  assert.deepEqual(standingFrom({ standing: [], results: [made("storage.create_bucket", "a")] }), []);
+  assert.equal(standingFrom({ standing: [{ id: "1", name: "a" }] })[0].id, "1");
+});
+
+test("without a standing list, only things really made count", () => {
+  const names = (snap) => standingFrom(snap).map((p) => p.name);
+  assert.deepEqual(names({ results: [
+    made("storage.create_bucket", "a"),
+    made("firestore.create_db", "b", "exists_owned"),
+    made("pubsub.create_topic", "c", "failed"),
+    made("pubsub.create_topic", "", "ok"),
+    made("iam.grant_role", "someone", "updated"),
+    made("compute.create_vm", "d", "needs_approval"),
+  ] }), ["a", "b"]);
+  assert.deepEqual(names(null), []);
+});
+
+test("something deleted drops off, unless it was made again later", () => {
+  const results = [made("storage.create_bucket", "a"), made("storage.delete_bucket", "a", "deleted")];
+  const end = (status, ts) => ({ kind: "step_end", action: "storage.x", status, message: `${status} a`, ts });
+  assert.deepEqual(standingFrom({ results }), []);
+  assert.deepEqual(standingFrom({ results, progress: [end("created", 1), end("deleted", 2)] }), []);
+  assert.equal(standingFrom({ results, progress: [end("deleted", 1), end("created", 2)] }).length, 1);
+});
+
+const pieces = [{ id: "1", name: "a" }, { id: "2", name: "b" }, { id: "3", name: "c" }];
+
+test("only a piece confirmed gone leaves the list", () => {
+  const left = afterCleanup(pieces, { results: [
+    { id: "1", status: "gone" },
+    { id: "2", status: "failed", message: "It still has files in it." },
+    { id: "3", status: "by_hand", console_url: "https://console.cloud.google.com/x" },
+  ], standing: [] });
+  assert.deepEqual(left.map((p) => p.id), ["2", "3"]);
+  assert.equal(left[0].note, "It still has files in it.");
+  assert.equal(left[1].console_url, "https://console.cloud.google.com/x");
+  assert.equal(left[1].can_remove, false);
+});
+
+test("a piece with no result, or still listed by the server, stays", () => {
+  assert.equal(afterCleanup(pieces, { results: [] }).length, 3);
+  assert.equal(afterCleanup(pieces, {}).length, 3);
+  const left = afterCleanup(pieces, { results: pieces.map((p) => ({ id: p.id, status: "gone" })), standing: [{ id: "2", name: "b" }] });
+  assert.deepEqual(left.map((p) => p.id), ["2"]);
+});
+
+test("the bar counts what is still running", () => {
+  assert.equal(barText(0), "");
+  assert.equal(barText(1), "1 piece is still running in your Google Cloud.");
+  assert.equal(barText(3), "3 pieces are still running in your Google Cloud.");
+});

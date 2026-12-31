@@ -1,0 +1,759 @@
+// The build page: Connect, Describe, Check, Build, Your cloud.
+import { createApi, friendlyError } from "./api.js";
+import { blob } from "./blobs.js";
+import { h, out, s } from "./dom.js";
+import { parseReply } from "./format.js";
+import { keys } from "./keys.js";
+import {
+  BUDGET, DONE_NOTE, MONEY_NOTE, NO_BILLING, TICK_TEXT, WALLETS, WALLET_QUESTION, WALLET_TITLE,
+  afterCleanup, cardLine, costText, isBillingBlock, mayBuild, needsTick, safeConsoleUrl, standingFrom,
+} from "./money.js";
+import { running } from "./running.js";
+import { IDEAS } from "./sample.js";
+import {
+  COLORS, PLAN_ONLY_NOTE, STEP_NAMES, blockSpots, describe, isYes, planKey, planPieces,
+  progressLine, shortName, stepStates, stillWorking, turnOutcome,
+} from "./steps.js";
+
+const CONNECT = 0, DESCRIBE = 1, CHECK = 2, BUILD = 3, CLOUD = 4;
+const FREE_PAGE = "https://cloud.google.com/free";
+const EXAMPLE_BLOCKS = ["photos", "records", "alerts"];
+const api = createApi(keys);
+
+// Kept while the tab is open, so visiting another page and coming back loses nothing.
+const fresh = () => ({
+  step: CONNECT, far: CONNECT, chat: [], draft: IDEAS[0].text, snap: null, pieces: [], states: [],
+  busy: false, live: null, ticked: false, confirm: false, stopped: null, lost: false, asking: "",
+  problem: null, error: null, notice: "", cleared: 0, command: "",
+});
+let S = fresh();
+let config = null; // null until the server answers
+let wallet = 0;
+let projects = null; // the list from Google, or null when the server has no list
+let sample = null; // { idea, standing } while trying the sample
+let leftovers = []; // real pieces from sessions that were started over
+let events = [];
+let since = 0;
+let lastNews = 0;
+let source = null;
+let timer = 0;
+let landed = 0;
+
+const needs = (what) => Boolean(config?.[what]);
+const connected = () => config && (!needs("needs_key") || keys.hasGemini()) && (!needs("needs_gcp") || (keys.hasGcp() && keys.project()));
+const projectName = () => keys.project() || S.snap?.project || config?.project || "";
+const standing = () => (sample ? sample.standing : running.list());
+const labelOf = (p) => p.label || describe(p.action || "").label;
+const words = ["No", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine"];
+const pieceCount = (n) => `${words[n] || n} piece${n === 1 ? "" : "s"}`;
+
+// ---- small parts ----
+
+const button = (kind, text, onclick, disabled = false) => h("button", { type: "button", class: `btn ${kind}`, onclick, disabled }, text);
+const toCloud = (url) => safeConsoleUrl(url) && out(safeConsoleUrl(url), "Open in Google Cloud");
+
+function warnIcon() {
+  return s("svg", { viewBox: "0 0 44 40", width: 44, height: 40, "aria-hidden": "true" },
+    s("path", { d: "M22 4L41 36H3z", fill: "#c2321a", stroke: "#c2321a", "stroke-width": 5, "stroke-linejoin": "round" }),
+    s("path", { d: "M22 14v11", stroke: "#fff", "stroke-width": 4, "stroke-linecap": "round" }),
+    s("circle", { cx: 22, cy: 31.5, r: 2.5, fill: "#fff" }));
+}
+const redLine = (strong, text) => h("div", { class: "note line", role: "note" }, warnIcon(), h("p", null, strong && h("strong", null, strong), text));
+
+function spans(list) {
+  return list.map((x) => (x.href ? out(x.href, x.text) : x.bold ? h("strong", null, x.text) : x.code ? h("code", null, x.text) : x.text));
+}
+function replyParts(text) {
+  return h("div", { class: "reply" }, parseReply(text).map((b) => {
+    if (b.type === "heading") return h("h3", null, spans(b.spans));
+    if (b.type === "ol" || b.type === "ul") return h(b.type, null, b.items.map((i) => h("li", null, spans(i))));
+    if (b.type === "table") return h("table", null, b.rows.map((r, i) => h("tr", null, r.map((c) => h(i ? "td" : "th", null, spans(c))))));
+    if (b.type === "code") return h("pre", null, b.text);
+    return h("p", null, spans(b.spans));
+  }));
+}
+const errorBox = (at = "") => S.error && (S.error.at || "") === at && h("p", { class: "box bad", role: "alert" }, S.error.text, S.error.url && [" ", out(S.error.url, S.error.link)]);
+const noticeBox = () => S.notice && h("p", { class: "box info", role: "status" }, S.notice);
+const sampleTag = () => sample && h("p", { class: "sample" }, "Sample: made-up data, nothing real");
+
+const liveText = () => (stillWorking(lastNews, Date.now()) ? `Still working. ${S.live.text}` : S.live.text);
+const liveLine = () => S.busy && S.live && h("div", { class: "live", id: "live" }, blob(S.live.blob, 72, true), h("p", null, liveText()));
+
+/** Read out by screen readers. The element stays put while the card is redrawn. */
+function say(text) {
+  const line = document.getElementById("say");
+  if (line && line.textContent !== text) line.textContent = text;
+}
+
+// ---- drawing ----
+
+function draw(focus = false) {
+  const card = document.getElementById("card");
+  if (!card) return;
+  const steps = [drawConnect, drawDescribe, drawCheck, drawBuild, drawCloud];
+  card.replaceChildren(h("div", null, sampleTag(), steps[S.step]()));
+  document.getElementById("rail").replaceChildren(...STEP_NAMES.map((name, i) => h("li", null, h("button", {
+    type: "button",
+    class: i < S.step ? "past" : "",
+    "aria-current": i === S.step ? "step" : null,
+    disabled: i !== S.step && (i > S.far || i === BUILD || S.busy || S.confirm || (i === CHECK && !S.pieces.length)),
+    onclick: () => goTo(i),
+  }, name))));
+  drawBlocks();
+  if (focus) {
+    const title = card.querySelector("h1");
+    title?.setAttribute("tabindex", "-1");
+    title?.focus({ preventScroll: true });
+    scrollTo(0, 0);
+  }
+}
+
+function drawBlocks() {
+  const pieces = S.step === CLOUD ? standing().map((p) => ({ short: shortName(p, S.pieces) })) : S.pieces;
+  const planned = pieces.length > 0;
+  const shown = (planned || S.step >= BUILD ? pieces.map((p) => p.short) : EXAMPLE_BLOCKS).slice(0, 9);
+  const up = (i) => planned && (S.step === CLOUD || (S.step === BUILD && S.states[i]?.state === "ready"));
+  const count = pieces.filter((_, i) => up(i)).length;
+  const { spots, lift } = blockSpots(shown.length);
+  const label = (x, y, text, fill = "#14213d") => s("text", { x, y, "text-anchor": "middle", "font-family": "Figtree, sans-serif", "font-weight": 700, "font-size": 19, fill }, text);
+  const ink = { stroke: "#14213d", "stroke-width": 4 };
+  const art = s("svg", { viewBox: `0 ${-lift} 320 ${380 + lift}`, role: "img", "aria-label": `A cloud in a hard hat above your building site. ${count} of ${shown.length} blocks are in place.` },
+    s("g", { transform: `translate(0 ${-lift})` },
+      s("path", { d: "M104 132c-26 0-44-17-44-38s17-36 37-37c8-23 29-37 55-37 29 0 52 18 58 43 24 0 42 15 42 35s-18 34-43 34z", fill: "#fff", ...ink }),
+      s("path", { d: "M104 44c3-23 23-34 47-34s45 11 48 34z", fill: "#ffb703", ...ink }),
+      s("path", { d: "M92 45h118", stroke: "#14213d", "stroke-width": 8, "stroke-linecap": "round" }),
+      s("circle", { cx: 132, cy: 80, r: 5, fill: "#14213d" }), s("circle", { cx: 172, cy: 80, r: 5, fill: "#14213d" }),
+      s("path", { d: "M142 94c6 7 14 7 20 0", fill: "none", ...ink, "stroke-linecap": "round" })),
+    shown.map((text, i) => s("g", { class: up(i) && i >= landed ? "blk" : null },
+      s("rect", { x: spots[i].x, y: spots[i].y, width: 124, height: 52, rx: 8, fill: up(i) ? COLORS[i % COLORS.length] : "#fff", "stroke-dasharray": up(i) ? null : "7 6", ...ink }),
+      label(spots[i].x + 62, spots[i].y + 33, text.length > 11 ? `${text.slice(0, 10)}…` : text))),
+    s("rect", { x: 8, y: 292, width: 304, height: 58, rx: 8, fill: "#1d56db", ...ink }),
+    label(160, 328, "your Google Cloud", "#fff"));
+  landed = count;
+  const note = S.step === CLOUD ? (pieces.length ? `${pieceCount(pieces.length)} in place.` : "The site is clear.")
+    : S.step === BUILD ? `${count} of ${pieces.length} in place`
+      : S.step === CHECK ? "Dotted blocks are only a plan." : "Your blocks will land here.";
+  document.getElementById("blocks").replaceChildren(art, h("p", null, note));
+}
+
+// ---- 1. Connect ----
+
+function moneyNote() {
+  return h("div", { class: "note", role: "note", "aria-label": "Money reminder" }, warnIcon(), h("div", null,
+    h("h2", null, MONEY_NOTE.title),
+    h("ul", null, MONEY_NOTE.lines.map(([strong, text]) => h("li", null, strong && h("strong", null, strong), text)))));
+}
+
+function creditBox() {
+  const now = WALLETS[wallet];
+  return h("div", { class: "box credit" },
+    h("h2", null, WALLET_TITLE),
+    h("p", null, WALLET_QUESTION),
+    h("div", { class: "toggles", role: "group", "aria-label": WALLET_QUESTION }, WALLETS.map((w, i) => h("button", {
+      type: "button", id: `wallet-${i}`, "aria-pressed": String(i === wallet),
+      onclick: (e) => { wallet = i; e.target.closest(".credit").replaceWith(creditBox()); document.getElementById(`wallet-${i}`)?.focus(); },
+    }, w.name))),
+    h("p", { "aria-live": "polite" }, now.text, " ", out(now.url, now.link)),
+    h("p", null, out(BUDGET.url, BUDGET.link), BUDGET.text));
+}
+
+// The two boxes survive a redraw, so using one never wipes what was pasted in the other.
+const boxes = {};
+const emptyBoxes = () => Object.values(boxes).forEach((box) => { box.value = ""; });
+
+function secretField(id, label, placeholder, action, use) {
+  const input = boxes[id] ||= h("input", { id, type: "password", autocomplete: "off", spellcheck: "false", placeholder });
+  const submit = () => {
+    const value = input.value;
+    input.value = "";
+    use(value);
+  };
+  input.onkeydown = (e) => { if (e.key === "Enter") submit(); };
+  return [h("label", { class: "name", for: id }, label), h("div", { class: "field" }, input, button("main", action, submit, S.busy))];
+}
+
+function drawConnect() {
+  const askKey = needs("needs_key"), askGcp = needs("needs_gcp");
+  const title = askKey && askGcp ? "Connect your two accounts" : askKey || askGcp ? "Connect your account" : "You're ready to go";
+  return [
+    h("h1", null, title),
+    config && (askKey || askGcp)
+      ? h("p", null, "Your keys stay in this tab and disappear when you close it.")
+      : config && h("p", null, "Using the Google Cloud login on this computer", projectName() && [", in project ", h("strong", null, projectName())], "."),
+    moneyNote(),
+    noticeBox(), errorBox(),
+    askKey && [h("h2", { class: "gap" }, "Gemini key"), keys.hasGemini() ? added("Key added", "Remove", () => { keys.dropGemini(); S.far = CONNECT; draw(); }) : [
+      h("p", null, "Gemini is the AI that reads your request. Its use is billed to your key. ", out("https://aistudio.google.com/apikey", "Get a key")),
+      secretField("gemini-key", "Your Gemini key", "Paste your key", "Use this key", useKey),
+      errorBox("key"),
+    ]],
+    askGcp && [h("h2", { class: "gap" }, "Google Cloud"), keys.hasGcp() ? [
+      added("Connected", "Disconnect", () => { keys.dropGcp(); projects = null; S.far = CONNECT; draw(); }), projectPicker(),
+    ] : [
+      h("ol", { class: "howto" },
+        h("li", null, out("https://shell.cloud.google.com", "Open Cloud Shell"), " and sign in. It's a small command window from Google."),
+        h("li", null, "Paste this and press Enter: ", h("code", null, "gcloud auth print-access-token")),
+        h("li", null, "Copy the long code it shows, and paste it here.")),
+      secretField("gcp-code", "Your temporary code", "Paste the code", "Connect", useCode),
+      errorBox("gcp"),
+      h("p", { class: "small soft", style: "margin-top: 12px" }, "The code lets this site act in your Google Cloud for up to about an hour. We ask before every build or delete."),
+      h("p", { class: "small", style: "margin-top: 8px" }, out("https://console.cloud.google.com/freetrial", "New to Google Cloud? Set up an account first")),
+    ]],
+    creditBox(),
+    h("div", { class: "row" },
+      h("button", { type: "button", id: "next", class: "btn main", disabled: !connected() || S.busy, onclick: () => { sample && leaveSample(); goTo(DESCRIBE); } }, "Next: describe it"),
+      button("warm", "Try a sample instead", startSample, S.busy)),
+  ];
+}
+const added = (text, action, onclick) => h("p", { class: "added", role: "status" }, h("strong", null, text), button("link", action, onclick));
+
+function projectPicker() {
+  // Typing must not redraw the box, so only the Next button is updated.
+  const pick = (value) => {
+    keys.setProject(value);
+    document.getElementById("next").disabled = !connected();
+  };
+  if (projects?.length) {
+    return [h("label", { class: "name", for: "project" }, "Build in this project"),
+      h("select", { id: "project", onchange: (e) => pick(e.target.value) }, projects.map((p) => h("option", { value: p.id, selected: p.id === keys.project() }, p.name && p.name !== p.id ? `${p.name} (${p.id})` : p.id)))];
+  }
+  return [h("label", { class: "name", for: "project" }, "Your project ID"),
+    h("input", { id: "project", type: "text", autocomplete: "off", spellcheck: "false", placeholder: "my-first-project", value: keys.project(), oninput: (e) => pick(e.target.value) })];
+}
+
+async function check(at, ok, wrong, ask, drop) {
+  S.error = null;
+  S.notice = "";
+  if (!ok) {
+    S.error = { at, text: wrong };
+    return draw();
+  }
+  S.busy = true;
+  draw();
+  let answer = null;
+  try {
+    answer = await ask();
+    if (answer && answer.ok === false) {
+      S.error = { at, text: keys.scrub(answer.message) || wrong };
+      drop();
+    }
+  } catch (error) {
+    S.error = { at, ...friendlyError(error.code, error.message) };
+    drop();
+  }
+  S.busy = false;
+  draw();
+  return answer;
+}
+const useKey = (value) => check("key", keys.setGemini(value), "That doesn't look like a Gemini key. Copy it again and paste it.", api.checkKey, keys.dropGemini);
+async function useCode(value) {
+  const answer = await check("gcp", keys.setGcp(value), "That doesn't look like the code. Copy all of it and paste it again.", api.checkGcp, keys.dropGcp);
+  projects = Array.isArray(answer?.projects) ? answer.projects : null;
+  if (projects?.length && keys.hasGcp()) keys.setProject(projects[0].id);
+  draw();
+}
+
+// ---- 2. Describe ----
+
+function drawDescribe() {
+  const talked = S.chat.length > 0;
+  const box = h("textarea", { id: "ask", rows: talked ? 3 : 5, value: S.draft, readonly: Boolean(sample), disabled: S.busy, oninput: (e) => { S.draft = e.target.value; } });
+  box.addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) send(); });
+  return [
+    h("h1", null, "What are you making?"),
+    talked && h("div", { class: "chat", role: "log" }, S.chat.map((m) => (m.me
+      ? h("div", { class: "say me" }, m.text)
+      : h("div", { class: "from" }, blob("planner", 56), h("div", { class: "say them" }, replyParts(m.text)))))),
+    noticeBox(), errorBox(),
+    h("label", { for: "ask", style: "display: block; margin-top: 12px" }, sample ? "The sample can't read new requests, so pick one of these."
+      : talked ? "Answer, or say what to change." : "Say it like you'd tell a friend. Leave out passwords and private details."),
+    box,
+    (sample || !talked) && [
+      h("p", { style: "margin-top: 20px; font-weight: 600" }, sample ? "Pick one" : "Or start from one of these"),
+      h("div", { class: "ideas" }, IDEAS.map((idea) => h("button", {
+        type: "button", disabled: S.busy, onclick: () => { S.draft = idea.text; if (sample) sample.idea = idea; draw(); document.getElementById("ask").focus(); },
+      }, idea.name))),
+    ],
+    S.busy ? liveLine() : h("div", { class: "row", style: talked ? null : "margin-top: 0" },
+      button("main", talked && !sample ? "Send" : "Make a plan", send),
+      talked && S.pieces.length > 0 && button("", "See the plan", () => goTo(CHECK)),
+      talked && !sample && button("link", "Start over", () => askStartOver())),
+    S.asking === "over" && overBox(),
+    h("p", { class: "small soft", style: "margin-top: 10px" }, "This only makes a plan. It won't build anything."),
+  ];
+}
+
+function send() {
+  if (S.busy) return;
+  if (sample) return samplePlan();
+  const text = S.draft.trim();
+  if (!text) return document.getElementById("ask").focus();
+  // The server reads "yes" as "build it". Only the button on the plan may do that.
+  if (S.pieces.length && !S.snap?.needs_clarification && isYes(text)) {
+    S.notice = "To build it, use the yes button on the plan. To change it, say what to change.";
+    return draw();
+  }
+  S.chat.push({ me: true, text });
+  S.draft = "";
+  turn(text + PLAN_ONLY_NOTE, false);
+}
+
+// ---- 3. Check ----
+
+function drawCheck() {
+  const paid = S.pieces.some((p) => p.cost === "paid");
+  const line = typeof S.snap?.cost_line === "string" && !sample ? S.snap.cost_line.trim() : "";
+  const n = S.pieces.length;
+  const yes = button("main", n === 1 ? "Yes, build it" : `Yes, build these ${n}`, build, !mayBuild(S.pieces, S.ticked));
+  return [
+    h("h1", null, "Here's the plan"),
+    h("p", null, pieceCount(n), projectName() && !sample && [", in ", h("strong", null, projectName())], "."),
+    errorBox(),
+    S.problem && h("p", { class: "box bad" }, h("strong", null, "The project check found a problem. "), S.problem.text, S.problem.url && [" ", out(S.problem.url, S.problem.link)]),
+    h("ul", { class: "plain pieces" }, S.pieces.map((p, i) => h("li", { class: "piece" },
+      h("span", { "aria-hidden": "true", style: `background: ${COLORS[i % COLORS.length]}` }),
+      h("div", null, h("strong", null, p.label), h("div", null, p.why),
+        h("div", { class: "small soft" }, [p.service, p.name].filter(Boolean).join(" · "), " · ", h("span", { class: p.cost === "paid" ? "paid" : "" }, costText(p))))))),
+    !(paid && line) && h("p", { class: "box" }, h("strong", null, "About cost: "),
+      line || "small amounts of use are often free, but your account pays for anything above that.", " ", out(FREE_PAGE, "See Google's free limits")),
+    paid && line && redLine("", line),
+    needsTick(S.pieces) && h("label", { class: "tick" },
+      h("input", { type: "checkbox", checked: S.ticked, onchange: (e) => { S.ticked = e.target.checked; yes.disabled = !mayBuild(S.pieces, S.ticked); } }), TICK_TEXT),
+    !sample && cardLine(wallet) && h("p", { class: "cardline" }, cardLine(wallet)),
+    h("div", { class: "row" }, yes, button("", "Change something", () => goTo(DESCRIBE))),
+  ];
+}
+
+function build() {
+  if (S.busy || !mayBuild(S.pieces, S.ticked)) return;
+  S.stopped = null;
+  S.states = S.pieces.map(() => ({ state: "waiting" }));
+  landed = 0;
+  S.step = BUILD;
+  if (sample) return sampleBuild();
+  turn("yes", true);
+}
+
+// ---- 4. Build ----
+
+const STATE_WORDS = {
+  waiting: "Waiting", building: "Building…", ready: "Ready", practice: "Practice run, not built", approval: "Needs your yes",
+  failed: "Didn't work", skipped: "Not started", unknown: "Not sure. Check Google Cloud",
+};
+const stateRow = (p, i) => {
+  const { state, message } = S.states[i] || { state: "waiting" };
+  return h("li", { class: state }, h("div", null, h("strong", null, p.label), state === "failed" && message && h("div", { class: "small" }, message)), h("span", null, STATE_WORDS[state]));
+};
+
+function drawBuild() {
+  const title = S.confirm ? "One more yes" : S.lost ? "We lost touch with the server" : S.stopped !== null ? "It didn't start" : "Building it now";
+  return [
+    h("h1", null, title),
+    S.busy && !sample && h("p", null, "Keep this tab open. If you close it, some pieces may still get built."),
+    S.lost && h("p", null, "Some pieces may still be getting built. Check again, or look in ", out("https://console.cloud.google.com/", "Google Cloud"), "."),
+    errorBox(),
+    S.stopped && h("div", { class: "box bad" }, replyParts(S.stopped)),
+    h("ul", { class: "plain lines" }, S.pieces.map(stateRow)),
+    liveLine(),
+    S.confirm && !S.busy && [
+      redLine("This costs money or can't be undone.", " Nothing that needs this yes has been built."),
+      h("div", { class: "row" }, button("main", "Yes, build it", () => answer("yes")), button("", "No, leave it out", () => answer("no"))),
+    ],
+    !S.busy && !S.confirm && h("div", { class: "row" },
+      S.lost ? button("main", "Check again", recheck) : button("main", "Back to the plan", () => goTo(CHECK)),
+      button("", "Change something", () => goTo(DESCRIBE))),
+  ];
+}
+function answer(word) {
+  if (S.busy) return;
+  S.confirm = false;
+  turn(word, true);
+}
+
+// ---- 5. Your cloud ----
+
+function drawCloud() {
+  const list = standing();
+  const tried = S.pieces.map((p, i) => ({ ...p, ...S.states[i] })).filter((p) => ["failed", "unknown", "approval", "skipped"].includes(p.state));
+  const practice = S.states.some((x) => x.state === "practice");
+  if (S.cleared && !list.length) {
+    return [h("h1", null, "All cleared away"),
+      h("p", null, sample ? "In a real build, we'd check that every piece is gone." : S.cleared === 1 ? "We checked, and it's gone." : `We checked, and all ${S.cleared} pieces are gone.`),
+      h("div", { class: "row" }, button("main", "Build something new", () => goTo(DESCRIBE)))];
+  }
+  const removable = list.filter((p) => p.can_remove !== false);
+  const title = !list.length ? (practice ? "That was a practice run" : "Nothing new was built") : tried.length ? "Some of it is in your cloud" : "It's in your cloud";
+  const text = sample ? "This is a sample, so nothing real was built."
+    : practice ? "Practice mode is on, so nothing was built this time."
+      : !list.length ? "Nothing from this session is running." : projectName() ? ["These are now in ", h("strong", null, projectName()), "."] : "These are now in your Google Cloud.";
+  return [
+    h("h1", null, title),
+    h("p", null, text),
+    noticeBox(), errorBox(),
+    list.length > 0 && h("ul", { class: "plain lines" }, list.map((p) => h("li", null,
+      h("div", null, h("strong", null, labelOf(p)), h("div", { class: "small soft" }, [p.name, "Still running"].filter(Boolean).join(" · ")), p.note && h("div", { class: "small" }, p.note)),
+      !sample && toCloud(p.console_url)))),
+    tried.length > 0 && [h("h2", { class: "gap" }, "Not finished"), h("ul", { class: "plain lines", style: "margin-top: 8px" }, tried.map((p) => h("li", { class: p.state === "skipped" ? "" : "failed" },
+      h("div", null, h("strong", null, p.label), h("div", { class: "small" }, p.message || STATE_WORDS[p.state]), p.state === "failed" && h("div", { class: "small" }, "Part of it may exist, so check Google Cloud.")),
+      toCloud(p.url))))],
+    S.command && h("div", { class: "box info" }, h("p", null, "This version can't remove pieces from the page. Delete each one in Google Cloud, or run this in your terminal. It asks before it deletes."), h("p", { style: "margin-top: 10px" }, h("code", null, S.command))),
+    S.busy ? liveLine() : S.asking === "remove" ? h("div", { class: "sure", role: "group", "aria-label": "Confirm removal" },
+      h("p", null, h("strong", null, removable.length === 1 ? "Remove this piece and everything in it?" : `Remove all ${removable.length} pieces and everything in them?`), " You can't undo this."),
+      h("div", { class: "row" }, button("red", "Yes, remove them", remove), button("white", "Keep them", () => { S.asking = ""; draw(); })))
+      : [
+        list.length > 0 && redLine(DONE_NOTE.strong, sample ? DONE_NOTE.sample : DONE_NOTE.text),
+        h("div", { class: "row" },
+          button("main", list.length ? "Add something else" : "Change something", () => goTo(DESCRIBE)),
+          removable.length > 0 && button("red", "Remove everything", () => { S.asking = "remove"; draw(); }),
+          !sample && button("link", "Start over", askStartOver)),
+        S.asking === "over" && overBox(),
+      ],
+  ];
+}
+
+async function remove() {
+  const before = standing();
+  const ids = before.filter((p) => p.can_remove !== false).map((p) => p.id);
+  S.asking = "";
+  S.error = null;
+  S.notice = "";
+  if (sample) {
+    S.cleared = before.length;
+    sample.standing = [];
+    return draw(true);
+  }
+  work("worker", "Removing your pieces");
+  try {
+    const answer = await api.cleanup(ids);
+    if (answer) {
+      const left = afterCleanup(before, answer);
+      leftovers = leftovers.filter((p) => left.some((x) => x.id === p.id));
+      running.set(left);
+      S.cleared = before.length;
+      if (left.length) S.notice = `${pieceCount(left.length)} still there. Use the links to remove ${left.length === 1 ? "it" : "them"} in Google Cloud.`;
+    } else {
+      S.command = S.snap?.cleanup?.command || "";
+      S.notice = "Nothing was removed. Use the links to delete each piece in Google Cloud.";
+      running.set(before.map((p) => ({ ...p, can_remove: false })));
+    }
+  } catch (error) {
+    fail(error);
+    if (error.code === "offline") S.error = { text: "We lost touch with the server, so we can't tell what was removed. Check each piece in Google Cloud." };
+  }
+  rest();
+  draw(true);
+}
+
+// ---- starting over ----
+
+function askStartOver() {
+  if (!running.count()) return startOver();
+  S.asking = "over";
+  draw();
+}
+const overBox = () => h("div", { class: "sure", role: "alert" },
+  h("p", null, h("strong", null, `${pieceCount(running.count())} still running.`), " Starting over won't remove anything, and it can keep costing money."),
+  h("div", { class: "row" }, button("white", "Go back and remove them", () => { S.asking = ""; goTo(CLOUD); }), button("red", "Start over anyway", startOver)));
+
+function newSession() {
+  leftovers = running.list().map((p) => ({ ...p, can_remove: false, note: "From an earlier session. Remove this one in Google Cloud." }));
+  running.set(leftovers);
+  S = fresh();
+  S.far = connected() ? DESCRIBE : CONNECT;
+  S.step = S.far;
+}
+async function startOver() {
+  try {
+    await api.reset();
+    newSession();
+  } catch (error) {
+    fail(error);
+  }
+  draw(true);
+}
+
+// ---- talking to the server ----
+
+function work(who, text) {
+  S.busy = true;
+  S.live = { blob: who, text };
+  lastNews = Date.now();
+  clearInterval(timer);
+  timer = setInterval(() => {
+    keys.touch(); // waiting on a build is not being idle
+    const line = document.querySelector("#live p");
+    if (line && line.textContent !== liveText()) {
+      line.textContent = liveText();
+      say(liveText());
+    }
+  }, 1000);
+}
+function rest() {
+  S.busy = false;
+  S.live = null;
+  clearInterval(timer);
+}
+
+function onEvent(event) {
+  if (!event?.ts || event.ts <= since || !S.busy || sample) return;
+  events.push(event);
+  const line = progressLine(event, S.pieces);
+  if (line) {
+    say(line.text);
+    S.live = line;
+    lastNews = Date.now();
+  }
+  if (S.step === BUILD) {
+    S.states = stepStates(S.pieces, events);
+    draw();
+  } else if (line) {
+    document.getElementById("live")?.replaceWith(liveLine());
+  }
+}
+function listen() {
+  if (source && source.readyState !== EventSource.CLOSED) return;
+  source = new EventSource("/events");
+  source.onmessage = (message) => {
+    try {
+      onEvent(JSON.parse(message.data));
+    } catch { /* a broken event is skipped; the reply still arrives */ }
+  };
+}
+
+function takeSnapshot(snap) {
+  S.snap = snap;
+  const now = standingFrom(snap);
+  const ids = new Set(now.map((p) => p.id));
+  running.set([...now, ...leftovers.filter((p) => !ids.has(p.id))]);
+}
+
+async function turn(message, building) {
+  const before = planKey(S.snap);
+  since = Math.max(since, ...events.map((e) => e.ts), ...(S.snap?.progress || []).map((e) => e.ts || 0));
+  events = [];
+  S.error = null;
+  S.notice = "";
+  S.lost = false;
+  running.building(building);
+  work(building ? "guard" : "planner", building ? "Checking the plan once more" : "Reading what you asked for");
+  listen();
+  draw(true);
+  if (!building) document.getElementById("live")?.scrollIntoView({ block: "nearest" });
+  let snap = null;
+  try {
+    snap = await api.chat(message);
+    takeSnapshot(snap);
+  } catch (error) {
+    fail(error);
+    if (!building) {
+      // Give the words back so they can be sent again.
+      const mine = S.chat.pop();
+      if (mine?.me) S.draft = mine.text;
+    } else if (error.code === "offline" || error.code === "unknown") {
+      S.lost = true;
+      S.states = S.pieces.map((_, i) => (["ready", "failed"].includes(S.states[i]?.state) ? S.states[i] : { state: "unknown" }));
+    } else {
+      S.stopped = "";
+    }
+  }
+  running.building(S.lost);
+  rest();
+  if (snap) land(snap, before, building);
+  draw(S.step !== DESCRIBE);
+  if (S.step === DESCRIBE) {
+    document.getElementById("ask")?.focus();
+    say(S.error?.text || S.chat[S.chat.length - 1]?.text || "");
+  }
+}
+
+function land(snap, before, building) {
+  const mine = (snap.progress || []).filter((e) => e.ts > since);
+  if (mine.length) events = mine;
+  const reply = keys.scrub(snap.reply);
+  const outcome = turnOutcome(snap, events, before);
+  if (!building || outcome === "built") S.pieces = planPieces(snap);
+  if (outcome === "confirm" || outcome === "built" || building) {
+    const over = outcome === "built" || (building && outcome !== "confirm");
+    const ran = events.some((e) => e.kind === "step_end");
+    S.states = stepStates(S.pieces, events, over ? (ran ? snap.results : []) : undefined);
+    S.confirm = outcome === "confirm";
+    S.stopped = !S.confirm && !ran ? reply : null;
+    if (isBillingBlock(snap, reply)) {
+      S.stopped = "";
+      S.error = NO_BILLING;
+    }
+    S.cleared = 0;
+    S.command = "";
+    S.step = ran && !S.confirm ? CLOUD : BUILD;
+    S.far = Math.max(S.far, running.count() || ran ? CLOUD : CHECK);
+    if (S.step === CLOUD) S.ticked = false;
+    return;
+  }
+  if (outcome === "plan") {
+    S.chat.push({ text: "The plan is ready. You can still ask me to change it." });
+    S.ticked = false;
+    S.problem = planProblem(snap);
+    S.step = CHECK;
+    S.far = Math.max(S.far, CHECK);
+  } else {
+    S.chat.push({ text: reply || "I didn't get an answer. Try saying it another way." });
+  }
+}
+
+/** Why the project check would stop this plan, if it would. */
+function planProblem(snap) {
+  if (String(snap.guard_status).toUpperCase() !== "BLOCK") return null;
+  const said = events.filter((e) => e.agent === "guard" && e.kind === "error").map((e) => e.message).pop() || "";
+  const reason = keys.scrub(said).replace(/^BLOCK \w+: /, "").replace(/Plan is plan-only[^;]*;?\s*/, "").trim();
+  if (isBillingBlock(snap, reason)) return NO_BILLING;
+  return { text: reason || "Building it will probably stop until that's fixed." };
+}
+
+async function recheck() {
+  work("worker", "Checking what got built");
+  draw();
+  try {
+    const snap = await api.snapshot();
+    if (snap) {
+      takeSnapshot(snap);
+      const mine = (snap.progress || []).filter((e) => e.ts > since);
+      S.states = stepStates(S.pieces, mine, mine.some((e) => e.kind === "step_end") ? snap.results : undefined);
+      S.error = null;
+      if (mine.some((e) => e.kind === "step_end")) {
+        S.lost = false;
+        running.building(false);
+        S.step = CLOUD;
+        S.far = CLOUD;
+      }
+    }
+  } catch (error) {
+    fail(error);
+  }
+  rest();
+  draw(true);
+}
+
+function fail(error) {
+  S.error = friendlyError(error.code, error.message);
+  if (error.code === "bad_key") keys.dropGemini();
+  if (error.code === "bad_token" || error.code === "expired_token") {
+    keys.dropGcp();
+    projects = null;
+  }
+  if (["bad_key", "bad_token", "expired_token", "no_project"].includes(error.code) && config && !connected()) S.step = CONNECT;
+  if (error.code === "session_gone") {
+    const { error: shown } = S;
+    newSession();
+    S.error = shown;
+  }
+}
+
+// ---- the sample ----
+
+let parked = null;
+function startSample() {
+  if (S.busy) return;
+  if (!sample) parked = S;
+  sample = { idea: IDEAS[0], standing: [] };
+  S = fresh();
+  goTo(DESCRIBE);
+}
+function leaveSample() {
+  clearTimeout(timer);
+  sample = null;
+  S = parked || fresh();
+  parked = null;
+}
+function samplePlan() {
+  S.pieces = sample.idea.pieces;
+  goTo(CHECK);
+}
+function sampleBuild() {
+  let done = 0;
+  const show = () => {
+    S.states = S.pieces.map((_, i) => ({ state: i < done ? "ready" : i === done ? "building" : "waiting" }));
+    work("worker", done < S.pieces.length ? `Building: ${S.pieces[done].label}` : "All done");
+    draw(done === 0);
+    clearInterval(timer);
+    timer = setTimeout(() => {
+      if (done < S.pieces.length) {
+        done += 1;
+        return show();
+      }
+      rest();
+      sample.standing = S.pieces;
+      S.cleared = 0;
+      goTo(CLOUD);
+    }, 1100);
+  };
+  show();
+}
+
+// ---- moving around ----
+
+function goTo(step) {
+  if (step === CONNECT && sample) leaveSample();
+  if (step !== CONNECT) emptyBoxes();
+  S.step = step;
+  S.far = Math.max(S.far, step);
+  S.asking = "";
+  S.error = null;
+  S.notice = "";
+  if (step === DESCRIBE && !sample && S.chat.length === 0 && !S.draft) S.draft = IDEAS[0].text;
+  draw(true);
+}
+
+// Keys go on tab close, page unload and after 30 idle minutes, whichever page is open.
+addEventListener("pagehide", () => {
+  if (config?.public || keys.hasGemini() || keys.hasGcp()) api.end();
+  keys.clear();
+  emptyBoxes();
+});
+addEventListener("pageshow", (event) => { if (event.persisted) draw(); });
+for (const kind of ["pointerdown", "keydown"]) addEventListener(kind, () => { idleCheck(); keys.touch(); }, { capture: true, passive: true });
+function idleCheck() {
+  if (!keys.expireIfIdle()) return;
+  projects = null;
+  S.far = CONNECT;
+  if (!sample) S.step = CONNECT;
+  S.notice = "Your keys were erased after 30 minutes without use. Paste them again to carry on.";
+  draw();
+}
+setInterval(idleCheck, 30000);
+document.addEventListener("visibilitychange", idleCheck);
+
+async function load() {
+  if (config) return;
+  try {
+    config = (await api.config()) || {};
+  } catch (error) {
+    S.error = friendlyError(error.code, error.message);
+    return;
+  }
+  const snap = await api.snapshot().catch(() => null);
+  if (!snap || S.snap) return;
+  takeSnapshot(snap);
+  S.pieces = planPieces(snap);
+  if (running.count()) S.far = CLOUD;
+  if (!snap.empty && S.pieces.length) S.far = Math.max(S.far, CHECK);
+  S.chat = (snap.messages || []).filter((m) => !(m.role === "user" && /^(yes|no)$/.test(m.text)))
+    .map((m) => ({ me: m.role === "user", text: String(m.text).replace(PLAN_ONLY_NOTE.trim(), "").trim() }));
+  if (S.chat.length) S.draft = "";
+  if (snap.awaiting_confirmation) {
+    S.confirm = true;
+    S.step = BUILD;
+  }
+}
+
+export function mount() {
+  const want = location.hash;
+  if (want) history.replaceState(null, "", location.pathname);
+  if (want === "#sample") startSample();
+  draw();
+  load().then(() => {
+    if (want === "#cloud" && running.count() && !S.busy) {
+      if (sample) leaveSample();
+      goTo(CLOUD);
+    } else if (!sample || S.step === CONNECT) draw();
+  });
+}

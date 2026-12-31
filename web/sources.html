@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sources: Cloud Orchestrator</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@600;700;800&amp;family=Figtree:wght@400;500;600;700&amp;display=swap">
+<link rel="stylesheet" href="/assets/style.css">
+<script type="module" src="/assets/site.js"></script>
+</head>
+<body data-page="sources">
+<header class="top"><div class="wrap">
+<a class="brand" href="/">Cloud Orchestrator</a>
+<nav aria-label="Main">
+<a href="/">About</a>
+<a href="/tech">Tech</a>
+<a href="/tests">Tests</a>
+<a href="/sources" aria-current="page">Sources</a>
+<a href="/build" class="go">Build</a>
+</nav>
+</div></header>
+<main class="wrap page">
+<h1>Why we built it this way</h1>
+<div class="two why">
+<div><h2>Why this project?</h2>
+<p>Cloud setup is easy to get wrong, and few people are taught it.</p>
+<ul>
+<li>Cloud computing isn't commonly taught to undergraduates, which can leave them open to cost and security mistakes. <a href="https://arxiv.org/abs/2410.01032">Course paper, 2024</a></li>
+<li>A study of 251,000 Stack Overflow posts about cloud security blames technical errors, hard-to-use tools and poor support. <a href="https://pulse.internetsociety.org/en/blog/mapping-community-responses-to-cloud-security-misconfigurations/">Study summary</a></li></ul></div>
+<div><h2>Why three agents, not one?</h2>
+<p>For safety. The one that makes the plan can't approve it or build it.</p>
+<ul>
+<li>More agents aren't always better. One paper says the gains "often remain minimal". <a href="https://arxiv.org/abs/2503.13657">Cemri et al., 2025</a></li>
+<li>They can cost more. Anthropic saw about 15 times the tokens of a chat. <a href="https://www.anthropic.com/engineering/built-multi-agent-research-system">Anthropic, 2025</a></li>
+<li>So we'll test ours against one agent and show the result here.</li></ul></div>
+</div>
+<section class="then">
+<h2>Hackathon version and now</h2>
+<table class="t"><thead><tr><th scope="col" style="width: 22%">What</th><th scope="col" style="width: 39%">June 2025</th><th scope="col" style="width: 39%">Now</th></tr></thead><tbody>
+<tr><th scope="row">Who goes next</th><td>An AI chose the next agent</td><td>Fixed order, set in code</td></tr>
+<tr><th scope="row">AI model</th><td>Gemini 2.5 Flash</td><td>Gemini 3.5 Flash-Lite</td></tr>
+<tr><th scope="row">Automated tests</th><td>5</td><td>707</td></tr>
+<tr><th scope="row">Whose account</th><td>The one on the developer's computer</td><td>Yours, in your browser (being built)</td></tr>
+</tbody></table>
+<p><a href="https://www.youtube.com/watch?v=DC2GKJoG0vY">Watch the hackathon demo</a></p>
+</section>
+</main>
+</body>
+</html>

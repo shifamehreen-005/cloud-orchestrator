@@ -1,0 +1,189 @@
+// What the build page works out from the server's snapshot and live events.
+
+export const STEP_NAMES = ["Connect", "Describe", "Check", "Build", "Your cloud"];
+export const COLORS = ["#46b78c", "#ffd166", "#ff8a5b", "#7fa8ff"];
+
+// Added to every message sent from Describe. The planner obeys these words, which is
+// what makes "This only makes a plan" true even if someone types "build it now".
+export const PLAN_ONLY_NOTE = "\n\nPlan only. Don't build anything yet.";
+
+// A message that is nothing but "yes, build it" belongs on the plan's yes button.
+const YES = /^\s*(yes|yep|yeah|ok|okay|sure|go ahead|do it|proceed|build|create|make|sí|si|dale)([\s,.!]+(yes|please|go|ahead|do|build|create|make|it|them|this|that|all|now))*[\s,.!]*$/i;
+export const isYes = (text) => YES.test(text || "");
+
+// [match, label, short word for the block, why, service]
+const KINDS = [
+  [/^storage\./, "A place for files", "files", "Holds the pictures and files people upload.", "Cloud Storage"],
+  [/^firestore\./, "A list of records", "records", "Remembers each item and its details.", "Firestore"],
+  [/^pubsub\..*subscription/, "A listener", "listener", "Picks up each alert as it arrives.", "Pub/Sub"],
+  [/^pubsub\./, "An alert", "alerts", "Sends a message when something happens.", "Pub/Sub"],
+  [/^iam\./, "An app account", "account", "Lets your app use the other pieces safely.", "IAM"],
+  [/^secret/, "A safe for secrets", "secret", "Keeps a password out of your code.", "Secret Manager"],
+  [/^monitoring\..*alert/, "A health warning", "warning", "Tells you when something looks wrong.", "Cloud Monitoring"],
+  [/^monitoring\./, "A status page", "status", "Shows whether things are working.", "Cloud Monitoring"],
+  [/^bigquery\./, "A data table", "data", "Stores data you want to ask questions about.", "BigQuery"],
+  [/^compute\./, "A server", "server", "A computer that runs in the cloud.", "Compute Engine"],
+  [/^cloud_sql\./, "A SQL database", "database", "Stores your data in linked tables.", "Cloud SQL"],
+  [/^cloud_run\./, "A running app", "app", "Puts your app on the web.", "Cloud Run"],
+  [/^artifacts\./, "A shelf for app builds", "builds", "Keeps the packaged versions of your app.", "Artifact Registry"],
+  [/^logging\./, "A log keeper", "logs", "Saves a record of what happened.", "Cloud Logging"],
+  [/^vpc\./, "A private network", "network", "Lets your pieces talk to each other.", "VPC"],
+  [/^gke\./, "A cluster", "cluster", "Runs many containers together.", "Kubernetes Engine"],
+  [/^vertex/, "An AI model", "AI", "Trains or runs a model.", "Vertex AI"],
+  [/^dataflow\./, "A data pipeline", "pipeline", "Moves and changes data as it flows.", "Dataflow"],
+  [/^dataproc\./, "A big data job", "job", "Works through a lot of data.", "Dataproc"],
+  [/^cloud_deploy\./, "A release pipeline", "releases", "Rolls out new versions of your app.", "Cloud Deploy"],
+];
+// Actions that make something new. The rest change something that is already there.
+const MAKES = /\.(create|deploy|launch|submit|train|batch|snapshot|build|helm)/;
+
+export function describe(action = "") {
+  const kind = KINDS.find(([re]) => re.test(action));
+  if (!kind) return { label: "A piece of your cloud", short: "piece", why: "", service: "Google Cloud" };
+  const [, label, short, why, service] = kind;
+  if (MAKES.test(action)) return { label, short, why, service };
+  const verb = action.split(".")[1]?.replace(/_/g, " ") || "change";
+  return { label: verb[0].toUpperCase() + verb.slice(1), short, why: "Changes something you already have.", service };
+}
+
+/** One word for a block. The server's standing list has no action, so match by name. */
+export function shortName(piece, planned = []) {
+  const known = piece.short || planned.find((p) => p.name && p.name === piece.name)?.short;
+  if (known) return known;
+  if (piece.action) return describe(piece.action).short;
+  return String(piece.label || "piece").trim().split(/\s+/).pop();
+}
+
+const NAME_KEYS = [
+  "bucket", "bucket_name", "topic", "subscription", "database", "database_id", "secret_id", "account_id",
+  "instance", "service", "dataset", "table", "repository", "network", "sink", "cluster_name", "display_name", "name",
+];
+
+function nameOf(step) {
+  // A subscription also names its topic, and it's the subscription we're making.
+  const names = /subscription/.test(step.action) ? ["subscription", ...NAME_KEYS] : NAME_KEYS;
+  const key = names.find((k) => step.params?.[k]);
+  return key ? String(step.params[key]) : "";
+}
+
+const planSteps = (snap) => (Array.isArray(snap?.diagram?.plan?.steps) ? snap.diagram.plan.steps : []);
+export const planKey = (snap) => (planSteps(snap).length ? JSON.stringify(snap.diagram.plan) : "");
+
+/** The pieces to show, from plan_steps, or from the plan itself on an older server. */
+export function planPieces(snap) {
+  const steps = planSteps(snap);
+  const costs = new Map((snap?.diagram?.nodes || []).map((n) => n?.data || n || {}).map((n) => [n.id, n.cost]));
+  if (Array.isArray(snap?.plan_steps) && snap.plan_steps.length) {
+    return snap.plan_steps.map((p) => {
+      const step = steps.find((s) => s.id === p.id);
+      const known = describe(step?.action);
+      return {
+        id: p.id,
+        action: step?.action || "",
+        name: p.name || "",
+        label: p.label || known.label,
+        short: step ? known.short : String(p.label || "piece").split(" ").pop(),
+        why: p.why || known.why,
+        service: known.service,
+        cost: p.cost || "",
+        cost_text: p.cost_text || "",
+      };
+    });
+  }
+  return steps.map((s) => ({ id: s.id, action: s.action, name: nameOf(s), ...describe(s.action), cost: costs.get(s.id) || "", cost_text: "" }));
+}
+
+const sameName = (a, b) => a === b || a.endsWith(`/${b}`) || b.endsWith(`/${a}`);
+
+function stateOf(status, message) {
+  if (["created", "exists_owned", "updated", "deleted"].includes(status)) return "ready";
+  if (status === "ok") return /dry run/i.test(message || "") ? "practice" : "ready";
+  if (status === "needs_approval") return "approval";
+  return "failed";
+}
+
+/**
+ * The state of each piece: waiting, building, ready, practice, approval, failed,
+ * skipped or unknown. Pass `results` once the turn is over. After that, a piece
+ * the server said nothing about is never called ready.
+ */
+export function stepStates(pieces, events, results) {
+  const out = pieces.map(() => ({ state: "waiting", message: "" }));
+  const find = (e, open) => {
+    if (e.step_id) return pieces.findIndex((p) => p.id === e.step_id);
+    const same = pieces.map((p, i) => i).filter((i) => pieces[i].action === e.action && open(out[i].state));
+    return same.find((i) => pieces[i].name && String(e.message).includes(pieces[i].name)) ?? same[0] ?? -1;
+  };
+  const unfinished = (s) => s === "waiting" || s === "building";
+  for (const e of events) {
+    if (e.kind !== "step_start" && e.kind !== "step_end") continue;
+    const i = find(e, unfinished);
+    if (i < 0) continue;
+    // A bare "ok" is also what a practice run sends, so wait for the results.
+    if (e.kind === "step_start" || e.status === "ok") out[i] = { state: "building", message: "" };
+    else out[i] = { state: stateOf(e.status, e.message), message: "" };
+  }
+  if (!results) return out;
+
+  const left = [...results];
+  return out.map((now, i) => {
+    const p = pieces[i];
+    const at = left.findIndex((r) => r.action === p.action && (!r.resource || !p.name || sameName(r.resource, p.name)));
+    if (at >= 0) {
+      const [r] = left.splice(at, 1);
+      return { state: stateOf(r.status, r.message), message: r.message || "", url: r.console_url || "" };
+    }
+    if (now.state === "waiting") return { state: "skipped", message: "" };
+    if (now.state === "building") return { state: "unknown", message: "" };
+    return now;
+  });
+}
+
+/** Where a finished turn leads: chat, plan, confirm or built. */
+export function turnOutcome(snap, events, planBefore) {
+  if (snap?.awaiting_confirmation) return "confirm";
+  if (events.some((e) => e.kind === "step_end")) return "built";
+  if (snap?.needs_clarification || !planPieces(snap).length) return "chat";
+  if (planKey(snap) !== planBefore) return "plan";
+  return events.some((e) => e.kind === "plan" && e.agent === "orchestrator") ? "plan" : "chat";
+}
+
+/** One short line for a live event, or null when it's only noise. */
+export function progressLine(event, pieces = []) {
+  const blob = event.agent === "guard" ? "guard" : ["worker", "gcloud"].includes(event.agent) ? "worker" : "planner";
+  const message = String(event.message || "");
+  const piece = pieces.find((p) => (event.step_id ? p.id === event.step_id : p.action && p.action === event.action));
+  if (event.kind === "step_start") return { blob: "worker", text: `Building: ${piece?.label || "the next piece"}` };
+  if (event.kind === "step_end") {
+    const label = piece?.label || "One piece";
+    if (event.status === "ok") return null;
+    return { blob: "worker", text: { ready: `${label} is ready`, approval: `${label} needs your yes` }[stateOf(event.status)] || `${label} didn't work` };
+  }
+  if (event.agent === "orchestrator") return null;
+  if (event.kind === "phase") {
+    if (/^start planner/.test(message)) return { blob, text: "Reading what you asked for" };
+    if (/^start guard/.test(message)) return { blob, text: "Checking the names, the project and the cost" };
+    if (/^start worker/.test(message)) return { blob, text: "Getting ready to build" };
+    if (/^(start|end) /.test(message)) return null;
+  }
+  if (event.kind === "plan") return { blob, text: "The plan is drawn up" };
+  if (event.kind === "question") return { blob, text: "Working out what to ask you" };
+  if (event.kind !== "info" || !message || /^(tool |event stream|pass |warn |using )/i.test(message)) return null;
+  return { blob, text: message.slice(0, 140) };
+}
+
+export const stillWorking = (lastNews, now) => now - lastNews >= 20000;
+
+/** Blocks go in rows of two, then one, resting on the ground. `lift` raises the cloud. */
+export function blockSpots(count) {
+  const spots = [];
+  let row = 0;
+  while (spots.length < count) {
+    const y = 230 - row * 62;
+    const left = count - spots.length;
+    if (row % 2 === 0 && left > 1) spots.push({ x: 164, y }, { x: 32, y });
+    else spots.push({ x: 100, y });
+    row += 1;
+  }
+  return { spots, lift: Math.max(0, row - 2) * 62 };
+}

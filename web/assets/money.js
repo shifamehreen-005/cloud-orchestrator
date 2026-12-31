@@ -1,0 +1,146 @@
+// Everything the site says and decides about money and clean-up. No page code here.
+
+const CONSOLE = "https://console.cloud.google.com/";
+const LIMITS = "https://cloud.google.com/free/docs/free-cloud-features#free-tier-usage-limits";
+
+export const MONEY_NOTE = {
+  title: "Real builds use your own money",
+  // [bold part, the rest]
+  lines: [
+    ["Private to you:", " we build in your own Google Cloud, not ours."],
+    ["Usually $0:", " a small test with photos, a list and messages."],
+    ["Can cost more:", " servers and bigger databases, even when nobody uses them. A small Cloud SQL database starts at about $8 a month."],
+    ["", "We'll tell you before we build anything that costs money."],
+    ["When you're done, press Remove everything.", " It's on the last step."],
+  ],
+};
+
+export const DONE_NOTE = {
+  strong: "Done testing? Remove everything.",
+  text: " These stay in your account and can cost money, even after you close this page.",
+  sample: " This sample costs nothing, but real pieces stay in your account and can cost money, even after you close this page.",
+};
+
+export const WALLET_TITLE = "Your Google credit";
+export const WALLET_QUESTION = "Where are you with Google Cloud?";
+export const WALLETS = [
+  {
+    name: "New here",
+    text: "New accounts can get $300 of credit for 90 days. Google asks for a card to sign up.",
+    link: "See Google's offer",
+    url: "https://cloud.google.com/free",
+  },
+  {
+    name: "Credit used up",
+    text: "If your trial ended, Google stops your projects, so nothing will build until you upgrade to a paid account. After that, small use within Google's monthly free limits still costs nothing, and anything above goes to your card.",
+    link: "See the free limits",
+    url: LIMITS,
+  },
+  {
+    name: "Already paying",
+    text: "Small use within Google's monthly free limits costs nothing. Anything above goes to your card.",
+    link: "See the free limits",
+    url: LIMITS,
+  },
+];
+
+export const BUDGET = {
+  link: "Set a budget alert",
+  text: ". It emails you, but it doesn't stop the spending.",
+  url: `${CONSOLE}billing/budgets`,
+};
+
+export const NO_BILLING = {
+  text: "Google has paused billing on this project. If your free trial ended, upgrade to a paid account, then try again.",
+  link: "Open billing",
+  url: `${CONSOLE}billing`,
+};
+
+export const TICK_TEXT = "I understand this can cost money";
+
+export const cardLine = (wallet) => (wallet > 0 ? "Anything above the free limits goes to your card." : "");
+
+/** The project check stopped because billing is off. */
+export function isBillingBlock(snap, reply) {
+  return String(snap?.guard_status).toUpperCase() === "BLOCK" && /billing is (not enabled|disabled|off)/i.test(reply || "");
+}
+
+export function safeConsoleUrl(url) {
+  return typeof url === "string" && url.startsWith(CONSOLE) ? url : "";
+}
+
+const COST_TEXT = {
+  free: "usually costs nothing for small use",
+  low: "may cost a little with heavy use",
+  paid: "costs money while it exists",
+};
+
+export function costText(piece) {
+  const given = String(piece?.cost_text || "").trim();
+  if (given && !/^free\.?$/i.test(given)) return given;
+  return COST_TEXT[piece?.cost] || "cost not known, so check Google's pricing";
+}
+
+/** Paid pieces need the tick box. So does a piece whose cost we don't know. */
+export const needsTick = (pieces) => pieces.some((p) => p.cost !== "free" && p.cost !== "low");
+export const mayBuild = (pieces, ticked) => pieces.length > 0 && (ticked || !needsTick(pieces));
+
+const MADE = new Set(["created", "exists_owned", "updated"]);
+// These act on something that already exists, so they are not pieces of their own.
+const NOT_A_PIECE = /\.(delete|list|get|pull|publish|set|grant|update|access|cancel|stop|insert|seed|export|upload|promote|scale|rollback)/;
+
+function deletedLast(service, name, progress) {
+  let last = "";
+  let at = -1;
+  for (const e of progress || []) {
+    if (e.kind !== "step_end" || String(e.action).split(".")[0] !== service) continue;
+    if (String(e.message).split(" ").pop() === name && e.ts >= at) {
+      at = e.ts;
+      last = e.status;
+    }
+  }
+  return !last || last === "deleted";
+}
+
+/** Pieces from this session that still exist. */
+export function standingFrom(snap) {
+  if (Array.isArray(snap?.standing)) return snap.standing;
+  const results = Array.isArray(snap?.results) ? snap.results : [];
+  const service = (r) => String(r.action).split(".")[0];
+  const deleted = new Set(results.filter((r) => r.status === "deleted").map((r) => `${service(r)}:${r.resource}`));
+  return results
+    .filter((r) => MADE.has(r.status) && r.resource && !NOT_A_PIECE.test(r.action))
+    .filter((r) => !deleted.has(`${service(r)}:${r.resource}`) || !deletedLast(service(r), r.resource, snap.progress))
+    .map((r) => ({
+      id: `${r.action}:${r.resource}`,
+      action: r.action,
+      name: r.resource,
+      cost: r.cost,
+      console_url: r.console_url,
+      can_remove: true,
+    }));
+}
+
+/** What is left after a clean-up. A piece leaves the list only when it is confirmed gone. */
+export function afterCleanup(pieces, answer) {
+  const results = new Map((answer?.results || []).map((r) => [String(r.id), r]));
+  const listed = new Map((answer?.standing || []).map((p) => [String(p.id), p]));
+  return pieces
+    .filter((p) => results.get(String(p.id))?.status !== "gone" || listed.has(String(p.id)))
+    .map((p) => {
+      const r = results.get(String(p.id));
+      const next = { ...p, ...listed.get(String(p.id)) };
+      if (!r || r.status === "gone") return { ...next, note: "We couldn't confirm this one is gone." };
+      next.note = r.message || (r.status === "by_hand" ? "Remove this one in Google Cloud." : "We couldn't remove this one.");
+      if (r.console_url) next.console_url = r.console_url;
+      if (r.status === "by_hand") next.can_remove = false;
+      return next;
+    });
+}
+
+export const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+export function barText(n) {
+  if (!n) return "";
+  return `${plural(n, "piece")} ${n === 1 ? "is" : "are"} still running in your Google Cloud.`;
+}

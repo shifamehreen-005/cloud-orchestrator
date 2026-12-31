@@ -1,0 +1,105 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  PLAN_ONLY_NOTE, blockSpots, isYes, planPieces, progressLine, shortName, stepStates, stillWorking, turnOutcome,
+} from "../assets/steps.js";
+
+const plan = { steps: [
+  { id: "s1", action: "storage.create_bucket", params: { bucket: "dorm-photos" } },
+  { id: "s2", action: "pubsub.create_topic", params: { topic: "dorm-found" } },
+] };
+const snap = (extra = {}) => ({ diagram: { plan, nodes: [{ data: { id: "s1", cost: "free" } }] }, results: [], ...extra });
+const states = (...args) => stepStates(...args).map((s) => s.state);
+
+test("pieces come from plan_steps when the server sends them", () => {
+  const [p] = planPieces(snap({ plan_steps: [{ id: "s1", label: "Photo shelf", name: "dorm-photos", why: "Keeps photos.", cost: "low", cost_text: "pennies" }] }));
+  assert.equal(p.label, "Photo shelf");
+  assert.equal(p.service, "Cloud Storage");
+  assert.equal(p.cost_text, "pennies");
+});
+
+test("pieces fall back to the plan, in plain words", () => {
+  const pieces = planPieces(snap());
+  assert.deepEqual(pieces.map((p) => p.name), ["dorm-photos", "dorm-found"]);
+  assert.equal(pieces[0].cost, "free");
+  assert.equal(pieces[1].cost, "");
+  assert.doesNotMatch(pieces[0].label, /storage\./);
+  assert.deepEqual(planPieces({}), []);
+  assert.deepEqual(planPieces(null), []);
+});
+
+test("a block gets one short word, even with no action", () => {
+  assert.equal(shortName({ name: "dorm-photos", label: "x" }, planPieces(snap())), "files");
+  assert.equal(shortName({ action: "pubsub.create_topic" }), "alerts");
+  assert.equal(shortName({ label: "A SQL database" }), "database");
+});
+
+test("a step is ready only when the server says it was made", () => {
+  const pieces = planPieces(snap());
+  assert.deepEqual(states(pieces, []), ["waiting", "waiting"]);
+  assert.deepEqual(states(pieces, [{ kind: "step_start", step_id: "s1", ts: 1 }]), ["building", "waiting"]);
+  assert.deepEqual(states(pieces, [
+    { kind: "step_start", step_id: "s1", ts: 1 },
+    { kind: "step_end", step_id: "s1", status: "created", ts: 2 },
+    { kind: "step_end", action: "pubsub.create_topic", message: "failed dorm-found", status: "failed", ts: 3 },
+  ]), ["ready", "failed"]);
+});
+
+test("a practice run never counts as built", () => {
+  const pieces = planPieces(snap());
+  const events = [{ kind: "step_end", action: "storage.create_bucket", status: "ok", message: "ok", ts: 1 }];
+  assert.deepEqual(states(pieces, events), ["building", "waiting"]);
+  const dry = (action) => ({ action, status: "ok", message: "dry run: not executed", resource: "" });
+  assert.deepEqual(states(pieces, events, [dry("storage.create_bucket"), dry("pubsub.create_topic")]), ["practice", "practice"]);
+});
+
+test("when the turn is over, silence is not success", () => {
+  const pieces = planPieces(snap());
+  const events = [{ kind: "step_start", step_id: "s1", ts: 1 }];
+  assert.deepEqual(states(pieces, events, []), ["unknown", "skipped"]);
+  assert.deepEqual(states(pieces, events, [{ action: "storage.create_bucket", resource: "other", status: "created" }]), ["unknown", "skipped"]);
+  const [first] = stepStates(pieces, events, [{ action: "storage.create_bucket", resource: "dorm-photos", status: "failed", message: "Name taken." }]);
+  assert.equal(first.state, "failed");
+  assert.equal(first.message, "Name taken.");
+});
+
+test("each reply leads to the right step", () => {
+  const plain = [{ kind: "plan", agent: "orchestrator", ts: 2 }];
+  assert.equal(turnOutcome(snap({ needs_clarification: true }), plain, ""), "chat");
+  assert.equal(turnOutcome(snap(), plain, ""), "plan");
+  assert.equal(turnOutcome(snap(), [], JSON.stringify(plan)), "chat");
+  assert.equal(turnOutcome(snap(), [], ""), "plan");
+  assert.equal(turnOutcome({}, plain, ""), "chat");
+  assert.equal(turnOutcome(snap({ awaiting_confirmation: true }), plain, ""), "confirm");
+  assert.equal(turnOutcome(snap(), [...plain, { kind: "step_end", ts: 3 }], ""), "built");
+});
+
+test("a bare yes is kept for the button on the plan", () => {
+  for (const text of ["yes", " Yes, build it", "go ahead", "build it now"]) assert.equal(isYes(text), true);
+  for (const text of ["ok make it bigger", "yes, in us-central1", "make it smaller", "yesterday I found a coat", "add an alert"]) assert.equal(isYes(text), false);
+  assert.match(PLAN_ONLY_NOTE, /plan only/i);
+});
+
+test("progress is said in plain words, with the right blob", () => {
+  assert.deepEqual(progressLine({ kind: "phase", agent: "planner", message: "start planner" }), { blob: "planner", text: "Reading what you asked for" });
+  assert.equal(progressLine({ kind: "phase", agent: "guard", message: "start guard" }).blob, "guard");
+  assert.equal(progressLine({ kind: "info", agent: "planner", message: "tool visualize_tool_plan done" }), null);
+  assert.equal(progressLine({ kind: "phase", agent: "orchestrator", message: "Planning" }), null);
+  const pieces = planPieces(snap());
+  assert.match(progressLine({ kind: "step_start", agent: "worker", step_id: "s1" }, pieces).text, /^Building: /);
+  assert.match(progressLine({ kind: "step_end", agent: "gcloud", step_id: "s1", status: "failed" }, pieces).text, /didn't work/);
+  assert.equal(progressLine({ kind: "info", agent: "worker", message: "Turning on Pub/Sub" }).text, "Turning on Pub/Sub");
+});
+
+test("a quiet 20 seconds is mentioned", () => {
+  assert.equal(stillWorking(1000, 20999), false);
+  assert.equal(stillWorking(1000, 21000), true);
+});
+
+test("blocks stack two and one, like the design", () => {
+  assert.deepEqual(blockSpots(3).spots, [{ x: 164, y: 230 }, { x: 32, y: 230 }, { x: 100, y: 168 }]);
+  assert.equal(blockSpots(3).lift, 0);
+  assert.equal(blockSpots(5).lift, 62);
+  const { spots } = blockSpots(7);
+  assert.equal(new Set(spots.map((s) => `${s.x},${s.y}`)).size, 7);
+});
