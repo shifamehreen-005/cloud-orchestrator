@@ -17,7 +17,8 @@ from orchestrator_core.server import create_app
 from orchestrator_core.testing import fake_runner
 from test_web_ui import FakeChat, _happy_cloud, scripted_server, yes_to
 
-OWN_KEY = {"X-Gemini-Key": "PLANTED-gemini-value-1"}  # Online nothing runs without one.
+# Online nothing runs without these.
+OWN_KEY = {"X-Gemini-Key": "PLANTED-gemini-value-1", "X-Gcp-Token": "PLANTED-cloud-code-123", "X-Gcp-Project": "demo-project"}
 TYPED = {"alpha": "DummyPass-alpha9", "beta": "DummyPass-beta9"}
 
 

@@ -7,7 +7,9 @@ import re
 import pytest
 from fastapi.testclient import TestClient
 
+from orchestrator_core import server
 from orchestrator_core.server import PAGES, REPO_ROOT, create_app
+from test_visitors import OWN_KEY
 from test_web_ui import FakeChat, only_visitor
 
 WEB = REPO_ROOT / "web"
@@ -98,7 +100,9 @@ def test_the_fonts_come_with_their_licence():
 def test_the_diagram_page_stays_on_this_computer(monkeypatch):
     """It loads its drawing code from another site, so it is not served online."""
     monkeypatch.setenv("PUBLIC", "1")
-    assert client(monkeypatch).get("/dag-ui/").status_code == 404
+    page = client(monkeypatch)
+    for path in ("/dag-ui", "/dag-ui/", "/dag-ui/dag.js", "/docs", "/redoc", "/openapi.json"):
+        assert page.get(path, follow_redirects=False).status_code == 404, path
 
 
 # --- /api/config ---
@@ -118,7 +122,7 @@ def test_config_answers_whatever_happens_to_the_chat(monkeypatch):
         assert page.get("/api/config").json() == {
             "public": False, "needs_key": False, "needs_gcp": False,
             "limits": {"message": 8000},
-            "features": {"cleanup": True, "keys": True, "google": False},
+            "features": {"cleanup": True, "keys": True, "google": True},
         }
 
 
@@ -130,8 +134,8 @@ def test_online_config_asks_for_the_visitors_own_accounts(monkeypatch):
 
 def test_a_feature_is_on_when_its_route_exists(monkeypatch):
     page = client(monkeypatch)
-    page.app.post("/api/gcp/check")(lambda: {})
-    assert page.get("/api/config").json()["features"] == {"cleanup": True, "keys": True, "google": True}
+    monkeypatch.setitem(server.FEATURES, "google", "/api/not-there-yet")
+    assert page.get("/api/config").json()["features"] == {"cleanup": True, "keys": True, "google": False}
 
 
 # --- plain errors ---
@@ -154,6 +158,6 @@ def test_only_a_local_visitor_is_sent_to_the_terminal(monkeypatch, public, words
         raise RuntimeError("no")
 
     only_visitor(page).backend.send = broken
-    body = page.post("/api/chat", json={"message": "photos"}, headers={"X-Gemini-Key": "PLANTED-gemini-value-1"}).json()
+    body = page.post("/api/chat", json={"message": "photos"}, headers=OWN_KEY).json()
     assert words in body["reply"] and body["failed"] is True
     assert ("terminal" in body["reply"]) is (public == "")

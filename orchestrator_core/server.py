@@ -18,6 +18,7 @@ import json
 import logging
 import mimetypes
 import os
+import re
 import time
 import uuid
 from contextlib import asynccontextmanager, nullcontext
@@ -30,7 +31,7 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, SecretStr, StrictBool, field_validator
 
-from orchestrator_core import built, clean_up, gemini_key, ledger, notes, pieces, secrecy, secret_box, terminal
+from orchestrator_core import built, clean_up, gemini_key, google_code, ledger, notes, pieces, secrecy, secret_box, terminal
 from orchestrator_core.console import console_url
 from orchestrator_core.plain_words import type_name
 from orchestrator_core.registry import discover, get
@@ -63,7 +64,9 @@ DEFAULT_PORT = 8080
 PLAN_CHANGED = "The plan changed. Please check it again."
 LIST_CHANGED = "The list of pieces changed. Check it, then press Remove everything again."
 KEY_IN_MESSAGE = "That looks like a key. Keys go on the Connect step."
-KEY_HEADERS = (gemini_key.HEADER, "x-gcp-token")
+KEY_HEADERS = (gemini_key.HEADER, google_code.HEADER)
+TAB_HEADER = "x-tab"
+MOST_TABS = 50
 MAX_MESSAGE = 8000
 MAX_SECRET = 65536  # The most that Secret Manager takes.
 TOO_LONG = f"That message is too long. Keep it under {MAX_MESSAGE:,} characters."
@@ -134,7 +137,7 @@ def _project_of(state: Mapping[str, Any]) -> str:
     return str(
         plan.get("project")
         or state.get("planned_project_id")
-        or os.environ.get("GOOGLE_CLOUD_PROJECT")
+        or google_code.default_project()
         or ""
     )
 
@@ -372,6 +375,13 @@ class AdkChatBackend:
         finally:
             self._before_turn = None
 
+    async def offer_again(self, before: Mapping[str, Any]) -> None:
+        """The build of this plan broke off because the code ran out, so the same plan waits for a new yes."""
+        from cloud_orchestrator.agents import consent
+
+        await self._note({**{key: before[key] for key in consent.OF_THE_OFFER if key in before},
+                          consent.WAITING: {**before[consent.WAITING], "id": uuid.uuid4().hex}})
+
     async def withdraw(self) -> None:
         """The plan on the session no longer waits for a yes."""
         from cloud_orchestrator.agents import consent
@@ -413,6 +423,10 @@ class AdkChatBackend:
         if session is None:
             return {}
         return dict(session.state or {})
+
+
+def _anything_started(state: Mapping[str, Any]) -> bool:
+    return any(not (result.get("details") or {}).get("not_started") for result in state.get("worker_results") or [])
 
 
 def _diagram(session_state: Mapping[str, Any], history: list[dict[str, Any]], busy: bool) -> dict[str, Any]:
@@ -528,12 +542,19 @@ def create_app(
     def welcome(request: Request) -> Visitor:
         """A new chat. The answer to this request carries its cookie, see WebGuard."""
         request.state.new_visitor, visitor = visitors.open()
+        return seen(request, visitor)
+
+    def seen(request: Request, visitor: Visitor) -> Visitor:
+        """Which page of this visitor asks, so that closing one page does not end the chat of the others."""
+        tab = request.headers.get(TAB_HEADER, "")
+        if re.fullmatch(r"[\w-]{1,40}", tab) and len(visitor.tabs) < MOST_TABS:
+            visitor.tabs.add(tab)
         return visitor
 
     def must_be_here(request: Request) -> Visitor:
         """The chat this request belongs to. If it has ended, the page hears that and gets a new one."""
         if visitor := who(request):
-            return visitor
+            return seen(request, visitor)
         visitor = welcome(request)
         if cookie_name(request.headers) in request.cookies:
             raise Refused(410, "session_gone", GONE)
@@ -550,6 +571,13 @@ def create_app(
         if wrong := gemini_key.wrong_with(key):
             raise key_refused(wrong)
         return key
+
+    def own_code(request: Request, needs_project: bool = True) -> tuple[str, str]:
+        """The visitor's Google Cloud code and project, for this request only. Never keep them on the Visitor."""
+        code, project = (request.headers.get(name, "").strip() for name in (google_code.HEADER, google_code.PROJECT_HEADER))
+        if wrong := google_code.wrong_with(code, project if needs_project else None):
+            raise Refused(400, wrong, google_code.WORDS[wrong])
+        return code, project
 
     def key_refused(code: str) -> Refused:
         return Refused(gemini_key.STATUS.get(code, 400), code, gemini_key.WORDS[code])
@@ -613,7 +641,8 @@ def create_app(
     @app.post("/api/session/start")
     async def start_session(request: Request) -> dict[str, Any]:
         """The build page asks this once when it opens. The chat that is already there goes on."""
-        return await snapshot_of(who(request) or welcome(request))
+        visitor = who(request)
+        return await snapshot_of(seen(request, visitor) if visitor else welcome(request))
 
     @app.post("/api/session/reset")
     async def reset_session(request: Request) -> dict[str, Any]:
@@ -624,8 +653,8 @@ def create_app(
 
     @app.post("/api/session/end")
     async def end_session(request: Request) -> dict[str, Any]:
-        """Sent as the tab closes. The cookie stays, but it names nothing now."""
-        visitors.end(request.cookies.get(cookie_name(request.headers), ""))
+        """Sent as a tab closes. With the last one the chat ends. The cookie stays, but it names nothing then."""
+        visitors.leave(request.cookies.get(cookie_name(request.headers), ""), request.headers.get(TAB_HEADER, ""))
         return {"ok": True}
 
     @app.post("/api/cleanup")
@@ -642,6 +671,7 @@ def create_app(
         def refuse(code: str, status: int) -> JSONResponse:
             return JSONResponse({"error": {"code": code, "message": LIST_CHANGED}}, status_code=status)
 
+        code, project = own_code(request)
         visitor = must_be_here(request)
         chat = visitor.backend
         async with one_at_a_time(visitor):  # No build can add to the list, and no second clean-up can start.
@@ -652,7 +682,7 @@ def create_app(
             if list_hash != ledger.list_hash(items):
                 return refuse("list_changed", 409)
             language = str((await chat.state()).get("reply_language") or "en")
-            with visitors.building(), visitor.working():
+            with visitors.building(), visitor.working(code=code, project=project) as (_gemini, google):
                 results = await in_thread(work, book, language)
             if forget := getattr(chat, "forget", None):
                 await forget(results)
@@ -666,6 +696,7 @@ def create_app(
                 ],
                 "standing": clean_up.standing(book, language),
                 "standing_hash": ledger.list_hash(book.pieces),
+                "code_problem": "expired_token" if google.ran_out else "",
             })
 
     @app.post("/api/key/check")
@@ -680,6 +711,16 @@ def create_app(
         with gemini_key.holding(key):
             return await in_thread(gemini_key.check, model_name())
 
+    @app.post("/api/gcp/check")
+    async def check_code(request: Request) -> dict[str, Any]:
+        """The visitor's projects, and whether billing is on. It counts as a message, like the key's check."""
+        code, project = own_code(request, needs_project=False)
+        if not code:
+            raise Refused(400, "no_token", google_code.WORDS["no_token"])
+        must_be_here(request).count_message()
+        with google_code.holding(code, project):
+            return await in_thread(google_code.check)
+
     @app.post("/api/chat")
     async def chat_turn(body: ChatIn, request: Request) -> Any:
         from cloud_orchestrator.agents import consent
@@ -692,6 +733,7 @@ def create_app(
             # Before the lock, the log and the session, so it is kept nowhere.
             return JSONResponse({"error": {"code": "key_in_message", "message": KEY_IN_MESSAGE}}, status_code=400)
         key = own_key(request)
+        code, project = own_code(request)
         visitor = must_be_here(request)
         visitor.count_message()
         chat = visitor.backend
@@ -715,7 +757,7 @@ def create_app(
             # When too many others are building, this stops here and the plan still waits.
             with visitors.building() if is_yes else nullcontext():
                 try:
-                    with visitor.working(key) as held:
+                    with visitor.working(key, code, project) as (held, google):
                         reply = await (chat.send(text) if typed is None else chat.send(text, typed))
                 except Exception as exc:
                     logger.info("chat turn failed: %s", type(exc).__name__)
@@ -725,6 +767,14 @@ def create_app(
             if held.problem:
                 raise key_refused(held.problem)  # The page gives the words back, so nothing is added to the chat.
             session_state = await chat.state()
+            code_problem = "expired_token" if google.ran_out else ""
+            if code_problem:
+                if is_yes and (again := getattr(chat, "offer_again", None)):
+                    await again(before)
+                    session_state = await chat.state()
+                if not is_yes or not _anything_started(session_state):
+                    raise Refused(400, code_problem, google_code.WORDS[code_problem])
+                reply = f"{reply}\n\n{google_code.GO_ON}"
             planned = session_state.get(PLAN_TURN_ID) != before.get(PLAN_TURN_ID)
             if not is_yes and not planned and consent.waiting_plan(session_state) and (off := getattr(chat, "withdraw", None)):
                 await off()  # A change was asked for but never planned, so the old plan must not stay open.
@@ -735,7 +785,7 @@ def create_app(
             visitor.messages.append({"role": "user", "text": str(scrub(secrecy.hide_typed(text, before), secrets))})
             visitor.messages.append({"role": "assistant", "text": safe_reply})
             snap = build_snapshot(session_state, visitor.hub, visitor.messages, book=visitor.ledger)
-            return {**scrub(snap, hide), "reply": safe_reply, "failed": failed}
+            return {**scrub(snap, hide), "reply": safe_reply, "failed": failed, "code_problem": code_problem}
 
     @app.get("/dag")
     async def dag(request: Request) -> dict[str, Any]:
@@ -784,6 +834,8 @@ def create_app(
 
     @app.get("/dag-ui")
     async def dag_ui_redirect() -> RedirectResponse:
+        if is_public():
+            raise HTTPException(status_code=404, detail="not found")
         return RedirectResponse(url="/dag-ui/")
 
     @app.get("/dag-ui/")

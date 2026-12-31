@@ -192,6 +192,11 @@ def _list_owned_bucket(bucket: str, ctx: RunContext) -> tuple[bool | None, runne
     return bucket in names, listed
 
 
+def is_in_project(bucket: str, ctx: RunContext) -> bool:
+    """True when Google lists it in this project."""
+    return _list_owned_bucket(_check_bucket(bucket), ctx)[0] is True
+
+
 def _suggest_bucket_name(bucket: str, ctx: RunContext) -> str:
     suffix = secrets.token_hex(2)
     prefix = (ctx.name_prefix or "").strip().lower().strip("-")

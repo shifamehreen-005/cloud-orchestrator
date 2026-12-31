@@ -10,14 +10,13 @@ from __future__ import annotations
 
 import base64
 import json
-import os
 import re
 import unicodedata
 from bisect import bisect_right
 from typing import Any, Callable, Iterable, Mapping
 from urllib.parse import quote
 
-from orchestrator_core import naming
+from orchestrator_core import google_code, naming
 from orchestrator_core.ordinary_words import WORDS
 from orchestrator_core.registry import get, secret_fields
 
@@ -649,7 +648,7 @@ def talks_of_a_password(text: str) -> bool:
 def known_names(state: Mapping[str, Any]) -> set[str]:
     """Names this chat already shows: the project, its pieces and who gets access."""
     plans = [plan for key in ("planned_plan", "current_plan") if isinstance(plan := state.get(key), Mapping)]
-    names = [os.environ.get("GOOGLE_CLOUD_PROJECT"), naming.env_prefix(), *(plan.get("project") for plan in plans)]
+    names = [google_code.default_project(), naming.env_prefix(), *(plan.get("project") for plan in plans)]
     for step in (step for plan in plans for step in plan.get("steps") or []):
         params = step.get("params") or {}
         names += [v for k, v in params.items() if naming.is_name_param(str(step.get("action")), k)]

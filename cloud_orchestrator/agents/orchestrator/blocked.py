@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 
+from orchestrator_core import google_code
 from orchestrator_core.busy import busy_line, is_busy
 from orchestrator_core.web_guard import is_public
 
@@ -81,6 +82,8 @@ def blocked_words(status: str, message: str, project: str, language: str) -> tup
         why = ("The safety check did not run, so this plan can't be built yet.",
                "La revisión de seguridad no se hizo, así que este plan aún no se puede construir.")
         return why[pick], ("Send your request again.", "Envía tu petición otra vez.")[pick]
+    if google_code.NOT_ONLINE in message:
+        return message.replace("; ", " "), "Ask for the plan without it, or run the program on your own computer."
     if "ALLOWED_PROJECTS" in message and is_public():
         # A visitor can't change our settings.
         return (

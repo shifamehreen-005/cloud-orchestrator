@@ -9,7 +9,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Callable, Optional
 
-from orchestrator_core import built, busy, naming, secrecy
+from orchestrator_core import built, busy, google_code, naming, secrecy
 from orchestrator_core.messages import console_url, resource_from_step
 from orchestrator_core.ordinary_words import WORDS
 from orchestrator_core.plain_words import clean_why
@@ -213,7 +213,7 @@ def merge_user_context(prompt: str, state: Any) -> str:
     original = str(_state_get(state, sess.ORIGINAL_USER_REQUEST) or "").strip()
     conversation = list(_state_get(state, sess.CONVERSATION) or [])
     answers = list(_state_get(state, sess.USER_ANSWERS) or [])
-    env_project = os.getenv("GOOGLE_CLOUD_PROJECT") or ""
+    env_project = google_code.default_project()
 
     if not original:
         _state_set(state, sess.ORIGINAL_USER_REQUEST, latest)
@@ -309,7 +309,7 @@ def _prefix_rules(prefix: str, env_project: str) -> str:
 
 
 def _system_prompt(user_text: str, language: str) -> str:
-    env_project = os.getenv("GOOGLE_CLOUD_PROJECT") or ""
+    env_project = google_code.default_project()
     prefix_rules = _prefix_rules(naming.env_prefix(), env_project)
     return f"""You are the Cloud Orchestrator planner.
 Return ONLY one JSON object. No markdown. No commentary.
@@ -1013,7 +1013,7 @@ def _with_truth(state: Any, questions: list[str], language: str) -> list[str]:
 
 def _state_answer(state: Any, about: str, language: str, *, asked: bool = True) -> str:
     """What this chat built, who a yes gave access, and where to look. The model's words are not used."""
-    project = str(_state_get(state, sess.PLANNED_PROJECT_ID) or os.getenv("GOOGLE_CLOUD_PROJECT") or "")
+    project = str(_state_get(state, sess.PLANNED_PROJECT_ID) or google_code.default_project())
     link = console_url("iam.grant_role" if about == state_questions.ACCESS else "", "", project)
     check_it = _t(language, "Check Google Cloud to be sure.", "Revisa Google Cloud para estar seguro.")
     lines = []
@@ -1190,7 +1190,7 @@ def _model_turn(prompt: str, state: Any, complete_fn: Optional[CompleteFn]) -> P
         # Return the question, never an old plan.
         return _question_turn(state, parsed, model_questions, language, ())
 
-    env_project = os.getenv("GOOGLE_CLOUD_PROJECT") or ""
+    env_project = google_code.default_project()
     try:
         plan = _plan_from_payload(parsed, env_project)
     except Exception as exc:

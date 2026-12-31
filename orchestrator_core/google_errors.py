@@ -89,6 +89,14 @@ def not_found(said: Union[RunResult, str]) -> bool:
     return kind(said) == NOT_FOUND
 
 
+# What gcloud prints once Google took the create. A "no" after it is about watching, or a later part.
+_BEGAN = re.compile(r"request issued for|^Waiting for |^Created \[|\bin progress for\b", re.M | re.I)
+
+
 def refused(said: RunResult) -> bool:
     """True when Google said no to a create before it began, so nothing was made."""
-    return not said.ok and kind(said) in {DENIED, ALREADY_EXISTS, BAD_ARGUMENT}
+    if said.ok:
+        return False
+    if _BEGAN.search(_START.split(said.stderr or "", maxsplit=1)[0]):
+        return False
+    return kind(said) in {DENIED, ALREADY_EXISTS, BAD_ARGUMENT}

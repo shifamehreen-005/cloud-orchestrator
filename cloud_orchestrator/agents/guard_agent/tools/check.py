@@ -11,7 +11,8 @@ import os
 import re
 from typing import Any
 
-from orchestrator_core import busy, naming, registry, runner, validate
+from orchestrator_core import busy, google_code, naming, registry, runner, validate
+from orchestrator_core.plain_words import type_name
 from orchestrator_core.plan import Plan, PlanStep
 from orchestrator_core.results import redact
 from orchestrator_core.services import monitoring
@@ -142,8 +143,8 @@ NOT_FOUND_MARKERS = (
 )
 
 
-def _env_list(name: str) -> list[str]:
-    raw = os.environ.get(name, "") or ""
+def _allowed() -> list[str]:
+    raw = google_code.allowed_projects()
     parts = [p.strip() for p in re.split(r"[,\s]+", raw) if p.strip()]
     return parts
 
@@ -428,7 +429,7 @@ def check_plan(plan: Plan | dict[str, Any] | str) -> dict[str, Any]:
         report = GuardReport(status=BLOCK, reasons=[str(exc)], project=project)
         return redact(report.to_dict())
 
-    allowed = _env_list("ALLOWED_PROJECTS")
+    allowed = _allowed()
     if allowed:
         bad_allowed = []
         for item in allowed:
@@ -471,17 +472,28 @@ def check_plan(plan: Plan | dict[str, Any] | str) -> dict[str, Any]:
     if not parsed.create_resources:
         reasons.append("Plan is plan-only (create_resources is false). Guard still checks safety.")
 
+    if google_code.visitors_own():
+        # Said before Google is asked for anything.
+        if BLOCK not in statuses and not google_code.is_here():
+            statuses.append(BLOCK)
+            reasons.append(google_code.WORDS["no_token"])
+        for name in dict.fromkeys(type_name(s.action) for s in parsed.steps if google_code.not_online(s.action)):
+            statuses.append(BLOCK)
+            reasons.append(f"{name} {google_code.NOT_ONLINE}.")
+        if BLOCK in statuses:
+            return redact(GuardReport(status=BLOCK, reasons=reasons, project=project).to_dict())
+
     if said := _tools_problem(parsed):
         # Nothing else can be checked without them, so this is all there is to say.
         return redact(GuardReport(status=BLOCK, reasons=[said], project=project).to_dict())
     for tool_name in ("gcloud", "bq"):
         needed_here = tool_name == "gcloud" or any(_service_of(s.action) == "bigquery" for s in parsed.steps)
-        if needed_here and (which := runner.tool_choice(tool_name)):
+        if needed_here and not google_code.visitors_own() and (which := runner.tool_choice(tool_name)):
             statuses.append(WARN)  # Only a warning is shown before the yes.
             reasons.append(which)
 
-    # Login
-    auth = runner.run_gcloud(
+    # Login. A visitor's code is not in gcloud's own list; the next command shows if it works.
+    auth = runner.RunResult([], 0, '["code"]', "") if google_code.visitors_own() else runner.run_gcloud(
         [
             "auth",
             "list",
@@ -955,7 +967,7 @@ def fetch_budget_list(billing_account_id: str, project_id: str = "") -> dict[str
         account = account.split("/", 1)[1]
     if not BILLING_ACCOUNT_RE.fullmatch(account):
         return {"status": BLOCK, "message": f"Invalid billing account id: {billing_account_id!r}"}
-    project = project_id or (os.environ.get("GOOGLE_CLOUD_PROJECT") or "")
+    project = project_id or google_code.default_project()
     if project:
         try:
             validate.check("project", project)

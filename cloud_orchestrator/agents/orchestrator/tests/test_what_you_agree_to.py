@@ -8,7 +8,7 @@ import time
 import pytest
 from pydantic import BaseModel
 
-from orchestrator_core import costs, plan_facts, registry
+from orchestrator_core import costs, google_code, plan_facts, registry
 from orchestrator_core.messages import check_it_card, results_card
 from orchestrator_core.plan import Plan, PlanStep
 from orchestrator_core.services import cloud_sql
@@ -354,10 +354,10 @@ def test_a_visitor_is_not_told_about_our_settings(monkeypatch):
     assert "ALLOWED_PROJECTS" in Chat().say("photos", plan(BUCKET))
     monkeypatch.setenv("PUBLIC", "1")
     chat = Chat()
-    reply = chat.say("photos", plan(BUCKET))
-    assert "This project isn't available here." in reply and "Pick another one." in reply
-    assert "ALLOWED_PROJECTS" not in reply + json.dumps(plan_view(chat.state))
-    assert "Este proyecto no está disponible aquí." in Chat().say("¿puedes guardar fotos?", plan(BUCKET))
+    with google_code.holding("DummyCode-" * 3, "visitors-project"):
+        reply = chat.say("photos", {**plan(BUCKET), "project": "another-project"})
+        assert "This project isn't available here." in reply and "Pick another one." in reply
+        assert "ALLOWED_PROJECTS" not in reply + json.dumps(plan_view(chat.state))
 
 
 def test_an_alert_does_not_promise_an_email():

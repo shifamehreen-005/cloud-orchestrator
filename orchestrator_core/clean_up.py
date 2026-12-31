@@ -14,7 +14,7 @@ import re
 from dataclasses import dataclass, replace
 from typing import Any, Iterable, Mapping, Optional
 
-from orchestrator_core import google_errors, pieces, runner
+from orchestrator_core import google_code, google_errors, pieces, runner
 from orchestrator_core.console import console_url
 from orchestrator_core.events import emit
 from orchestrator_core.ledger import Ledger, Piece, parent_place, place
@@ -211,6 +211,19 @@ def _why_not(piece: Piece, message: str, language: str) -> str:
     return f"{said}: {first}" if first else _words("crash", language)
 
 
+def _not_now(piece: Piece) -> str:
+    """Why the visitor's code can't be used for this piece, or ""."""
+    if not google_code.visitors_own():
+        return ""
+    if google_code.ran_out():
+        return google_code.WORDS["expired_token"]
+    if not google_code.is_here():
+        return google_code.WORDS["no_token"]
+    if piece.project != google_code.default_project():
+        return f"It is in {piece.project}. Pick that project on the Connect step, then try again."
+    return ""
+
+
 def _remove(piece: Piece, language: str, mine: Iterable[str] = ()) -> Result:
     """`mine` holds the ids of what we put in this piece ourselves."""
     seen = ""
@@ -219,7 +232,9 @@ def _remove(piece: Piece, language: str, mine: Iterable[str] = ()) -> Result:
         red = _warning(piece, language) if outcome != "gone" and seen in ("no_mark", "not_yet") else ""
         return Result(piece, outcome, _words(words or outcome, language), red, seen == "ours")
 
-    allowed = {item.strip() for item in os.environ.get("ALLOWED_PROJECTS", "").split(",") if item.strip()}
+    if words := _not_now(piece):
+        return Result(piece, "left", words)
+    allowed = {item.strip() for item in google_code.allowed_projects().split(",") if item.strip()}
     if allowed and piece.project not in allowed:
         return result("left", "project")
     try:
@@ -301,6 +316,8 @@ def clean_up(book: Ledger, ids: Iterable[str], language: str = "en") -> list[Res
 
 def _by_hand(piece: Piece, language: str) -> Result:
     """Never deleted here. It comes off the list once Google says it is gone, or finished."""
+    if words := _not_now(piece):
+        return Result(piece, "by_hand", words, _warning(piece, language))
     try:
         seen = look(piece)
     except Exception as error:  # noqa: BLE001 - then it stays on the list
@@ -319,6 +336,8 @@ def say_gone(book: Ledger, piece_id: str, language: str = "en") -> list[Result]:
     piece = next((p for p in items if p.id == piece_id), None)
     if piece is None:
         raise NotOnTheList
+    if words := _not_now(piece):
+        return [Result(piece, "left", words)]
     if not piece.unsure:
         return [Result(piece, "left", _words("no_word", language), _warning(piece, language))]
     try:

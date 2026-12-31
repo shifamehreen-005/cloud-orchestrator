@@ -8,7 +8,7 @@ from typing import Any, Callable, Optional
 
 from pydantic import BaseModel, Field
 
-from orchestrator_core import google_errors, runner, secrecy, validate
+from orchestrator_core import google_code, google_errors, runner, secrecy, validate
 from orchestrator_core.registry import Cost, Maturity, RunContext, action
 from orchestrator_core.results import ActionResult, Status, redact, refused
 from orchestrator_core.services._existing import compare
@@ -199,7 +199,7 @@ def _official_client(project: str, database: str) -> Any:
         raise RuntimeError(
             "google-cloud-firestore is not installed; install requirements.txt"
         ) from exc
-    return firestore.Client(project=project, database=database)
+    return firestore.Client(project=project, database=database, credentials=google_code.credentials())
 
 
 def _get_client(project: str, database: str) -> Any:

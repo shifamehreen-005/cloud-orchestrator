@@ -12,6 +12,8 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Callable, Iterator, Mapping, Optional, Sequence
 
+from orchestrator_core import google_code
+
 
 @dataclass
 class RunResult:
@@ -240,13 +242,15 @@ def run(
     for a in argv:
         if "\x00" in a or "\n" in a:
             raise ValueError("control character in argument")
+    if no := google_code.refusal(argv):  # Before the watcher, because nothing starts.
+        return RunResult(argv, 1, "", no)
     watcher = _watched.get()
     if watcher is None:
-        return _backend(argv, stdin, timeout, env)
+        return google_code.call(_backend, argv, stdin, timeout, env)
     with watching(None):  # What the watcher runs itself is not part of the step.
         argv = watcher.before(argv)
         try:
-            result = _backend(argv, stdin, timeout, env)
+            result = google_code.call(_backend, argv, stdin, timeout, env)
         except (FileNotFoundError, PermissionError, ValueError):
             watcher.after(argv, None, started=False)
             raise

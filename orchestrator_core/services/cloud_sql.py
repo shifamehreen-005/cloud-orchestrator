@@ -10,7 +10,7 @@ from typing import Any, Callable, Optional
 
 from pydantic import BaseModel, Field, SecretStr
 
-from orchestrator_core import google_errors, runner, secret_box, validate
+from orchestrator_core import google_code, google_errors, runner, secret_box, validate
 from orchestrator_core.pieces import MARK
 from orchestrator_core.registry import Cost, Maturity, RunContext, action
 from orchestrator_core.results import ActionResult, Status, redact, refused
@@ -85,7 +85,7 @@ def _sqladmin():
 
     # Signature checked on google-api-python-client 2.171.0:
     # discovery.build(serviceName, version, ..., cache_discovery=True, ...)
-    return build("sqladmin", "v1", cache_discovery=False)
+    return build("sqladmin", "v1", cache_discovery=False, credentials=google_code.credentials())
 
 
 NO_LOGIN = (
@@ -393,7 +393,8 @@ def create_instance(p: CreateInstance, ctx: RunContext) -> ActionResult:
     try:
         service = _ready_admin(project)  # Before the server, because the server costs money.
     except Exception as exc:  # noqa: BLE001 - whatever is wrong, the password could not be set
-        return _fail(name, instance, f"{NO_LOGIN} ({_admin_error(exc)})", secrets)
+        why = "The server was not made. Google did not take your code for setting the password." if google_code.visitors_own() else NO_LOGIN
+        return _fail(name, instance, f"{why} ({_admin_error(exc)})", secrets)
 
     created = _gcloud(
         [

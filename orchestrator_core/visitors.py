@@ -17,7 +17,7 @@ from contextlib import contextmanager
 from functools import partial
 from typing import Any, Callable, Iterator, Optional
 
-from orchestrator_core import events, gemini_key, ledger, secrecy
+from orchestrator_core import events, gemini_key, google_code, ledger, secrecy
 from orchestrator_core.web_guard import is_public
 
 EVENT_HISTORY = 500
@@ -108,6 +108,8 @@ class Visitor:
         self.busy = False  # A turn is running, so no plan can get a yes.
         self.ledger = ledger.Ledger(ledger.default_path())  # What this session really made.
         self.last_used = _now()
+        self.ended = False  # Nobody can reach this chat any more, so a build must not start another step.
+        self.tabs: set[str] = set()  # The visitor's open pages. They share this chat.
         self._sent: deque[float] = deque()
 
     @property
@@ -124,17 +126,18 @@ class Visitor:
         self._sent.append(now)
 
     @contextmanager
-    def working(self, key: str = "") -> Iterator[gemini_key.Held]:
+    def working(self, key: str = "", code: str = "", project: str = "") -> Iterator[tuple[gemini_key.Held, google_code.Held]]:
         """Everything the agents, the worker and clean-up do for this visitor happens inside this block.
 
-        It is the one place that says for whom the server works. `key` is the Gemini key of this one request.
-        K1c holds the Google Cloud code here too, as a ContextVar that is set and reset next to these.
+        It is the one place that says for whom the server works. `key` is the Gemini key of this one request,
+        and `code` is the Google Cloud code for `project`.
         in_thread() carries them to the worker's thread, and they are gone when the block ends.
         """
         self.busy = True
         try:
-            with events.heard_by(self.hub.hear), ledger.using(self.ledger), gemini_key.holding(key) as held:
-                yield held
+            with (events.heard_by(self.hub.hear), ledger.using(self.ledger), gemini_key.holding(key) as gemini,
+                  google_code.holding(code, project, lambda: self.ended) as google):
+                yield gemini, google
         finally:
             self.busy = False
             self.last_used = _now()
@@ -184,9 +187,19 @@ class Visitors:
         return name, visitor
 
     def end(self, name: str) -> None:
-        """A build that still runs goes on to its end, but nobody can reach this chat any more."""
+        """Nobody can reach this chat any more. A build that still runs stops before its next step."""
         if visitor := self._here.pop(name, None):
+            visitor.ended = True
             visitor.hub.close()
+
+    def leave(self, name: str, tab: str) -> None:
+        """One page closed. The chat goes on while the same visitor has another one open."""
+        visitor = self._here.get(name)
+        if visitor and tab:
+            visitor.tabs.discard(tab)
+            if visitor.tabs:
+                return
+        self.end(name)
 
     def sweep(self) -> None:
         for name, visitor in list(self._here.items()):

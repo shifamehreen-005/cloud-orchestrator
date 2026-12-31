@@ -15,6 +15,8 @@ from google.adk.models.llm_request import LlmRequest
 from google.adk.models.llm_response import LlmResponse
 from google.genai import types
 
+from orchestrator_core import google_code
+
 CompleteFn = Callable[[str], str]
 
 _LOCK = threading.Lock()
@@ -51,7 +53,7 @@ def complete_json(prompt: str) -> str | None:
             item = _JSON_DEFAULT
         elif fake_enabled():
             item = {
-                "project": os.getenv("GOOGLE_CLOUD_PROJECT") or "demo-project",
+                "project": google_code.default_project() or "demo-project",
                 "region": "",
                 "name_prefix": "",
                 "create_resources": False,

@@ -27,12 +27,14 @@ if str(_REPO_ROOT) not in sys.path:
 
 from pydantic import ValidationError
 
-from orchestrator_core import built, ledger, naming, plan_facts, runner, secrecy, secret_box, validate
+from orchestrator_core import built, google_code, ledger, naming, plan_facts, runner, secrecy, secret_box, validate
 from orchestrator_core.events import emit
 from orchestrator_core.messages import already_gone, resource_from_step
+from orchestrator_core.plain_words import type_name
 from orchestrator_core.plan import Plan, PlanStep
 from orchestrator_core.registry import Action, RunContext, discover, get, secret_fields
 from orchestrator_core.results import ActionResult, Status, redact
+from orchestrator_core.services import cloud_storage
 
 logger = logging.getLogger("worker_hub.execute_plan")
 
@@ -120,7 +122,7 @@ def parse_plan(plan: Any) -> Plan:
 
 def _validate_project_and_region(plan: Plan) -> None:
     validate.check("project", plan.project)
-    allowed = os.environ.get("ALLOWED_PROJECTS", "").strip()
+    allowed = google_code.allowed_projects()
     if allowed:
         allowed_set = {item.strip() for item in allowed.split(",") if item.strip()}
         if plan.project not in allowed_set:
@@ -423,9 +425,29 @@ def _tell_end(step: PlanStep, result: ActionResult, secrets: tuple[str, ...], st
     )
 
 
+def _somebody_elses_bucket(action: Action, params: Any, ctx: RunContext) -> Optional[ActionResult]:
+    """Bucket names are shared by everybody, so online a bucket must be in the chosen project before it is changed."""
+    if not google_code.visitors_own() or action.name == "storage.create_bucket":
+        return None
+    by_type = getattr(params, "resource", "") if getattr(params, "resource_type", "") == "bucket" else ""
+    bucket = getattr(params, "bucket", "") if action.name.startswith("storage.") else by_type
+    if not bucket or cloud_storage.is_in_project(bucket, ctx):
+        return None
+    return ActionResult(action.name, Status.FAILED, bucket, "This bucket is not in your project, or I can't see it. Nothing was changed.")
+
+
+def _not_started(step: PlanStep) -> Optional[ActionResult]:
+    """The code ran out or the visitor left, so no new step starts."""
+    if not google_code.why_stop():
+        google_code.try_out()
+    if not (why := google_code.why_stop()):
+        return None
+    return ActionResult(step.action, Status.FAILED, resource_from_step(step.model_dump()), google_code.NOT_STARTED[why], {"not_started": True})
+
+
 def _run_handler(action: Action, params: Any, ctx: RunContext, secrets: tuple[str, ...]) -> ActionResult:
     try:
-        outcome = action.handler(params, ctx)
+        outcome = _somebody_elses_bucket(action, params, ctx) or action.handler(params, ctx)
     except Exception as exc:  # noqa: BLE001 - worker must never crash
         message = redact(f"{type(exc).__name__}: {exc}", secrets)
         logger.error("handler %s raised: %s", action.name, message)  # A traceback could hold a secret.
@@ -545,6 +567,10 @@ def execute_plan(
                 )
             )
             continue
+        if google_code.not_online(step.action):
+            message = f"{type_name(step.action)} {google_code.NOT_ONLINE}."
+            work.append((step, action, None, ActionResult(step.action, Status.NOT_SUPPORTED, message=message)))
+            continue
         try:
             params, problem = _parse_params(action, step, typed)
         except ValidationError as exc:
@@ -632,11 +658,11 @@ def execute_plan(
                 )
 
     apis_enabled: list[str] = []
-    if apis_to_enable:
+    if apis_to_enable and not google_code.why_stop():
         apis_to_enable = missing_apis(apis_to_enable, parsed.project)
-    if apis_to_enable:
+    if apis_to_enable and not google_code.why_stop():
         enable_result = enable_apis(apis_to_enable, parsed.project)
-        if not enable_result.ok:
+        if not enable_result.ok and not google_code.why_stop():
             results = [
                 ActionResult(
                     step.action,
@@ -656,13 +682,13 @@ def execute_plan(
                 note=enable_result.message,
             )
             return summary
-        apis_enabled = list(apis_to_enable)
+        apis_enabled = list(apis_to_enable) if enable_result.ok else []
 
     results = []
     by_id_result = {}
     executed_any = False
     for step, action, params, precomputed in work:
-        known = precomputed if precomputed is not None else _blocked_by_dependency(step, by_id_result)
+        known = precomputed or _not_started(step) or _blocked_by_dependency(step, by_id_result)
         if known is not None:
             results.append(known)
             by_id_result[step.id] = known
@@ -678,6 +704,8 @@ def execute_plan(
         noted = ledger.current().step(step.action, params, run_ctx, called)
         with runner.watching(noted):
             outcome = _run_handler(action, params, replace(run_ctx, approved=frozenset(approved_here)), secrets)
+        if not outcome.ok:
+            google_code.heard(outcome.message)
         if not outcome.ok and not outcome.resource:
             outcome.resource = called  # It broke off, so it gave no name.
         try:

@@ -22,6 +22,8 @@ from orchestrator_core.registry import get
 # Session keys.
 WAITING = "waiting_plan"  # The plan that was shown and may get a yes.
 AGREED = "agreed_plan_hash"  # The plan the user said yes to. Used up by one run.
+# What a waiting plan rests on. Put back when its build broke off and it may get a yes again.
+OF_THE_OFFER = ("planned_plan", "current_plan", "plan_hash", "create_resources", "guard_status", "guard_plan_hash", "guard_message", "guard_reasons")
 
 BUILD, CANCEL, NO_PLAN, NOT_COVERED, ASK_MODEL = "build", "cancel", "no_plan", "not_covered", "ask_model"
 

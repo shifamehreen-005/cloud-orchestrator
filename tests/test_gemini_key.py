@@ -18,7 +18,7 @@ from google import genai
 from cloud_orchestrator import fake_llm
 from orchestrator_core import devlog, gemini_key
 from orchestrator_core.testing import fake_runner
-from test_visitors import another, plan_for, say, sees
+from test_visitors import OWN_KEY, another, plan_for, say, sees
 from test_web_ui import _happy_cloud, scripted_server, yes_to
 
 # Made up, and built from pieces so that no scanner takes them for real ones.
@@ -81,7 +81,7 @@ def two(monkeypatch, gemini):
     with fake_runner() as cloud, TestClient(app, base_url="https://testserver") as alpha:
         _happy_cloud(cloud)
         beta = keyless(alpha)
-        alpha.headers.update(key(ALPHA))
+        alpha.headers.update({**OWN_KEY, **key(ALPHA)})
         beta.headers.update(key(BETA))
         yield alpha, beta
 
