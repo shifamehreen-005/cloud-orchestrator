@@ -27,8 +27,11 @@ test("only people without credit see the card line", () => {
 test("the paused-billing message is the owner's text", () => {
   assert.equal(NO_BILLING.text, "Google has paused billing on this project. If your free trial ended, upgrade to a paid account, then try again.");
   assert.equal(NO_BILLING.url, "https://console.cloud.google.com/billing");
-  assert.equal(isBillingBlock({ guard_status: "BLOCK" }, "Billing is not enabled on project demo."), true);
-  assert.equal(isBillingBlock({ guard_status: "BLOCK" }, "La facturación está desactivada en el proyecto `demo`."), true);
+  assert.equal(isBillingBlock({ guard_status: "BLOCK", blocked: { code: "no_billing" } }), true);
+  assert.equal(isBillingBlock({ guard_status: "BLOCK", blocked: { code: "" } }), false);
+  // After a yes the plan is gone, so only the reply says it.
+  assert.equal(isBillingBlock({ guard_status: "BLOCK" }, "Google has paused billing on this project."), true);
+  assert.equal(isBillingBlock({ guard_status: "BLOCK" }, "Google pausó la facturación de este proyecto."), true);
   assert.equal(isBillingBlock({ guard_status: "BLOCK" }, "No permission to read billing for project demo."), false);
   assert.equal(isBillingBlock({ guard_status: "PASS" }, "Billing is not enabled"), false);
 });

@@ -112,8 +112,10 @@ def test_a_blocked_plan_says_why_and_offers_no_yes():
     chat = Chat(no_billing)
     reply = chat.say("a place for photos", plan(BUCKET))
     view = plan_view(chat.state)
-    assert view["blocked"]["reason"] == f"Billing is off for project `{PROJECT}`."
-    assert view["blocked"]["next"].startswith("Turn on billing")
+    assert view["blocked"]["code"] == "no_billing"
+    assert view["blocked"]["reason"] == "Google has paused billing on this project."
+    assert view["blocked"]["next"] == (
+        "If your free trial ended, upgrade to a paid account, then try again: https://console.cloud.google.com/billing")
     assert view["blocked"]["reason"] in reply and view["cost_line"] in reply
     assert view["agree_text"] == ""
     assert len(view["plan_steps"]) == 1
@@ -161,6 +163,16 @@ def test_every_paid_action_has_a_line_without_a_made_up_price():
         if action.cost.value == "paid" and not action.destructive:
             assert "can cost money" in line and "https://cloud.google.com/" in line
             assert ("$" in line) is (name in costs.PRICES)
+
+
+@pytest.mark.parametrize("piece, cheaper", [(SQL, "Firestore"), (VM, "Cloud Run"), (GKE, "Cloud Run")])
+def test_a_paid_piece_names_the_cheaper_one_we_can_make(piece, cheaper):
+    assert cheaper in costs.cost_line(steps_of(piece), "en") and cheaper in costs.cost_line(steps_of(piece), "es")
+    assert cheaper not in costs.cost_line(steps_of(BUCKET), "en")
+
+
+def test_the_cheaper_piece_is_not_offered_when_it_is_in_the_plan():
+    assert "instead" not in costs.cost_line(steps_of(SQL, DB), "en")
 
 
 def test_a_second_database_can_cost_money():

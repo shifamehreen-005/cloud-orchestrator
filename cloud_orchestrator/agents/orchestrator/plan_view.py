@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from cloud_orchestrator.agents import consent
-from cloud_orchestrator.agents.orchestrator.blocked import blocked_words, warning_words
+from cloud_orchestrator.agents.orchestrator.blocked import blocked_code, blocked_words, warning_words
 from cloud_orchestrator.agents.planner_agent import session as sess
 from orchestrator_core import costs, plan_facts, secret_box
 from orchestrator_core.messages import resource_from_step
@@ -65,7 +65,7 @@ def plan_view(state: Any) -> dict[str, Any]:
     if waiting is None and status not in {"PASS", "WARN"}:
         message = str(state.get(sess.GUARD_MESSAGE) or "")
         reason, then = blocked_words(status, message, plan.project, language)
-        blocked = {"reason": reason, "next": then}
+        blocked = {"code": blocked_code(status, message), "reason": reason, "next": then}
     return {
         "plan_steps": steps,
         "cost_line": costs.cost_line(plan.steps, language),

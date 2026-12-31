@@ -54,6 +54,26 @@ _RUNS_ONCE = {
 }
 
 
+# paid action: (the action that does the job for less, in English, in Spanish)
+CHEAPER: dict[str, tuple[str, str, str]] = {
+    "cloud_sql.create_instance": (
+        "firestore.create_db",
+        "For a simple list, a Firestore database usually costs nothing instead.",
+        "Para una lista sencilla, una base Firestore normalmente no cuesta nada.",
+    ),
+    "compute.create_vm": (
+        "cloud_run.deploy_service",
+        "For a website or an app, a small test on Cloud Run usually costs nothing instead.",
+        "Para una web o una app, una prueba pequeña en Cloud Run normalmente no cuesta nada.",
+    ),
+    "gke.create_autopilot_cluster": (
+        "cloud_run.deploy_service",
+        "For a website or an app, a small test on Cloud Run usually costs nothing instead.",
+        "Para una web o una app, una prueba pequeña en Cloud Run normalmente no cuesta nada.",
+    ),
+}
+
+
 def _t(language: str, english: str, spanish: str) -> str:
     return spanish if language == "es" else english
 
@@ -126,6 +146,8 @@ def cost_line(steps: Iterable[Any], language: str = "en") -> str:
             paid[action.split(".", 1)[0]] = action
     if paid:
         parts = [_paid_sentence(action, language) for action in paid.values()]
+        better = [CHEAPER[a] for a in paid.values() if a in CHEAPER and CHEAPER[a][0] not in actions]
+        parts += dict.fromkeys(_t(language, english, spanish) for _action, english, spanish in better)
         if small:
             parts.append(
                 _t(language, "The rest is usually $0 for a small test.",

@@ -68,7 +68,8 @@ export const cardLine = (wallet) => (wallet > 0 ? "Anything above the free limit
 
 /** The project check stopped because billing is off. */
 export function isBillingBlock(snap, reply) {
-  return String(snap?.guard_status).toUpperCase() === "BLOCK" && /(billing is (not enabled|disabled|off)|facturación está desactivada)/i.test(reply || "");
+  if (String(snap?.guard_status).toUpperCase() !== "BLOCK") return false;
+  return snap.blocked?.code === "no_billing" || /paused billing on this project|pausó la facturación/i.test(reply || "");
 }
 
 export function safeConsoleUrl(url) {

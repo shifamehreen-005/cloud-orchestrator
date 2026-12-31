@@ -37,12 +37,13 @@ _REASONS: tuple[tuple[str, tuple[str, str], tuple[str, str]], ...] = (
     ),
     (
         r"billing is not enabled",
-        ("Billing is off for project `{project}`.", "La facturación está desactivada en el proyecto `{project}`."),
-        (f"Turn on billing at {_BILLING}.", f"Activa la facturación en {_BILLING}."),
+        ("Google has paused billing on this project.", "Google pausó la facturación de este proyecto."),
+        (f"If your free trial ended, upgrade to a paid account, then try again: {_BILLING}",
+         f"Si tu prueba gratis terminó, pásate a una cuenta de pago y prueba otra vez: {_BILLING}"),
     ),
     (
         r"no permission to read",
-        ("Your account can't read project `{project}` or its billing.", "Tu cuenta no puede leer el proyecto `{project}` o su facturación."),
+        ("Your account can't read project `{project}`.", "Tu cuenta no puede leer el proyecto `{project}`."),
         ("Ask the project owner for access, or use your own project.", "Pide acceso al dueño del proyecto o usa uno tuyo."),
     ),
     (
@@ -68,6 +69,11 @@ _REASONS: tuple[tuple[str, tuple[str, str], tuple[str, str]], ...] = (
 )
 
 
+def blocked_code(status: str, message: str) -> str:
+    """no_billing, or "" for every other reason. The page shows its own words and a link for it."""
+    return "no_billing" if status == "BLOCK" and re.search(r"billing is not enabled", message, re.I) else ""
+
+
 def blocked_words(status: str, message: str, project: str, language: str) -> tuple[str, str]:
     """(why, what to do next) for a plan that can't be built now."""
     pick = 1 if language == "es" else 0
@@ -83,7 +89,8 @@ def blocked_words(status: str, message: str, project: str, language: str) -> tup
         )
     for pattern, why, then in _REASONS:
         if re.search(pattern, message, re.I):
-            return why[pick].format(project=project), f"{then[pick]} {_AGAIN[pick]}"
+            # The billing line already says to try again.
+            return why[pick].format(project=project), then[pick] if _BILLING in then[pick] else f"{then[pick]} {_AGAIN[pick]}"
     if is_busy(message):
         return busy_line(language), ("Wait a minute, then send your request again.", "Espera un minuto y envía tu petición otra vez.")[pick]
     why = ("The project check did not pass.", "La revisión del proyecto no pasó.")
@@ -97,6 +104,7 @@ _NOT_A_WARNING = re.compile(
     r"|^planned value for|reporting every (?:needed )?API|^Quota is unknown"
 )
 _WARNINGS: tuple[tuple[str, tuple[str, str]], ...] = (
+    (r"I couldn't check billing", ("I couldn't check billing.", "No pude revisar la facturación.")),
     (r"No budget covers", ("No budget watches this project, so nothing warns you if the cost grows.",
                            "Ningún presupuesto vigila este proyecto, así que nada te avisa si el costo sube.")),
     (r"Budget (?P<name>.+) is near its limit: (?P<spent>\S+) / (?P<limit>[\d.]*\d)",

@@ -540,13 +540,12 @@ def check_plan(plan: Plan | dict[str, Any] | str) -> dict[str, Any]:
     billing_account = ""
     if not billing.ok:
         kind = _stderr_kind(billing.stderr)
-        statuses.append(BLOCK)
+        # Some people may build in a project but not see its billing. Google stops the build if it is off.
+        statuses.append(WARN if kind == "permission" else BLOCK)
         if kind == "login":
             reasons.append("No Google Cloud login while reading billing.")
         elif kind == "permission":
-            reasons.append(
-                f"No permission to read billing for project {project}."
-            )
+            reasons.append("I couldn't check billing.")
         else:
             reasons.append(
                 f"Could not read billing for project {project}: {(billing.stderr or billing.stdout).strip()[:300]}"

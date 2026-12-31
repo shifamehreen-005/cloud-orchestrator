@@ -341,7 +341,7 @@ def _busy(cloud):
 @pytest.mark.parametrize(
     "rules,why,then",
     [
-        (_billing_off, "Billing is off for project `demo-project`.", "Turn on billing"),
+        (_billing_off, "Google has paused billing on this project.", "https://console.cloud.google.com/billing"),
         (_signed_out, "You are not signed in to Google Cloud.", "gcloud auth login"),
         (_busy, "Google is busy. Try again in a minute.", ""),
     ],
@@ -354,6 +354,18 @@ def test_a_blocked_plan_says_why_and_offers_no_yes(rules, why, then, monkeypatch
     assert "**yes**" not in reply
     assert chat.say("yes") == NO_PLAN
     assert chat.changes == []
+
+
+def test_billing_that_nobody_may_read_does_not_stop_a_small_build():
+    """Some people may build in a project but not see its billing."""
+    def hidden(cloud):
+        cloud.on("gcloud", "billing", returncode=1, stderr="PERMISSION_DENIED: The caller does not have permission")
+
+    chat = Chat(hidden)
+    reply = chat.say("a place for photos", plan(BUCKET))
+    assert "I couldn't check billing" in reply and "paused" not in reply
+    chat.say("yes")
+    assert chat.changes != []
 
 
 def test_a_project_off_the_allowed_list_is_explained(monkeypatch):
@@ -384,7 +396,7 @@ def test_a_block_found_after_the_yes_is_explained():
     chat.say("a place for photos", plan(BUCKET))
     chat.cloud_rules = _billing_off
     reply = chat.say("yes")
-    assert "Billing is off" in reply and "Nothing was created" in reply
+    assert "Google has paused billing on this project." in reply and "Nothing was created" in reply
     assert chat.changes == []
 
 
