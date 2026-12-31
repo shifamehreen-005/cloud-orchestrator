@@ -9,7 +9,7 @@ creds/*.json
 cloud_orchestrator/creds/
 
 # Service-account and API key JSON files. Do not ignore every *.json:
-# vercel.json is tracked application config.
+# tracked JSON files must stay visible to git.
 *-key.json
 *-credentials.json
 *credentials*.json

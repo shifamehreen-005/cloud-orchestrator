@@ -13,7 +13,7 @@ from orchestrator_core import runner, validate
 from orchestrator_core.registry import discover
 
 
-REPO_ROOT = Path(__file__).resolve().parent
+REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
 def test_orchestrator_core_imports_from_repo_root():
@@ -67,7 +67,7 @@ def test_gitignore_covers_secrets_and_eval_results():
     gitignore = (REPO_ROOT / ".gitignore").read_text()
     for needle in (".env", "creds/", "evals/results/", "*-key.json", "*credentials*.json"):
         assert needle in gitignore
-    # Blanket *.json would hide vercel.json.
+    # Blanket *.json would hide tracked JSON files.
     assert "\n*.json\n" not in f"\n{gitignore}\n"
 
 
@@ -91,7 +91,7 @@ def test_removed_legacy_scripts_are_gone():
     assert not (REPO_ROOT / "cloud_orchestrator" / "test_visualization.py").exists()
     import ast
 
-    tree = ast.parse((REPO_ROOT / "test_open_dag.py").read_text())
+    tree = ast.parse((REPO_ROOT / "tests" / "test_repo_hygiene.py").read_text())
     imported = []
     for node in ast.walk(tree):
         if isinstance(node, ast.ImportFrom) and node.module:
