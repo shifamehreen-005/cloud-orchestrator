@@ -27,7 +27,7 @@ if str(_REPO_ROOT) not in sys.path:
 
 from pydantic import ValidationError
 
-from orchestrator_core import built, naming, plan_facts, runner, secrecy, secret_box, validate
+from orchestrator_core import built, ledger, naming, plan_facts, runner, secrecy, secret_box, validate
 from orchestrator_core.events import emit
 from orchestrator_core.messages import already_gone, resource_from_step
 from orchestrator_core.plan import Plan, PlanStep
@@ -671,6 +671,10 @@ def execute_plan(
         # Handlers know their action, not the step id. The approval counts for this step only.
         approved_here = {step.id, step.action} if _approved_for(step, run_ctx) else set()
         outcome = _run_handler(action, params, replace(run_ctx, approved=frozenset(approved_here)), secrets)
+        try:
+            ledger.current().after_step(step.action, params, run_ctx, outcome, started)
+        except Exception as exc:  # noqa: BLE001 - the piece is built whether or not we can note it
+            logger.error("could not note what %s made: %s", step.action, type(exc).__name__)
         _tell_end(step, outcome, secrets, started)
         results.append(outcome)
         by_id_result[step.id] = outcome

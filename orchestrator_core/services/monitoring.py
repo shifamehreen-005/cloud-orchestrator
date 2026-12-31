@@ -66,7 +66,7 @@ class DeleteDashboard(BaseModel):
 
 
 class DeleteAlert(BaseModel):
-    policy: str = Field(description="The alert's full name, projects/PROJECT/alertPolicies/ID. Two alerts can share a display name.")
+    policy: str = Field(description="The alert's id, or projects/PROJECT/alertPolicies/ID. Two alerts can share a display name.")
 
 
 def _check_display_name(value: str) -> str:
@@ -700,7 +700,7 @@ def delete_dashboard(p: DeleteDashboard, ctx: RunContext) -> ActionResult:
 @action(
     "monitoring.delete_alert",
     params=DeleteAlert,
-    summary="Delete one alerting policy by its full name",
+    summary="Delete one alerting policy by its id",
     cost=Cost.FREE,
     maturity=Maturity.OFFLINE_TESTED,
     apis=("monitoring.googleapis.com",),
@@ -711,8 +711,8 @@ def delete_dashboard(p: DeleteDashboard, ctx: RunContext) -> ActionResult:
 def delete_alert(p: DeleteAlert, ctx: RunContext) -> ActionResult:
     action_name = "monitoring.delete_alert"
     project = validate.check("project", ctx.project)
-    if not re.fullmatch(rf"projects/{re.escape(project)}/alertPolicies/[0-9]+", p.policy):
-        return _failed(action_name, p.policy, f"not the full name of an alert in project {project}: {p.policy!r}")
+    if not re.fullmatch(rf"(?:projects/{re.escape(project)}/alertPolicies/)?[0-9]+", p.policy):
+        return _failed(action_name, p.policy, f"not the id of an alert in project {project}: {p.policy!r}")
     deleted = runner.run_gcloud(["monitoring", "policies", "delete", p.policy, f"--project={project}", "--quiet"])
     if deleted.ok:
         return ActionResult(action_name, Status.DELETED, p.policy)

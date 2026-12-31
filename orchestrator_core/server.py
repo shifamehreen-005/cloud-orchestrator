@@ -24,7 +24,6 @@ import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated, Any, AsyncIterator, Callable, Mapping, Optional, Protocol
-from urllib.parse import quote
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
@@ -33,6 +32,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, SecretStr
 
 from orchestrator_core import built, notes, secrecy, secret_box
+from orchestrator_core.console import console_url
 from orchestrator_core.events import Event, subscribe
 from orchestrator_core.plain_words import type_name
 from orchestrator_core.registry import discover, get
@@ -62,7 +62,6 @@ USER_ID = "local-user"
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8080
 EVENT_HISTORY = 500
-CONSOLE = "https://console.cloud.google.com"
 PLAN_CHANGED = "The plan changed. Please check it again."
 KEY_IN_MESSAGE = "That looks like a key. Keys go on the Connect step."
 KEY_HEADERS = ("x-gemini-key", "x-gcp-token")
@@ -77,70 +76,6 @@ EXAMPLE_PROMPTS = (
     "Create a Cloud Storage bucket for app photos in us-central1.",
     "Plan a Pub/Sub topic and subscription for order events. Wait for my yes.",
 )
-
-# Official console entry points. Storage bucket URLs are documented at
-# https://cloud.google.com/storage/docs/cloud-console
-_CONSOLE_BY_SERVICE = {
-    "storage": lambda resource, project, region: (
-        f"{CONSOLE}/storage/browser/{quote(resource, safe='')}?project={quote(project)}"
-        if resource
-        else f"{CONSOLE}/storage/browser?project={quote(project)}"
-    ),
-    "pubsub": lambda resource, project, region: (
-        f"{CONSOLE}/cloudpubsub/topic/detail/{quote(resource, safe='')}?project={quote(project)}"
-        if resource
-        else f"{CONSOLE}/cloudpubsub/topic/list?project={quote(project)}"
-    ),
-    "firestore": lambda resource, project, region: (
-        f"{CONSOLE}/firestore/databases/{quote(resource or '(default)', safe='()')}/data"
-        f"?project={quote(project)}"
-    ),
-    "iam": lambda resource, project, region: (
-        f"{CONSOLE}/iam-admin/serviceaccounts?project={quote(project)}"
-    ),
-    "secret_manager": lambda resource, project, region: (
-        f"{CONSOLE}/security/secret-manager/secret/{quote(resource, safe='')}/versions"
-        f"?project={quote(project)}"
-        if resource
-        else f"{CONSOLE}/security/secret-manager?project={quote(project)}"
-    ),
-    "monitoring": lambda resource, project, region: (
-        f"{CONSOLE}/monitoring/dashboards?project={quote(project)}"
-    ),
-    "bigquery": lambda resource, project, region: (
-        f"{CONSOLE}/bigquery?project={quote(project)}"
-    ),
-    "compute": lambda resource, project, region: (
-        f"{CONSOLE}/compute/instances?project={quote(project)}"
-    ),
-    "cloud_sql": lambda resource, project, region: (
-        f"{CONSOLE}/sql/instances/{quote(resource, safe='')}/overview?project={quote(project)}"
-        if resource
-        else f"{CONSOLE}/sql/instances?project={quote(project)}"
-    ),
-    "cloud_run": lambda resource, project, region: (
-        f"{CONSOLE}/run/detail/{quote(region or 'us-central1', safe='')}/{quote(resource, safe='')}"
-        f"?project={quote(project)}"
-        if resource
-        else f"{CONSOLE}/run?project={quote(project)}"
-    ),
-    "artifacts": lambda resource, project, region: (
-        f"{CONSOLE}/artifacts?project={quote(project)}"
-    ),
-    "logging": lambda resource, project, region: (
-        f"{CONSOLE}/logs/router?project={quote(project)}"
-    ),
-    "vpc": lambda resource, project, region: (
-        f"{CONSOLE}/networking/networks/list?project={quote(project)}"
-    ),
-    "gke": lambda resource, project, region: (
-        f"{CONSOLE}/kubernetes/list?project={quote(project)}"
-    ),
-    "vertex_ai": lambda resource, project, region: (
-        f"{CONSOLE}/vertex-ai?project={quote(project)}"
-    ),
-}
-
 
 class ChatIn(BaseModel):
     message: str = Field(min_length=1, max_length=MAX_MESSAGE)
@@ -191,19 +126,6 @@ def _prefix_of(state: Mapping[str, Any]) -> str:
 def _region_of(state: Mapping[str, Any]) -> str:
     plan = _plan_dict(state)
     return str(plan.get("region") or os.environ.get("GOOGLE_CLOUD_LOCATION") or "")
-
-
-def console_url(action: str, resource: str, project: str, region: str = "") -> str:
-    if not project:
-        return f"{CONSOLE}/"
-    service = (action or "").split(".", 1)[0]
-    builder = _CONSOLE_BY_SERVICE.get(service)
-    if builder is None:
-        return f"{CONSOLE}/home/dashboard?project={quote(project)}"
-    try:
-        return builder(resource or "", project, region or "")
-    except Exception:
-        return f"{CONSOLE}/home/dashboard?project={quote(project)}"
 
 
 def cleanup_command(prefix: str) -> str:

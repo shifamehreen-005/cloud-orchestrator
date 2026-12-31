@@ -413,12 +413,14 @@ def create_instance(p: CreateInstance, ctx: RunContext) -> ActionResult:
             "%",
         )
     except Exception as exc:  # Admin API errors must not leak the password
-        return _fail(
+        failed = _fail(
             name,
             instance,
             f"instance created but default user password was not set: {_admin_error(exc)}",
             secrets,
         )
+        failed.details["made"] = True  # The server is running and costs money, so clean-up must know it.
+        return failed
     return ActionResult(name, Status.CREATED, instance)
 
 

@@ -1,6 +1,7 @@
 """Keep the action registry populated across the full pytest run."""
 
 import os
+import tempfile
 
 # Tests must not see the developer's .env or shell. This runs before any test module
 # is imported. Tests that need a value set it with monkeypatch.
@@ -19,6 +20,9 @@ for _name in (
     "PUBLIC",
 ):
     os.environ.pop(_name, None)
+
+# The real list of what was built is never read or written by a test.
+os.environ["LEDGER_FILE"] = os.path.join(tempfile.mkdtemp(prefix="ledger-"), "pieces.json")
 
 # FastAPI's test client calls itself "testserver". tests/test_web_guard.py checks the real names.
 os.environ["PUBLIC_HOST"] = "testserver,localhost,127.0.0.1"

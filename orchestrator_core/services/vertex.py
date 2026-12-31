@@ -595,9 +595,12 @@ def deploy_endpoint(p: DeployEndpoint, ctx: RunContext) -> ActionResult:
             action_name,
             status,
             endpoint,
-            details={"endpoint_id": endpoint_id, "model_id": model_id},
+            details={"endpoint_id": endpoint_id, "model_id": model_id, "made_endpoint": created_endpoint},
         )
-    return _fail(action_name, endpoint, _err(deployed_run))
+    failed = _fail(action_name, endpoint, _err(deployed_run))
+    if created_endpoint or uploaded:  # Clean-up must know what is already there.
+        failed.details.update(made=True, endpoint_id=endpoint_id, made_endpoint=created_endpoint)
+    return failed
 
 
 @action(

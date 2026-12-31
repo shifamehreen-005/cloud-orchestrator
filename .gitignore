@@ -19,6 +19,9 @@ application_default_credentials.json
 
 evals/results/
 
+# Names of what you built, for clean-up.
+.ledger/
+
 .DS_Store
 __pycache__/
 *.pyc

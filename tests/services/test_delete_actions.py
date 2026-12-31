@@ -18,6 +18,7 @@ CASES = [
     ("vpc.delete_serverless_connector", {"connector": "demo-link"},
      ["gcloud", "compute", "networks", "vpc-access", "connectors", "delete", "demo-link", "--region=us-central1", *G]),
     ("monitoring.delete_alert", {"policy": POLICY}, ["gcloud", "monitoring", "policies", "delete", POLICY, *G]),
+    ("monitoring.delete_alert", {"policy": "123"}, ["gcloud", "monitoring", "policies", "delete", "123", *G]),
     ("storage.delete_file", {"bucket": "demo-photos", "file": "a/cat.png"},
      ["gcloud", "storage", "rm", "gs://demo-photos/a/cat.png", *G]),
     ("bigquery.delete_table", {"dataset": "demo_data", "table": "visits"},
