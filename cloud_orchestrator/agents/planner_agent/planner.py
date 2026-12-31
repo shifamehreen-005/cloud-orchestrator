@@ -23,7 +23,7 @@ from cloud_orchestrator.agents import consent
 from .access import member_to_use
 from .diagram import diagram_payload
 from .menu import load_registry, menu_json, service_of, user_named_service
-from . import public, replies
+from . import existing, public, replies
 from . import state_questions
 from . import session as sess
 
@@ -468,7 +468,7 @@ def _step_label(step: PlanStep) -> str:
     return step.action
 
 
-def _avoid_unasked_default_db(plan: Plan, conversation: str) -> None:
+def _avoid_unasked_default_db(plan: Plan, conversation: str, kept: frozenset[tuple[str, str]] = frozenset()) -> None:
     """Keep demo databases findable. Use (default) only when the user asked for it."""
     if _DEFAULT_DB_ASKED.search(conversation or ""):
         return
@@ -485,10 +485,10 @@ def _avoid_unasked_default_db(plan: Plan, conversation: str) -> None:
             rewritten = True
         step.params = params
     if rewritten:
-        _apply_name_prefix(plan)
+        _apply_name_prefix(plan, kept)
 
 
-def _ensure_listening_subscription(plan: Plan, conversation: str) -> None:
+def _ensure_listening_subscription(plan: Plan, conversation: str, kept: frozenset[tuple[str, str]] = frozenset()) -> None:
     """If the user asked to notify listeners, a topic needs a subscription."""
     text = conversation or ""
     if not _WANTS_SUBSCRIPTION.search(text) or _TOPIC_ONLY.search(text):
@@ -510,7 +510,7 @@ def _ensure_listening_subscription(plan: Plan, conversation: str) -> None:
             depends_on=[topic_step.id],
         )
     )
-    _apply_name_prefix(plan)
+    _apply_name_prefix(plan, kept)
 
 
 def _pieces(state: Any) -> list[dict[str, Any]]:
@@ -703,8 +703,8 @@ def _collect_questions(
     return unique
 
 
-def _apply_name_prefix(plan: Plan) -> None:
-    """Force the environment NAME_PREFIX onto the plan.
+def _apply_name_prefix(plan: Plan, kept: frozenset[tuple[str, str]] = frozenset()) -> None:
+    """Force the environment NAME_PREFIX onto the plan, except on `kept`: names the user typed for things that are there.
 
     The guard blocks and the worker refuses any plan whose names do not carry
     this prefix, so the planner settles it instead of trusting the model.
@@ -715,7 +715,7 @@ def _apply_name_prefix(plan: Plan) -> None:
     plan.name_prefix = prefix
     for step in plan.steps:
         for key, value in list((step.params or {}).items()):
-            if not naming.is_name_param(step.action, str(key)):
+            if not naming.is_name_param(step.action, str(key)) or (key, value) in kept:
                 continue
             step.params[key] = naming.apply_prefix(value, str(key), prefix, step.action)
 
@@ -1253,16 +1253,18 @@ def _model_turn(prompt: str, state: Any, complete_fn: Optional[CompleteFn]) -> P
     notes = replies.left_out(skipped, language)
     _state_set(state, sess.PLAN_NOTES, notes)
     replies.fill_defaults(plan)
+    messages = [*conversation.split("\n"), latest]  # The latest message has the last word.
     # Before the questions are collected, so the prefixed names are what gets
     # validated and what the user sees.
-    _apply_name_prefix(plan)
-    _avoid_unasked_default_db(plan, conversation)
-    _ensure_listening_subscription(plan, conversation)
+    made_here = [str(piece.get("resource") or "") for piece in _created_resources(state)]
+    kept = existing.keep_typed_names(plan, messages, made_here)
+    _apply_name_prefix(plan, kept)
+    _avoid_unasked_default_db(plan, conversation, kept)
+    _ensure_listening_subscription(plan, conversation, kept)
 
     region_question = replies.settle_region(
         plan, any(_step_needs_region(s) for s in plan.steps), latest, conversation, language
     )
-    messages = [*conversation.split("\n"), latest]  # The latest message has the last word.
     who_may_open, closed_vm = public.settle(plan, messages)
     if closed_vm:
         notes.append(replies.no_public_address(language))
@@ -1334,6 +1336,14 @@ def _model_turn(prompt: str, state: Any, complete_fn: Optional[CompleteFn]) -> P
             language=language,
             skipped_actions=skipped,
         )
+
+    # Look before the yes, so nobody agrees to change something that is not there.
+    gone, unsure = existing.missing(plan, made_here)
+    if gone or (far := existing.out_of_reach(plan)):
+        text = existing.not_there(gone, plan.project, language) if gone else existing.not_ours(far, plan.project, language)
+        return _say(state, str(redact(text, secrets)), language)
+    notes.extend(existing.not_checked(unsure, language))
+    _state_set(state, sess.PLAN_NOTES, notes)
 
     offers = _followup_delete_offers(state, plan, language)
     diagram = diagram_payload(plan.steps)

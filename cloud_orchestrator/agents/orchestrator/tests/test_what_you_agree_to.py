@@ -49,7 +49,8 @@ RISKY = {
 def test_the_chat_and_the_page_say_the_same_risk(name, language):
     raw, *said = RISKY[name]
     fact = said[language == "es"]
-    chat = Chat()
+    # The database is there, or the plan would say it can't find it.
+    chat = Chat(lambda cloud: cloud.on("gcloud", "firestore", "databases", "describe", stdout="{}"))
     # Only the user's own words open something to the internet, so they say so here.
     ask = f"please set up my records for {EMAIL}. Everyone can open it" if language == "en" else f"¿puedes guardar registros para {EMAIL}? Todo el mundo puede verlo"
     reply = chat.say(ask, plan(raw))
@@ -63,7 +64,8 @@ def test_the_chat_and_the_page_say_the_same_risk(name, language):
 @pytest.mark.parametrize("name", RISKY)
 def test_a_risky_step_needs_its_own_approval(name):
     raw = RISKY[name][0]
-    chat = Chat()
+    # The database is there, or the plan would say it can't find it.
+    chat = Chat(lambda cloud: cloud.on("gcloud", "firestore", "databases", "describe", stdout="{}"))
     chat.say(f"set up my records for {EMAIL}. Everyone can open it", plan(raw))
     for text in ("yes", "yes, I accept the cost"):
         assert "needs its own approval" in chat.say(text)

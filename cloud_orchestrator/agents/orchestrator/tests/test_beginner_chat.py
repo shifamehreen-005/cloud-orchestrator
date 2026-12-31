@@ -449,7 +449,8 @@ def test_unfit_reasons_are_not_shown(why):
 def test_risky_steps_keep_our_wording():
     state: dict[str, Any] = {}
     delete = step("storage.delete_bucket", why="Tidies things up nicely", bucket="demo-x")
-    plan_turn("delete demo-x", state, model({"steps": [delete]}))
+    with fake_runner():
+        plan_turn("delete demo-x", state, model({"steps": [delete]}))
     assert state[sess.STEP_WHYS] == {}
 
 
