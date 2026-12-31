@@ -195,6 +195,8 @@ def google_login() -> None:
         return
     if missing := runner.tool_problem("gcloud"):
         return line("⚠️", f"{missing}. {_JUST_LOOK}")
+    if which := runner.tool_choice("gcloud"):
+        line("ℹ️", which)
     try:
         said = runner.run_gcloud(["auth", "list", "--filter=status:ACTIVE", "--quiet", "--format=json"], timeout=60)
         signed_in = said.ok and bool(json.loads(said.stdout or "[]"))

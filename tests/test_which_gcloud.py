@@ -125,10 +125,10 @@ def test_a_broken_bq_only_stops_a_plan_that_needs_it(tools):
     assert report["status"] == "BLOCK" and "bq" in report["reasons"][0]
 
 
-def test_which_one_is_used_is_said_before_the_yes(tools):
-    tools["gcloud"] = runner.Tool("gcloud", "/new/bin/gcloud", "566.0.0", 2)
-    report = check_plan(plan(TOPIC))
-    assert report["status"] == "WARN" and any("2 copies of gcloud" in r and "566.0.0" in r for r in report["reasons"])
+def test_which_one_is_used_is_not_said_in_every_plan(tools):
+    """The terminal says it once, at the start (test_start.py)."""
+    tools["gcloud"], tools["bq"] = (runner.Tool(name, f"/new/bin/{name}", "566.0.0", 2) for name in ("gcloud", "bq"))
+    assert not any("copies" in r for r in check_plan(plan(TOPIC, DATASET))["reasons"])
 
 
 @pytest.mark.parametrize("step", [ALERT, NO_ALERT])

@@ -117,6 +117,14 @@ def test_without_gcloud_it_says_where_to_get_it(screen, monkeypatch):  # noqa: F
     assert runner.INSTALL in screen.getvalue() and "sample" in screen.getvalue()
 
 
+def test_the_start_says_which_of_two_gclouds_is_used(screen, monkeypatch):  # noqa: F811
+    with fake_runner() as cloud:
+        cloud.on("gcloud", "auth", "list", stdout="[]")
+        monkeypatch.setattr(runner, "tool", lambda name: runner.Tool(name, f"/new/bin/{name}", "566.0.0", 2))
+        terminal.google_login()
+    assert screen.getvalue().count("2 copies of gcloud") == 1 and "566.0.0" in screen.getvalue()
+
+
 @pytest.mark.parametrize("public, asked, opens", [("", True, True), ("", False, False), ("1", True, False)])
 def test_the_browser_opens_only_when_asked_and_never_online(monkeypatch, public, asked, opens):
     seen = []

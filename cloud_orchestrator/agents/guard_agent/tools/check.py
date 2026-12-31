@@ -528,11 +528,6 @@ def _check_plan(plan: Plan | dict[str, Any] | str, questions: checks.Questions) 
     if said := _tools_problem(parsed):
         # Nothing else can be checked without them, so this is all there is to say.
         return redact(GuardReport(status=BLOCK, reasons=[said], project=project).to_dict())
-    for tool_name in ("gcloud", "bq"):
-        needed_here = tool_name == "gcloud" or any(_service_of(s.action) == "bigquery" for s in parsed.steps)
-        if needed_here and not google_code.visitors_own() and (which := runner.tool_choice(tool_name)):
-            statuses.append(WARN)  # Only a warning is shown before the yes.
-            reasons.append(which)
 
     # Login. A visitor's code is not in gcloud's own list; the next command shows if it works.
     who = _command(project, "auth", "list", "--filter=status:ACTIVE")
