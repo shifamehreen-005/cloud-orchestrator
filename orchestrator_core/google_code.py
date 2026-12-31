@@ -138,9 +138,11 @@ def default_project() -> str:
 
 def allowed_projects() -> str:
     """Like the ALLOWED_PROJECTS setting, split by commas. "" means any. With a visitor's code, only the chosen one."""
-    if not visitors_own():
-        return os.environ.get("ALLOWED_PROJECTS", "").strip()
-    return default_project() or "none"
+    own = os.environ.get("ALLOWED_PROJECTS", "").strip()
+    chosen = default_project()
+    if not visitors_own() or (own and not is_public() and chosen not in [item.strip() for item in own.split(",")]):
+        return own  # On your own computer your own list still counts.
+    return chosen or "none"
 
 
 def not_online(action: str) -> bool:

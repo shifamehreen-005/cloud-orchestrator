@@ -59,6 +59,19 @@ test("ending the session survives the tab closing", () => {
   assert.equal(calls[0].init.keepalive, true);
 });
 
+test("each page names itself, so closing one does not end the chat of the others", async () => {
+  const { api, calls } = setup(reply(200, {}), reply(200, {}));
+  await api.start();
+  api.end();
+  const [first, last] = calls.map((call) => call.init.headers["X-Tab"]);
+  assert.match(first, /^[\w-]{16,40}$/);
+  assert.equal(last, first);
+  const other = setup(reply(200, {}));
+  await other.api.start();
+  assert.notEqual(other.calls[0].init.headers["X-Tab"], first);
+  assert.equal(calls[1].init.headers["X-Gemini-Key"], undefined); // Leaving needs no key.
+});
+
 test("the yes says which plan it is for, in fields of its own", async () => {
   const { api, calls } = setup(reply(200, {}), reply(200, {}));
   await api.chat("yes", { plan_id: "abc", plan_hash: "123", agree_text: "yes" });

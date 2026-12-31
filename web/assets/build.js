@@ -26,7 +26,7 @@ const passwords = createBoxes(); // What is typed on the plan. Never put in S, w
 // Kept while the tab is open, so visiting another page and coming back loses nothing.
 const fresh = () => ({
   step: CONNECT, far: CONNECT, chat: [], draft: IDEAS[0].text, snap: null, plan: null, pieces: [], states: [],
-  busy: false, live: null, ticked: false, given: new Set(), stopped: null, lost: false, unsure: false, asking: "",
+  busy: false, live: null, ticked: false, given: new Set(), stopped: null, codeOver: false, lost: false, unsure: false, asking: "",
   error: null, notice: "", cleared: 0,
 });
 let S = fresh();
@@ -217,10 +217,12 @@ function drawConnect() {
     ]],
     creditBox(),
     h("div", { class: "row" },
-      h("button", { type: "button", id: "next", class: "btn main", disabled: !connected() || S.busy, onclick: () => { sample && leaveSample(); goTo(DESCRIBE); } }, "Next: describe it"),
+      h("button", { type: "button", id: "next", class: "btn main", disabled: !connected() || S.busy, onclick: () => { sample && leaveSample(); goTo(planWaits() ? CHECK : DESCRIBE); } }, planWaits() ? "Next: go on with your plan" : "Next: describe it"),
       button("warm", "Try a sample instead", startSample, S.busy)),
   ];
 }
+/** A build broke off because the code ran out, and its plan waits for a new yes. */
+const planWaits = () => !sample && S.codeOver && Boolean(S.plan?.agree_text);
 const added = (text, action, onclick) => h("p", { class: "added", role: "status" }, h("strong", null, text), button("link", action, onclick));
 
 function projectPicker() {
@@ -265,7 +267,11 @@ const useKey = (value) => check("key", keys.setGemini(value), "That doesn't look
 async function useCode(value) {
   const answer = await check("gcp", keys.setGcp(value), "That doesn't look like the code. Copy all of it and paste it again.", api.checkGcp, keys.dropGcp);
   projects = Array.isArray(answer?.projects) ? answer.projects : null;
-  if (projects?.length && keys.hasGcp()) keys.setProject(projects[0].id);
+  if (projects?.length && keys.hasGcp()) {
+    // The same project as before, when a new code replaces one that ran out.
+    keys.setProject((projects.find((p) => p.id === S.snap?.project) || projects.find((p) => p.id === answer.project) || projects[0]).id);
+    S.notice = keys.scrub(answer.message);
+  }
   draw();
 }
 
@@ -423,7 +429,7 @@ const stateRow = (p, i) => {
 function drawBuild() {
   return [
     h("h1", null, buildTitle(S)),
-    S.busy && !sample && h("p", null, "Keep this tab open. If you close it, some pieces may still get built."),
+    S.busy && !sample && h("p", null, config?.public ? "Keep this tab open. If you close it, we stop after the piece we're on." : "Keep this tab open. If you close it, some pieces may still get built."),
     (S.lost || S.unsure) && h("p", null, "Some pieces may still be getting built. Check again, or look in ", out("https://console.cloud.google.com/", "Google Cloud"), "."),
     errorBox(),
     S.stopped && h("div", { class: "box bad" }, replyParts(S.stopped)),
@@ -485,7 +491,8 @@ function drawCloud() {
         list.length > 0 && !sample && h("p", { class: "small soft", style: "margin-top: 14px" }, keptText(command)),
         list.length > 0 && redLine(doneNote(canRemove).strong, sample ? doneNote(canRemove).sample : doneNote(canRemove).text),
         h("div", { class: "row" },
-          button("main", list.length ? "Add something else" : "Change something", () => goTo(DESCRIBE)),
+          !sample && !connected() && button("main", "Connect again", () => goTo(CONNECT)),
+          button(connected() || sample ? "main" : "", list.length ? "Add something else" : "Change something", () => goTo(connected() || sample ? DESCRIBE : CONNECT)),
           canRemove && removable.length > 0 && h("button", { type: "button", id: "remove-all", class: "btn red", onclick: () => { S.asking = "remove"; S.agreed = S.snap?.standing_hash || ""; draw(); focusOn(".sure"); } }, "Remove everything"),
           !sample && button("link", "Start over", askStartOver)),
         S.asking === "over" && overBox(),
@@ -513,6 +520,10 @@ async function remove() {
       S.snap = { ...S.snap, standing: answer.standing, standing_hash: answer.standing_hash };
       S.cleared = before.length;
       S.notice = leftoverText(left);
+      if (answer.code_problem) {
+        codeOver();
+        S.error = friendlyError(answer.code_problem);
+      }
     } else {
       S.notice = "Nothing was removed. Use the links to delete each piece in Google Cloud.";
       running.set(before.map((p) => ({ ...p, can_remove: false })));
@@ -686,6 +697,11 @@ async function turn(message, plan, secrets) {
       S.states = S.pieces.map((_, i) => (["ready", "failed"].includes(S.states[i]?.state) ? S.states[i] : { state: "unknown" }));
     } else {
       S.stopped = "";
+      const now = await api.snapshot().catch(() => null);
+      if (now) {
+        takeSnapshot(now);
+        if (now.plan_id) showPlan(now); // The same plan waits again, under a new id.
+      }
     }
   }
   running.building(S.lost);
@@ -696,6 +712,13 @@ async function turn(message, plan, secrets) {
     document.getElementById("ask")?.focus();
     say(plainText(S.error?.text || S.chat[S.chat.length - 1]?.text));
   }
+}
+
+/** The code is over. The page forgets it and asks for a new one. */
+function codeOver() {
+  keys.dropGcp();
+  projects = null;
+  S.codeOver = true;
 }
 
 /** Our bubble shows what the server kept: *** where it threw a password away. */
@@ -709,6 +732,11 @@ function land(snap, before, building) {
   const mine = (snap.progress || []).filter((e) => e.ts > since);
   if (mine.length) events = mine;
   const reply = keys.scrub(snap.reply);
+  S.codeOver = false;
+  if (snap.code_problem) {
+    codeOver();
+    S.error = { text: "Your Google Cloud code ran out, so we stopped. What was built is listed here. Connect again with a new code to go on." };
+  }
   if (snap.plan_changed) {
     showPlan(snap);
     S.states = [];
@@ -785,10 +813,9 @@ function fail(error) {
   S.error = friendlyError(error.code, error.message);
   if (error.code === "bad_key") keys.dropGemini();
   if (error.code === "bad_token" || error.code === "expired_token") {
-    keys.dropGcp();
-    projects = null;
+    codeOver();
   }
-  if (["no_key", "bad_key", "bad_token", "expired_token", "no_project"].includes(error.code) && config && !connected()) S.step = CONNECT;
+  if (["no_key", "bad_key", "no_token", "bad_token", "expired_token", "no_project"].includes(error.code) && config && !connected()) S.step = CONNECT;
   if (error.code === "session_gone") {
     const { error: shown } = S;
     newSession();

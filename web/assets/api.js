@@ -6,6 +6,7 @@ const WORDS = {
   no_key: "Add your Gemini key first.",
   bad_key: "That Gemini key didn't work. Check it and paste it again.",
   no_quota: "Your Gemini key has run out of uses for now. Try again later, or use another key.",
+  no_token: "Connect your Google Cloud first.",
   bad_token: "That Google Cloud code didn't work. Get a new one and paste it again.",
   expired_token: "Your Google Cloud code has run out. Get a new one and paste it again.",
   no_project: "Pick a Google Cloud project first.",
@@ -28,8 +29,9 @@ function apiError(code, message) {
 }
 
 export function createApi(keys, fetcher = (...args) => fetch(...args)) {
+  const tab = Array.from(crypto.getRandomValues(new Uint8Array(12)), (n) => n.toString(16).padStart(2, "0")).join(""); // Names this page. Not a secret.
   async function call(path, { method = "GET", body, optional = false } = {}) {
-    const init = { method, headers: { ...keys.headers() }, cache: "no-store" };
+    const init = { method, headers: { "X-Tab": tab, ...keys.headers() }, cache: "no-store" };
     if (body !== undefined) {
       init.headers["Content-Type"] = "application/json";
       init.body = JSON.stringify(body);
@@ -68,9 +70,9 @@ export function createApi(keys, fetcher = (...args) => fetch(...args)) {
     cleanup: (ids, listHash) => call("/api/cleanup", { method: "POST", body: { ids, confirm: true, list_hash: listHash }, optional: true }),
     /** The user looked in Google Cloud: this piece nobody was sure of is not there. Deletes nothing. */
     checkedGone: (id, listHash) => call("/api/cleanup/checked", { method: "POST", body: { id, confirm: true, list_hash: listHash } }),
-    /** Sent as the tab closes, so nobody waits for the answer. */
+    /** Sent as the tab closes, so nobody waits for the answer. The chat goes on in the visitor's other tabs. */
     end() {
-      Promise.resolve(fetcher("/api/session/end", { method: "POST", headers: { ...keys.headers() }, keepalive: true })).catch(() => {});
+      Promise.resolve(fetcher("/api/session/end", { method: "POST", headers: { "X-Tab": tab }, keepalive: true })).catch(() => {});
     },
   };
 }

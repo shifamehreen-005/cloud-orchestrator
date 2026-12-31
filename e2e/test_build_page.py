@@ -6,7 +6,7 @@ import json
 
 from playwright.sync_api import expect
 
-from orchestrator_core import gemini_key
+from orchestrator_core import gemini_key, google_code, runner
 from orchestrator_core.services import cloud_sql
 
 
@@ -536,6 +536,61 @@ def test_the_real_server_checks_the_key_and_a_refused_one_gives_the_words_back(s
     button(page, "Use this key").click()
     button(page, "Next: describe it").click()
     expect(page.locator("#ask")).to_have_value("photos for my club")
+
+
+def test_online_from_two_codes_to_the_cloud_and_back(site, page, context, monkeypatch):
+    """The real server, online: connect, plan, build, the code runs out, a new code, go on, remove everything."""
+    monkeypatch.setenv("PUBLIC", "1")
+    monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", "servers-project")
+    monkeypatch.setattr(google_code, "FRESH_S", 0)
+    fresh, over, inner, used = "PLANTED-cloud-code-3-fresh", [], runner._backend, set()
+
+    def google(args, stdin, timeout, env):
+        used.add(env["CLOUDSDK_AUTH_ACCESS_TOKEN"])
+        assert "servers-project" not in " ".join(args)
+        if env["CLOUDSDK_AUTH_ACCESS_TOKEN"] in over:
+            return runner.RunResult(list(args), 1, "", "ERROR: (gcloud.x) UNAUTHENTICATED: Request had invalid authentication credentials.")
+        if args[1:3] == ["projects", "list"]:
+            return runner.RunResult(list(args), 0, '[{"projectId": "demo-first", "name": "First"}, {"projectId": "demo-project", "name": "Second"}]', "")
+        done = inner(args, stdin, timeout, env)
+        if "create" in args and "gs://demo-photos" in args:
+            site.shows["demo-photos"] = {}
+            over.append(CODE)
+        return done
+
+    monkeypatch.setattr(runner, "_backend", google)
+    seen = []
+    page.on("request", lambda request: seen.append(request.url + (request.post_data or "")))
+    page.on("dialog", lambda dialog: dialog.accept())
+    site.answers = [plan(PHOTOS, FOUND)]
+    connect(page)
+    page.locator("#project").select_option("demo-project")
+    button(page, "Next: describe it").click()
+    send(page, "photos and news")
+    title(page, "Here's the plan")
+    expect(page.locator("#card")).to_contain_text("demo-project")
+    other = context.new_page()  # A second tab that closes ends nothing.
+    other.goto("/build")
+    expect(other.locator("#gemini-key")).to_be_visible()
+    other.close(run_before_unload=True)
+    button(page, "Yes, build these 2").click()
+    title(page, "Some of it is in your cloud")
+    expect(page.locator("#card")).to_contain_text("code ran out")
+    expect(page.locator("#card")).to_contain_text("demo-photos")
+    button(page, "Connect again").click()
+    page.locator("#gcp-code").fill(fresh)
+    page.locator("#card").get_by_role("button", name="Connect", exact=True).click()
+    expect(page.locator("#project")).to_have_value("demo-project")
+    button(page, "Next: go on with your plan").click()
+    title(page, "Here's the plan")
+    button(page, "Yes, build these 2").click()
+    title(page, "It's in your cloud")
+    site.shows["demo-found"] = {}
+    button(page, "Remove everything").click()
+    button(page, "Yes, remove them").click()
+    title(page, "All cleared away")
+    assert used == {CODE, fresh}
+    assert not any(secret in line for line in seen for secret in (CODE, fresh, GEMINI))
 
 
 def test_a_key_is_only_ever_in_a_header(site, page):

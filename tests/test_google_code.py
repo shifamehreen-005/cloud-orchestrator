@@ -455,6 +455,14 @@ def test_on_your_own_computer_your_login_works_as_before(monkeypatch):
         runner.set_backend(None)
 
 
+def test_on_your_own_computer_your_list_of_projects_still_counts(cloud, monkeypatch):
+    monkeypatch.setenv("ALLOWED_PROJECTS", "alpha-project, another-one")
+    with google_code.holding(ALPHA, "alpha-project"):
+        assert google_code.allowed_projects() == "alpha-project"
+    with google_code.holding(ALPHA, "beta-project"):
+        assert "beta-project" not in google_code.allowed_projects()
+
+
 # --- made, then no permission to watch ---
 
 
