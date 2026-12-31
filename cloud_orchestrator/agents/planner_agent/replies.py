@@ -65,6 +65,10 @@ def what_to_build() -> str:
     return "What should your app do? For example: keep photos, save a list, or send alerts."
 
 
+def what_to_add() -> str:
+    return 'Tell me what to add. For example, say "add a database" or "add a message topic".'
+
+
 # --- Model text -----------------------------------------------------------
 
 _URL = re.compile(r"(?:\b\w+:)?//[^\s<>()\[\]\"'`]+|\bwww\.[^\s<>()\[\]\"'`]+", re.I)

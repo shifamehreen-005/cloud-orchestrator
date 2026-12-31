@@ -21,7 +21,7 @@ from orchestrator_core.plan import Plan, PlanStep
 from .menu import service_of
 
 # The param that names the new piece. Every other name in a step is of something that must be there.
-_NEW = {
+NEW = {
     "artifacts.create_repo": "repository", "bigquery.create_dataset": "dataset", "bigquery.create_table": "table",
     "cloud_deploy.promote_release": "release", "cloud_run.deploy_service": "service", "cloud_sql.create_database": "database",
     "cloud_sql.create_instance": "instance", "compute.create_vm": "instance", "compute.snapshot_disk": "snapshot",
@@ -83,7 +83,7 @@ def _kind(step: PlanStep, key: str) -> str:
 def _names(step: PlanStep, *, new: bool) -> list[str]:
     return [
         key for key, value in (step.params or {}).items()
-        if isinstance(value, str) and value and naming.is_name_param(step.action, key) and (_NEW.get(step.action) == key) == new
+        if isinstance(value, str) and value and naming.is_name_param(step.action, key) and (NEW.get(step.action) == key) == new
     ]
 
 
@@ -235,12 +235,15 @@ def _link(item: Used, project: str, *, page: bool) -> str:
     return console_url(action, item.name if page else "", project, {"zone": item.step.params.get("zone") or ""})
 
 
-def not_there(item: Used, project: str) -> str:
+ITS_NAME = "What is its exact name?"
+
+
+def not_there(item: Used, project: str, *, ask: bool = True) -> str:
     name, what = item.name, type_name(_KINDS[item.kind][0]).lower()
     link = _link(item, project, page=False)
     article = "an" if what[0] in "aeiou" else "a"
     return (f"I can't find {article} {what} called `{name}` in `{project}`, so there is nothing to change. "
-        f"[See the names in Google Cloud]({link}). What is its exact name?")
+        f"[See the names in Google Cloud]({link})." + (f" {ITS_NAME}" if ask else ""))
 
 
 def not_ours(item: Used, project: str) -> str:

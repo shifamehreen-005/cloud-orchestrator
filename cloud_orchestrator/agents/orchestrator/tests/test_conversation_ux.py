@@ -280,7 +280,7 @@ def test_four_message_answers_do_not_reask(monkeypatch):
                 "project": PROJECT,
                 "reply": "Need a password.",
             },
-            {
+            *[{
                 "project": PROJECT,
                 "region": REGION,
                 "name_prefix": PREFIX,
@@ -289,7 +289,7 @@ def test_four_message_answers_do_not_reask(monkeypatch):
                 "questions": [],
                 "approved": [],
                 "reply": "Plan ready.",
-            },
+            }] * 4,  # A repeated question makes the planner ask the model again.
         ]
     )
     state: dict[str, Any] = {}
@@ -308,4 +308,5 @@ def test_four_message_answers_do_not_reask(monkeypatch):
         fifth = run_turn("just show the plan", state=state, complete_fn=model)
         _assert_user_voice(fifth)
         assert "### Plan" in fifth
+        assert "".join([first, second, third, fourth, fifth]).count("Who will use it?") == 1
         assert PASSWORD not in fifth

@@ -16,14 +16,12 @@ from orchestrator_core.built import outcome
 from orchestrator_core.events import emit
 from orchestrator_core.messages import (
     check_it_card,
-    conversation_blob,
     error_card,
     plan_card,
     progress_line,
     question_card,
     results_card,
     sanitize_user_text,
-    select_questions,
 )
 from orchestrator_core.plan import Plan
 from orchestrator_core.results import redact
@@ -103,7 +101,7 @@ def chat_note(state: Any) -> str:
 
 def reply_from_state(state: Any, latest: str = "", *, diagram: bool = False) -> str:
     """Build the one user-visible Markdown reply from session state. `diagram` is for a screen that draws Mermaid."""
-    parts = [chat_note(state), _reply(state, latest), _diagram(state) if diagram else ""]
+    parts = [chat_note(state), _reply(state), _diagram(state) if diagram else ""]
     return "\n\n".join(part for part in parts if part)
 
 
@@ -115,9 +113,8 @@ def _diagram(state: Any) -> str:
     return f"```mermaid\n{str(drawn).strip()}\n```"
 
 
-def _reply(state: Any, latest: str) -> str:
+def _reply(state: Any) -> str:
     secrets = _secrets_from_state(state)
-    conversation = conversation_blob(state) or latest
     notes = [str(note) for note in _get(state, sess.PLAN_NOTES) or []]
 
     if _get(state, sess.NEEDS_CLARIFICATION):
@@ -130,9 +127,9 @@ def _reply(state: Any, latest: str) -> str:
                 error_card("I need a bit more information before I can plan this."),
                 secrets,
             )
-        chosen = select_questions(questions, conversation)
-        emit_question(chosen)
-        text = "\n\n".join([question_card(chosen, conversation), *notes])
+        # The planner already left out what was asked or said before. See planner_agent/memory.py.
+        emit_question(questions)
+        text = "\n\n".join([question_card(questions), *notes])
         return sanitize_user_text(text, secrets)
 
     plan = _get(state, sess.PLANNED_PLAN) or _get(state, sess.CURRENT_PLAN)

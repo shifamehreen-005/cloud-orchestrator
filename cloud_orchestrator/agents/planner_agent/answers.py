@@ -50,7 +50,7 @@ _PRICED = (  # The words people use, and the pieces they could mean.
 )
 
 
-def _pieces_named(text: str) -> tuple[str, ...]:
+def pieces_named(text: str) -> tuple[str, ...]:
     return next((actions for words, actions in _PRICED if re.search(rf"\b(?:{words})\b", text)), ())
 
 
@@ -91,7 +91,7 @@ def about_cost(text: str, pieces: list[Mapping[str, Any]], waiting: list[Any], *
     said = _plain(text)
     if not _PRICE.search(said):
         return ""
-    if named := _pieces_named(said):
+    if named := pieces_named(said):
         return "" if general else _prices(named)
     return _bill(pieces, waiting) if _MY_BILL.search(said) else ""
 

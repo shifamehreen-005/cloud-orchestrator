@@ -23,6 +23,11 @@ PLAN_NOTES = "plan_notes"  # Pieces that code left out, and how to add them.
 
 HID_SOMETHING = "hid_something"  # "given" when a password in the last message was thrown away, "word" when a word was, to be safe.
 
+# The memory of the session. Only "start over" empties it. See memory.py.
+ASKED = "asked_questions"  # Every question that went out, how often, and what the user then said.
+EARLIER = "said_earlier"  # What the user said before they cancelled a plan. It can't let anyone in or open anything.
+FAILED_STEPS = "failed_steps"  # What the last build could not finish.
+
 # Written by the worker (or a test double). Planner only reads them.
 CREATED_RESOURCES = "created_resources"
 WORKER_RESULTS = "worker_results"

@@ -88,7 +88,12 @@ def asked_for(action: str, messages: Iterable[str]) -> bool:
     return allowed
 
 
-def _wants_private(messages: Iterable[str]) -> bool:
+def said_who(message: str) -> bool:
+    """True when this message says who may open it: everyone, or only some."""
+    return wants_private([message]) or any(asked_for(action, [message]) for action in _FITS)
+
+
+def wants_private(messages: Iterable[str]) -> bool:
     return any(_CLOSED.search(message) or (_SAID.search(message) and _NOT.search(message)) for message in list(messages)[-1:])
 
 
@@ -102,7 +107,7 @@ def names_a_person(messages: Iterable[str]) -> bool:
     return any(_PERSON.search(message or "") for message in messages)
 
 
-def _typed_people(messages: list[str]) -> list[str]:
+def typed_people(messages: list[str]) -> list[str]:
     typed = dict.fromkeys(a.rstrip(".") for m in messages for a in re.findall(r"[^\s@,;:<>()]+@[\w-]+(?:\.[\w-]+)+", m or ""))
     return [member for address in typed if (member := member_to_use(f"user:{address}", messages))]
 
@@ -116,7 +121,7 @@ def settle(plan: Plan, messages: list[str]) -> tuple[set[str], bool]:
     for step in plan.steps:
         params = step.params or {}
         if step.action == "storage.set_public_read" and not asked_for(step.action, messages):
-            people = _typed_people(messages)
+            people = typed_people(messages)
             if people:
                 for index, member in enumerate(people):
                     steps.append(PlanStep(id=step.id if not index else f"{step.id}-{index}", action="iam.grant_resource_role", depends_on=step.depends_on, params={
@@ -127,7 +132,7 @@ def settle(plan: Plan, messages: list[str]) -> tuple[set[str], bool]:
             params["public"] = False
             if step.action == "compute.create_vm":
                 closed_vm = True
-            elif not _wants_private(messages):
+            elif not wants_private(messages):
                 ask.add("who")
         else:
             ranges = params.get("source_ranges") or params.get("network") or []

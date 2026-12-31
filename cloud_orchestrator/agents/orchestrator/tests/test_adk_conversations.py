@@ -279,7 +279,7 @@ def test_answers_spread_over_four_messages(monkeypatch):
             _plan(region="", name_prefix="", questions=["Which region should I use?", "What name prefix should I use?", "What password should I store?", "Who will use it?"]),
             _plan(region="", name_prefix="", questions=["What name prefix should I use?", "What password should I store?", "Who will use it?"]),
             _plan(region="", name_prefix="", questions=["What password should I store?", "How many items?"]),
-            _plan(steps=DORM_STEPS, reply="Plan ready."),
+            *[_plan(steps=DORM_STEPS, reply="Plan ready.")] * 4,  # A repeated question makes the planner ask the model again.
         ],
     )
 
@@ -302,6 +302,7 @@ def test_answers_spread_over_four_messages(monkeypatch):
         _assert_user_voice(text)
     assert "which region" not in replies[1].lower()
     assert "### Plan" in replies[-1]
+    assert "\n".join(replies).count("Who will use it?") == 1
     assert PASSWORD not in replies[-1]
 
 

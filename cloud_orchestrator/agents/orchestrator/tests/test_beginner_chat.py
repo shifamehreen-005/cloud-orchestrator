@@ -254,8 +254,8 @@ def test_left_out_note_covers_unknown_experimental_questions_and_builds():
     reply, _ = say("a place for photos", {"steps": steps})
     assert "Not in this plan: `spanner.create`. I can't build it." in reply
     assert 'To add it, say "use gke".' in reply
-    reply, _ = say("a place for photos", {"steps": steps, "questions": ["How many photos?"]})
-    assert reply.startswith("How many photos?") and "Not in this plan:" in reply
+    reply, _ = say("a place for photos", {"steps": steps, "questions": ["What is their email address?"]})
+    assert reply.startswith("What is their email address?") and "Not in this plan:" in reply
     state: dict[str, Any] = {}
     say("create a place for photos", {"steps": steps}, state=state)
     reply, _ = say("yes", state=state)
