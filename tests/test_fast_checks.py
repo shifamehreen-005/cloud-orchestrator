@@ -315,3 +315,51 @@ def test_the_connect_step_says_when_google_is_busy(slow, monkeypatch):
     with google_code.holding(ALPHA, "alpha-project"):
         assert google_code.check()["message"] == "Google is busy. Try again in a minute."
     assert slow.starts() == ["projects list"] * 3
+
+
+# --- things that are already there ---
+
+DELETES = [{"id": f"s{n}", "action": "secret_manager.delete_secret", "params": {"secret_id": f"old{n}-login"}} for n in range(1, 5)]
+
+
+def look_up(project="alpha-project", code=ALPHA, steps=DELETES):
+    from cloud_orchestrator.agents.planner_agent import existing
+    from orchestrator_core.plan import Plan
+
+    with google_code.holding(code, project):
+        gone, unsure = existing.missing(Plan.model_validate(plan(*steps, project=project)), [])
+    return gone and gone.name, unsure
+
+
+def test_names_are_looked_up_side_by_side_with_the_visitors_own_code(cloud):
+    together = threading.Barrier(4)  # Breaks when they come one after the other.
+    cloud.before = lambda _args: together.wait(20)
+    cloud.fake.on("gcloud", "secrets", "describe", stdout="{}")
+    assert look_up() == (None, [])
+    assert {env["CLOUDSDK_AUTH_ACCESS_TOKEN"] for _args, env in cloud.calls} == {ALPHA}
+    assert {word for args, _env in cloud.calls for word in args if word.startswith("--project=")} == {"--project=alpha-project"}
+
+
+def test_whether_a_piece_is_there_is_asked_every_time(slow):
+    slow.fake.on("gcloud", "secrets", "describe", stdout="{}")
+    with checks.using(checks.Known()):
+        assert look_up() == (None, [])
+        slow.fake.on("gcloud", "secrets", "describe", "old2-login", returncode=1, stderr="ERROR: (gcloud.secrets.describe) NOT_FOUND: Secret [x] not found.")
+        assert look_up()[0] == "old2-login"
+
+
+def test_a_look_that_breaks_off_is_unsure_and_never_gone(slow):
+    slow.raises = ("secrets", "describe")
+    assert look_up() == (None, [f"old{n}-login" for n in range(1, 5)])
+
+
+def test_online_another_project_is_never_looked_at(cloud, monkeypatch):
+    monkeypatch.setenv("PUBLIC", "1")
+    monkeypatch.setenv("ALLOWED_PROJECTS", "servers-project")
+    from cloud_orchestrator.agents.planner_agent import existing
+    from orchestrator_core.plan import Plan
+
+    with google_code.holding(ALPHA, "alpha-project"):
+        for project in ("servers-project", "beta-project"):
+            assert existing.missing(Plan.model_validate(plan(*DELETES, project=project)), []) == (None, [])
+    assert cloud.calls == []

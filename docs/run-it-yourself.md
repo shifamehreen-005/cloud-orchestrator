@@ -35,6 +35,7 @@ You can also copy `.env.example` to `.env` and edit it. Never commit it.
 | `GOOGLE_GENAI_USE_VERTEXAI` | `true` for Vertex AI, `false` for an API key |
 | `GOOGLE_API_KEY` | Only with an API key. `gcloud` login is still needed. |
 | `MODEL` | Default `gemini-3.5-flash-lite` |
+| `GEMINI_THINKING` | How long Gemini thinks: `minimal`, `low`, `medium`, `high` or `default`. Empty picks the least that suits the model |
 | `ALLOWED_PROJECTS` | Comma-separated projects it may touch. Empty means no limit. |
 | `NAME_PREFIX` | Prefix on resource names, such as `demo` |
 | `DRY_RUN` | `true` creates nothing |

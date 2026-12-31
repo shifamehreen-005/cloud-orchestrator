@@ -315,3 +315,30 @@ def test_the_holder_does_not_show_the_key():
     with gemini_key.holding(ALPHA) as held:
         assert ALPHA not in repr(held) + str(held)
     assert ALPHA not in repr([getattr(held, name) for name in held.__slots__])
+
+
+# --- how long it thinks ---
+
+
+@pytest.mark.parametrize("model, setting, level", [
+    ("gemini-3.5-flash-lite", None, "MINIMAL"), ("gemini-3.8-flash", None, "LOW"), ("gemini-helium", None, "LOW"), ("publishers/google/models/gemini-3.5-flash-lite", None, "MINIMAL"),
+    ("gemini-2.5-flash-lite", None, None), ("something-else", None, None),
+    ("gemini-3.5-flash-lite", "medium", "MEDIUM"), ("gemini-2.5-flash-lite", " Low ", "LOW"), ("gemini-3.8-flash", "default", None), ("gemini-3.8-flash", "a lot", None),
+])
+def test_one_setting_says_how_much_gemini_thinks(gemini, monkeypatch, model, setting, level):
+    monkeypatch.delenv("GEMINI_THINKING", raising=False)
+    if setting:
+        monkeypatch.setenv("GEMINI_THINKING", setting)
+    with gemini_key.holding(ALPHA):
+        gemini_key.ask(model, "alpha wants news")
+    sent = json.loads(gemini.requests[-1].content)
+    thinking = sent.get("generationConfig", {}).get("thinkingConfig", {})
+    assert list(thinking.values()) == ([level] if level else [])  # Google's client picks the spelling of the name.
+
+
+def test_the_log_says_how_long_gemini_took_and_nothing_about_the_visitor(gemini, caplog):
+    with caplog.at_level("INFO"), gemini_key.holding(ALPHA):
+        gemini_key.ask("gemini-3.5-flash-lite", "alpha wants news")
+    [line] = [r.getMessage() for r in caplog.records if r.name == "orchestrator_core.gemini_key"]
+    assert "gemini-3.5-flash-lite" in line and "thinking=minimal" in line and " s" in line
+    assert ALPHA not in line and "news" not in line

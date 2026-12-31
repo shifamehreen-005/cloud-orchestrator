@@ -63,9 +63,9 @@ def using(known: Known) -> Iterator[None]:
         _known.reset(mark)
 
 
-def _run(command: tuple[str, ...]) -> tuple[float, RunResult]:
+def _run(command: tuple[str, ...], timeout: float) -> tuple[float, RunResult]:
     """Google's temporary limits get two more tries."""
-    said = busy.retry(lambda: runner.run_gcloud(command), lambda r: "" if r.ok else r.stderr or r.stdout)
+    said = busy.retry(lambda: runner.run_gcloud(command, timeout=timeout), lambda r: "" if r.ok else r.stderr or r.stdout)
     return _now(), said
 
 
@@ -93,7 +93,7 @@ class Questions:
             known.open(login, project)
             self._known = known
 
-    def start(self, command: Sequence[str], keep: bool = False) -> None:
+    def start(self, command: Sequence[str], keep: bool = False, timeout: float = 600) -> None:
         """Ask, without waiting for the answer. `keep` says that the next plan may use it too."""
         key = tuple(command)
         if key in self._asked:
@@ -105,7 +105,7 @@ class Questions:
         if keep:
             self._may_keep.add(key)
         # A context of its own: the thread has the visitor's code for this question, and nothing after it.
-        self._asked[key] = self._pool.submit(copy_context().run, _run, key)
+        self._asked[key] = self._pool.submit(copy_context().run, _run, key, timeout)
 
     def ask(self, command: Sequence[str], keep: bool = False) -> RunResult:
         """The answer. A check that broke off raises here, as if it had run in this thread."""

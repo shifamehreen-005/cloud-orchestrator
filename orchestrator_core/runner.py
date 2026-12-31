@@ -5,6 +5,7 @@ import os
 import re
 import shutil
 import subprocess
+import time
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -108,10 +109,21 @@ def _installs(name: str) -> tuple[str, ...]:
 
 
 def _starts(name: str, exe: str) -> bool:
-    try:
-        return _run_exe(exe, [name, "version"], None, _START_S, None).ok
-    except (OSError, ValueError, subprocess.SubprocessError):
-        return False
+    """Tried twice, because the answer is kept, and a computer short of memory can refuse a start for a moment."""
+    for last in (False, True):
+        try:
+            if _run_exe(exe, [name, "version"], None, _START_S, None).ok:
+                return True
+            why = "it ended with an error"
+        except subprocess.TimeoutExpired:
+            why, last = "it took too long", True  # It had its time.
+        except (OSError, ValueError, subprocess.SubprocessError) as error:
+            why = type(error).__name__
+        logger.info("%s did not start: %s", name, why)
+        if last:
+            break
+        time.sleep(1)
+    return False
 
 
 @lru_cache(maxsize=16)

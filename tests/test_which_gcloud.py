@@ -179,3 +179,20 @@ def test_clean_up_says_it_before_the_question(monkeypatch, capsys):
         assert cleanup.run_cleanup([], prompt=lambda _m: pytest.fail("asked")) == 1
         assert fr.commands == []
     assert "gcloud" in capsys.readouterr().out and len(ledger.saved().pieces) == 1
+
+
+def test_a_start_that_fails_once_is_tried_again(monkeypatch):
+    """A computer that is short of memory can refuse a start for a moment. The answer is kept, so it must not be wrong."""
+    monkeypatch.setattr("time.sleep", lambda _s: None)
+    tries = []
+
+    def start(_exe, args, *_rest):
+        tries.append(args)
+        if len(tries) == 1:
+            raise OSError("not enough memory")
+        return runner.RunResult(args, 0, "", "")
+
+    monkeypatch.setattr(runner, "_run_exe", start)
+    assert runner._starts("bq", "x") is True and len(tries) == 2
+    monkeypatch.setattr(runner, "_run_exe", lambda _exe, args, *_rest: tries.append(args) or runner.RunResult(args, 1, "", "no"))
+    assert runner._starts("bq", "x") is False and len(tries) == 4

@@ -8,13 +8,17 @@ https://googleapis.github.io/python-genai/#create-a-client
 
 from __future__ import annotations
 
+import logging
 import re
+import time
 from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Any, Callable, Iterator, Optional
 
 from orchestrator_core.busy import GoogleBusy
 from orchestrator_core.web_guard import is_public
+
+logger = logging.getLogger("orchestrator_core.gemini_key")
 
 HEADER = "x-gemini-key"
 WORDS = {
@@ -65,7 +69,17 @@ def wrong_with(key: str) -> str:
 
 def ask(model: str, prompt: str) -> str:
     """One question to Gemini, with the visitor's key. Without one, this computer's own settings, never online."""
-    response = _call(lambda client: client.models.generate_content(model=model, contents=prompt))
+    from google.genai import types
+
+    from cloud_orchestrator.models import thinking_level
+
+    level = thinking_level(model)
+    config = types.GenerateContentConfig(thinking_config=types.ThinkingConfig(thinking_level=types.ThinkingLevel(level.upper()))) if level else None
+    began = time.monotonic()
+    response = _call(lambda client: client.models.generate_content(model=model, contents=prompt, config=config))
+    used = getattr(response, "usage_metadata", None)
+    tokens = [getattr(used, f"{part}_token_count", None) for part in ("prompt", "thoughts", "candidates")]
+    logger.info("gemini: %s thinking=%s took %.1f s, tokens in/thought/out: %s/%s/%s", model, level or "default", time.monotonic() - began, *tokens)
     return str(getattr(response, "text", None) or "").strip()
 
 

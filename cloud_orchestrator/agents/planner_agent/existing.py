@@ -7,13 +7,13 @@ another name is another thing. Google Cloud is only read here.
 from __future__ import annotations
 
 import json
-import os
 import re
 import subprocess
 from dataclasses import dataclass
 from typing import Iterable, Optional
 
-from orchestrator_core import google_errors, naming, runner
+from orchestrator_core import checks, google_code, google_errors, naming
+from orchestrator_core.events import still
 from orchestrator_core.messages import console_url
 from orchestrator_core.plain_words import type_name
 from orchestrator_core.plan import Plan, PlanStep
@@ -57,6 +57,7 @@ _KIND_IN = {
 }
 _WORD = re.compile(r"[A-Za-z0-9](?:[\w.-]*[A-Za-z0-9])?")
 _SAFE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+_LOOK_S = 60
 _MOST = 5  # Each look takes a moment, and one that is missing is enough to stop.
 
 
@@ -152,10 +153,10 @@ def out_of_reach(plan: Plan) -> Optional[Used]:
     return next((u for u in used(plan) if prefix and not naming.has_prefix(u.name, u.key, prefix, u.step.action)), None)
 
 
-def look(kind: str, name: str, project: str) -> Optional[bool]:
-    """True when it is there, False when Google clearly says it is not, None when nobody can say."""
+def _command(kind: str, name: str, project: str) -> tuple[list[str], bool]:
+    """What to ask Google, and whether the answer is a list. No command when there is no way to look."""
     if not _SAFE.fullmatch(name):
-        return None
+        return [], False
     flags = [f"--project={project}", "--quiet", "--format=json"]
     listed = {
         # A machine or a service can be in any place, so a look in one place is not enough.
@@ -174,10 +175,16 @@ def look(kind: str, name: str, project: str) -> Optional[bool]:
         "firewall": ["compute", "firewall-rules", "describe", name],
         "sink": ["logging", "sinks", "describe", name],
     }.get(kind)
-    if not (listed or one):
+    return ([*(listed or one or []), *flags] if listed or one else []), bool(listed)
+
+
+def look(kind: str, name: str, project: str, questions: checks.Questions) -> Optional[bool]:
+    """True when it is there, False when Google clearly says it is not, None when nobody can say."""
+    command, listed = _command(kind, name, project)
+    if not command:
         return None
     try:
-        said = runner.run_gcloud([*(listed or one or []), *flags], timeout=60)
+        said = questions.ask(command)
     except (OSError, ValueError, subprocess.SubprocessError):
         return None
     if listed and said.ok:
@@ -192,24 +199,30 @@ def look(kind: str, name: str, project: str) -> Optional[bool]:
 
 
 def _may_ask(project: str) -> bool:
-    allowed = [p.strip() for p in os.environ.get("ALLOWED_PROJECTS", "").split(",") if p.strip()]
+    allowed = [p.strip() for p in google_code.allowed_projects().split(",") if p.strip()]
     return bool(re.fullmatch(r"[a-z][a-z0-9-]{4,28}[a-z0-9]", project)) and (not allowed or project in allowed)
 
 
 def missing(plan: Plan, built: Iterable[str]) -> tuple[Optional[Used], list[str]]:
     """The first thing in the plan that is not there, and the names nobody could check."""
-    built, unsure, seen = set(built), [], set()
     if not _may_ask(plan.project):
         return None, []
-    for item in used(plan):
-        if item.kind not in _KINDS or item.name in built or (item.kind, item.name) in seen or len(seen) >= _MOST:
-            continue
-        seen.add((item.kind, item.name))
-        there = look(item.kind, item.name, plan.project)
-        if there is False:
-            return item, unsure
-        if there is None:
-            unsure.append(item.name)
+    built = set(built)
+    wanted = {(item.kind, item.name): item for item in reversed(used(plan)) if item.kind in _KINDS and item.name not in built}
+    items = list(reversed(wanted.values()))[:_MOST]
+    if not items:
+        return None, []
+    unsure: list[str] = []
+    with checks.asking() as questions, still("planner", "Checking the names"):
+        for item in items:
+            if command := _command(item.kind, item.name, plan.project)[0]:
+                questions.start(command, timeout=_LOOK_S)  # Never kept: it can be gone a moment later.
+        for item in items:
+            there = look(item.kind, item.name, plan.project, questions)
+            if there is False:
+                return item, unsure
+            if there is None:
+                unsure.append(item.name)
     return None, unsure
 
 

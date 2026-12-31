@@ -93,4 +93,4 @@ def action_menu(user_text: str = "") -> list[dict[str, Any]]:
 
 
 def menu_json(user_text: str = "") -> str:
-    return json.dumps(action_menu(user_text), indent=2, default=str)
+    return json.dumps(action_menu(user_text), separators=(",", ":"), default=str)  # Spaces only make Gemini slower.
