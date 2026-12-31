@@ -11,7 +11,8 @@ import os
 import re
 from typing import Any
 
-from orchestrator_core import busy, google_code, naming, registry, runner, validate
+from orchestrator_core import busy, checks, google_code, naming, registry, runner, validate
+from orchestrator_core.events import still
 from orchestrator_core.plain_words import type_name
 from orchestrator_core.plan import Plan, PlanStep
 from orchestrator_core.results import redact
@@ -149,9 +150,27 @@ def _allowed() -> list[str]:
     return parts
 
 
+def _command(project: str, *args: str) -> list[str]:
+    return [*args, f"--project={project}", "--quiet", "--format=json"]
+
+
+# What is said while the answer is on its way. The first match on the command counts.
+_DOING = (
+    (("projects",), "Checking your project"),
+    (("billing", "budgets"), "Checking your budget"),
+    (("billing",), "Checking that billing is on"),
+    (("services",), "Checking which Google services are on"),
+    (("compute",), "Checking Google's limits"),
+)
+
+
+def _doing(command: tuple[str, ...]) -> str:
+    return next((words for start, words in _DOING if command[:len(start)] == start), "Checking your project")
+
+
 def _gcloud(project: str, args: list[str]) -> runner.RunResult:
     """Run one read-only command. Google's temporary limits get two more tries."""
-    command = [*args, f"--project={project}", "--quiet", "--format=json"]
+    command = _command(project, *args)
     return busy.retry(lambda: runner.run_gcloud(command), lambda r: "" if r.ok else r.stderr or r.stdout)
 
 
@@ -405,6 +424,29 @@ def _tools_problem(plan: Plan) -> str:
 
 def check_plan(plan: Plan | dict[str, Any] | str) -> dict[str, Any]:
     """Evaluate a plan. Read-only. Returns a GuardReport dict."""
+    with checks.asking() as questions, still("guard", lambda: _doing(questions.now)):
+        report = _check_plan(plan, questions)
+        if report["status"] == BLOCK:
+            checks.forget()
+        else:
+            questions.keep()
+    return report
+
+
+def _start_all(plan: Plan, project: str, questions: checks.Questions) -> None:
+    """Ask everything this plan needs to know now. The checks below read the answers one by one."""
+    questions.start(_command(project, "projects", "describe", project), keep=True)
+    questions.start(_command(project, "billing", "projects", "describe", project), keep=True)
+    questions.start(_services_command(project), keep=True)
+    for command in _quota_commands(plan, project):
+        questions.start(command)
+
+
+def _services_command(project: str) -> list[str]:
+    return ["services", "list", "--enabled", f"--project={project}", "--quiet", "--format=json", "--limit=1000"]
+
+
+def _check_plan(plan: Plan | dict[str, Any] | str, questions: checks.Questions) -> dict[str, Any]:
     reasons: list[str] = []
     statuses: list[str] = [PASS]
     quota_rows: list[dict[str, Any]] = []
@@ -493,16 +535,17 @@ def check_plan(plan: Plan | dict[str, Any] | str) -> dict[str, Any]:
             reasons.append(which)
 
     # Login. A visitor's code is not in gcloud's own list; the next command shows if it works.
-    auth = runner.RunResult([], 0, '["code"]', "") if google_code.visitors_own() else runner.run_gcloud(
-        [
-            "auth",
-            "list",
-            "--filter=status:ACTIVE",
-            f"--project={project}",
-            "--quiet",
-            "--format=json",
-        ]
-    )
+    who = _command(project, "auth", "list", "--filter=status:ACTIVE")
+    if parsed.create_resources:
+        checks.forget()  # A build never relies on an earlier answer.
+    elif google_code.visitors_own():
+        questions.remember(google_code.login_mark(), project)
+    elif checks.anything_kept():
+        questions.remember(_account(questions.ask(who)), project)
+    if not google_code.visitors_own():
+        questions.start(who)
+    _start_all(parsed, project, questions)
+    auth = runner.RunResult([], 0, '["code"]', "") if google_code.visitors_own() else questions.ask(who)
     if not auth.ok:
         kind = _stderr_kind(auth.stderr)
         statuses.append(BLOCK)
@@ -532,7 +575,9 @@ def check_plan(plan: Plan | dict[str, Any] | str) -> dict[str, Any]:
             ).to_dict()
         )
 
-    described = _gcloud(project, ["projects", "describe", project])
+    if not parsed.create_resources and not google_code.visitors_own():
+        questions.remember(_account(auth), project)
+    described = questions.ask(_command(project, "projects", "describe", project), keep=True)
     if not described.ok:
         kind = _stderr_kind(described.stderr)
         statuses.append(BLOCK)
@@ -572,7 +617,7 @@ def check_plan(plan: Plan | dict[str, Any] | str) -> dict[str, Any]:
 
     project_number = str(project_meta.get("projectNumber") or "")
 
-    billing = _gcloud(project, ["billing", "projects", "describe", project])
+    billing = questions.ask(_command(project, "billing", "projects", "describe", project), keep=True)
     billing_account = ""
     if not billing.ok:
         kind = _stderr_kind(billing.stderr)
@@ -605,9 +650,8 @@ def check_plan(plan: Plan | dict[str, Any] | str) -> dict[str, Any]:
 
     # Budget: read-only. Never create.
     if billing_account and BILLING_ACCOUNT_RE.fullmatch(billing_account):
-        listed = _gcloud(
-            project,
-            ["billing", "budgets", "list", f"--billing-account={billing_account}"],
+        listed = questions.ask(
+            _command(project, "billing", "budgets", "list", f"--billing-account={billing_account}"), keep=True
         )
         if not listed.ok:
             statuses.append(WARN)
@@ -680,17 +724,7 @@ def check_plan(plan: Plan | dict[str, Any] | str) -> dict[str, Any]:
         for api in _apis_for_step(step):
             if api not in needed:
                 needed.append(api)
-    enabled_payload = runner.run_gcloud(
-        [
-            "services",
-            "list",
-            "--enabled",
-            f"--project={project}",
-            "--quiet",
-            "--format=json",
-            "--limit=1000",
-        ]
-    )
+    enabled_payload = questions.ask(_services_command(project), keep=True)
     if enabled_payload.ok:
         try:
             enabled = _enabled_services(_parse_json(enabled_payload.stdout))
@@ -730,7 +764,7 @@ def check_plan(plan: Plan | dict[str, Any] | str) -> dict[str, Any]:
         )
 
     # Quota
-    quota_rows.extend(_check_quotas(parsed, project))
+    quota_rows.extend(_check_quotas(parsed, project, questions))
     for row in quota_rows:
         if row.get("status") == "block":
             statuses.append(BLOCK)
@@ -754,9 +788,62 @@ def check_plan(plan: Plan | dict[str, Any] | str) -> dict[str, Any]:
     return redact(report.to_dict())
 
 
-def _check_quotas(plan: Plan, project: str) -> list[dict[str, Any]]:
+_VMS = {"compute.create_vm", "compute_engine.create_vm"}
+_NETWORK_PARTS = {
+    "vpc.create_network", "compute.create_network", "vpc.create_subnet", "compute.create_subnet",
+    "vpc.create_firewall_rule", "compute.create_firewall_rule",
+}
+
+
+def _region_command(project: str, region: str) -> list[str]:
+    """Raises ValidationError for a region that can't be one."""
+    validate.check("location", region)
+    return _command(project, "compute", "regions", "describe", region)
+
+
+def _machine_command(project: str, machine_type: str, zone: str) -> list[str]:
+    validate.check("location", zone)
+    validate.check("resource", machine_type)
+    return _command(project, "compute", "machine-types", "describe", machine_type, f"--zone={zone}")
+
+
+def _project_command(project: str) -> list[str]:
+    return _command(project, "compute", "project-info", "describe")
+
+
+def _quota_commands(plan: Plan, project: str) -> list[list[str]]:
+    """What _check_quotas will ask. One that is missing here only costs time, because it is asked there."""
+    commands: list[list[str]] = []
+    vms = [step for step in plan.steps if step.action in _VMS]
+    for step in vms:
+        if zone := _zone_of(plan, step):
+            try:
+                commands.append(_machine_command(project, _machine_type(step), zone))
+            except ValidationError:
+                pass
+        if region := _region_of(plan, step):
+            try:
+                commands.append(_region_command(project, region))
+            except ValidationError:
+                pass
+    shared_cpus = any(COMPUTE_CPU_METRIC_BY_FAMILY.get(_family_of(_machine_type(step))) == "CPUS" for step in vms)
+    if shared_cpus or any(step.action in _NETWORK_PARTS for step in plan.steps):
+        commands.append(_project_command(project))
+    return commands
+
+
+def _account(auth: runner.RunResult) -> str:
+    """The login gcloud uses, or "" when that is not clear."""
+    try:
+        rows = _parse_json(auth.stdout) if auth.ok else None
+        return str(rows[0]["account"]) if rows and len(rows) == 1 else ""
+    except (json.JSONDecodeError, KeyError, TypeError):
+        return ""
+
+
+def _check_quotas(plan: Plan, project: str, questions: checks.Questions) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
-    vm_steps = [s for s in plan.steps if s.action in {"compute.create_vm", "compute_engine.create_vm"}]
+    vm_steps = [s for s in plan.steps if s.action in _VMS]
     net_steps = [s for s in plan.steps if s.action in {"vpc.create_network", "compute.create_network"}]
     subnet_steps = [s for s in plan.steps if s.action in {"vpc.create_subnet", "compute.create_subnet"}]
     fw_steps = [s for s in plan.steps if s.action in {"vpc.create_firewall_rule", "compute.create_firewall_rule"}]
@@ -768,11 +855,11 @@ def _check_quotas(plan: Plan, project: str) -> list[dict[str, Any]]:
         if region in region_cache:
             return region_cache[region]
         try:
-            validate.check("location", region)
+            command = _region_command(project, region)
         except ValidationError:
             region_cache[region] = None
             return None
-        result = _gcloud(project, ["compute", "regions", "describe", region])
+        result = questions.ask(command)
         if not result.ok:
             region_cache[region] = None
             return None
@@ -788,7 +875,7 @@ def _check_quotas(plan: Plan, project: str) -> list[dict[str, Any]]:
         nonlocal project_quotas
         if project_quotas is not None:
             return project_quotas
-        result = _gcloud(project, ["compute", "project-info", "describe"])
+        result = questions.ask(_project_command(project))
         if not result.ok:
             return None
         try:
@@ -806,7 +893,7 @@ def _check_quotas(plan: Plan, project: str) -> list[dict[str, Any]]:
         family = _family_of(machine)
         metric = COMPUTE_CPU_METRIC_BY_FAMILY.get(family)
         zone = _zone_of(plan, step)
-        cpus = _guest_cpus(project, machine, zone)
+        cpus = _guest_cpus(project, machine, zone, questions)
         bucket = planned_by_region.setdefault(region or "unknown", {"INSTANCES": 0.0})
         bucket["INSTANCES"] = bucket.get("INSTANCES", 0.0) + 1
         if metric and cpus is not None:
@@ -910,7 +997,7 @@ def _check_quotas(plan: Plan, project: str) -> list[dict[str, Any]]:
     return rows
 
 
-def _guest_cpus(project: str, machine_type: str, zone: str) -> float | None:
+def _guest_cpus(project: str, machine_type: str, zone: str, questions: checks.Questions) -> float | None:
     documented = {
         "e2-micro": 2.0,
         "e2-small": 2.0,
@@ -920,14 +1007,10 @@ def _guest_cpus(project: str, machine_type: str, zone: str) -> float | None:
     }
     if zone:
         try:
-            validate.check("location", zone)
-            validate.check("resource", machine_type)
+            command = _machine_command(project, machine_type, zone)
         except ValidationError:
             return documented.get(machine_type)
-        result = _gcloud(
-            project,
-            ["compute", "machine-types", "describe", machine_type, f"--zone={zone}"],
-        )
+        result = questions.ask(command)
         if result.ok:
             try:
                 payload = _parse_json(result.stdout) or {}

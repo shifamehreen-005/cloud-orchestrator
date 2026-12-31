@@ -17,7 +17,7 @@ from contextlib import contextmanager
 from functools import partial
 from typing import Any, Callable, Iterator, Optional
 
-from orchestrator_core import events, gemini_key, google_code, ledger, secrecy
+from orchestrator_core import checks, events, gemini_key, google_code, ledger, secrecy
 from orchestrator_core.web_guard import is_public
 
 EVENT_HISTORY = 500
@@ -107,6 +107,7 @@ class Visitor:
         self.messages: list[dict[str, str]] = []
         self.busy = False  # A turn is running, so no plan can get a yes.
         self.ledger = ledger.Ledger(ledger.default_path())  # What this session really made.
+        self.known = checks.Known()  # What Google said about their project, for a few minutes.
         self.last_used = _now()
         self.ended = False  # Nobody can reach this chat any more, so a build must not start another step.
         self.tabs: set[str] = set()  # The visitor's open pages. They share this chat.
@@ -135,7 +136,7 @@ class Visitor:
         """
         self.busy = True
         try:
-            with (events.heard_by(self.hub.hear), ledger.using(self.ledger), gemini_key.holding(key) as gemini,
+            with (events.heard_by(self.hub.hear), checks.using(self.known), ledger.using(self.ledger), gemini_key.holding(key) as gemini,
                   google_code.holding(code, project, lambda: self.ended) as google):
                 yield gemini, google
         finally:
@@ -146,6 +147,7 @@ class Visitor:
         await self.backend.reset()
         self.messages.clear()
         self.hub.clear()
+        self.known = checks.Known()
         self.ledger = ledger.Ledger(ledger.default_path())
 
 

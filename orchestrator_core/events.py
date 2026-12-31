@@ -1,9 +1,10 @@
 from __future__ import annotations
+import threading
 import time
 from contextlib import contextmanager
-from contextvars import ContextVar
+from contextvars import ContextVar, copy_context
 from dataclasses import dataclass, field, asdict
-from typing import Any, Callable, Iterator, Optional
+from typing import Any, Callable, Iterator, Optional, Union
 
 AGENTS = {"orchestrator": "🧭", "planner": "🧠", "guard": "🛡️", "worker": "🔧", "gcloud": "☁️"}
 KINDS = {"phase", "question", "plan", "step_start", "step_end", "summary", "error", "info"}
@@ -49,3 +50,28 @@ def emit(kind: str, agent: str, message: str, **kw: Any) -> Event:
         except Exception:
             pass
     return ev
+
+EVERY_S = 4.0  # Nobody waits longer than this without a word.
+
+@contextmanager
+def still(agent: str, words: Union[str, Callable[[], str]], at_once: bool = True) -> Iterator[None]:
+    """Says what is happening now, and again every few seconds until the block ends."""
+    began, over = time.monotonic(), threading.Event()
+
+    def say(waited: str = "") -> None:
+        emit("info", agent, (words() if callable(words) else words) + waited)
+
+    def go_on() -> None:
+        while not over.wait(EVERY_S):
+            say(f" ({time.monotonic() - began:.0f} s)")
+
+    if at_once:
+        say()
+    # In a copy of this context, so only the people who hear this block hear it.
+    thread = threading.Thread(target=copy_context().run, args=(go_on,), daemon=True, name="still")
+    thread.start()
+    try:
+        yield
+    finally:
+        over.set()
+        thread.join()

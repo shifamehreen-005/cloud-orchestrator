@@ -28,7 +28,7 @@ if str(_REPO_ROOT) not in sys.path:
 from pydantic import ValidationError
 
 from orchestrator_core import built, google_code, ledger, naming, plan_facts, runner, secrecy, secret_box, validate
-from orchestrator_core.events import emit
+from orchestrator_core.events import emit, still
 from orchestrator_core.messages import already_gone, resource_from_step
 from orchestrator_core.plain_words import type_name
 from orchestrator_core.plan import Plan, PlanStep
@@ -659,9 +659,11 @@ def execute_plan(
 
     apis_enabled: list[str] = []
     if apis_to_enable and not google_code.why_stop():
-        apis_to_enable = missing_apis(apis_to_enable, parsed.project)
+        with still("worker", "Turning on the Google services you need"):
+            apis_to_enable = missing_apis(apis_to_enable, parsed.project)
     if apis_to_enable and not google_code.why_stop():
-        enable_result = enable_apis(apis_to_enable, parsed.project)
+        with still("worker", "Turning on the Google services you need", at_once=False):
+            enable_result = enable_apis(apis_to_enable, parsed.project)
         if not enable_result.ok and not google_code.why_stop():
             results = [
                 ActionResult(
@@ -702,7 +704,7 @@ def execute_plan(
         approved_here = {step.id, step.action} if _approved_for(step, run_ctx) else set()
         called = str(redact(resource_from_step(step.model_dump()), secrets))
         noted = ledger.current().step(step.action, params, run_ctx, called)
-        with runner.watching(noted):
+        with runner.watching(noted), still("worker", f"Still working on it: {type_name(step.action)}", at_once=False):
             outcome = _run_handler(action, params, replace(run_ctx, approved=frozenset(approved_here)), secrets)
         if not outcome.ok:
             google_code.heard(outcome.message)

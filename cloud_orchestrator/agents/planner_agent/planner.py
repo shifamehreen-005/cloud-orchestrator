@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Optional
 
 from orchestrator_core import built, busy, google_code, naming, secrecy
+from orchestrator_core.events import still
 from orchestrator_core.messages import console_url, resource_from_step
 from orchestrator_core.ordinary_words import WORDS
 from orchestrator_core.plain_words import clean_why
@@ -384,7 +385,8 @@ def default_complete(prompt: str) -> str:
 
 
 def _ask(complete_fn: CompleteFn, prompt: str) -> str:
-    raw = busy.retry(lambda: complete_fn(prompt)) or ""
+    with still("planner", "Working out your plan"):
+        raw = busy.retry(lambda: complete_fn(prompt)) or ""
     logger.info("planner model reply: %s", _without_secrets(raw))
     return raw
 

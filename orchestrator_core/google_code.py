@@ -8,15 +8,17 @@ https://cloud.google.com/sdk/docs/authorizing (CLOUDSDK_AUTH_ACCESS_TOKEN)
 
 from __future__ import annotations
 
+import hmac
 import os
 import re
+import secrets
 import tempfile
 import time
 from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import TYPE_CHECKING, Any, Callable, Iterator, Mapping, Optional
 
-from orchestrator_core import validate
+from orchestrator_core import busy, validate
 from orchestrator_core.web_guard import is_public
 
 if TYPE_CHECKING:
@@ -87,6 +89,7 @@ class Held:
 
 
 _held: ContextVar[Optional[Held]] = ContextVar("google_cloud_code", default=None)
+_MARK_KEY = secrets.token_bytes(32)  # New each time the program starts.
 
 
 @contextmanager
@@ -126,6 +129,12 @@ def is_here() -> bool:
     """True while there is a code to use."""
     held = _held.get()
     return bool(held and held.code)
+
+
+def login_mark() -> str:
+    """Tells one code from another, without the code. "" when there is none."""
+    held = _held.get()
+    return hmac.new(_MARK_KEY, held.code.encode(), "sha256").hexdigest() if held and held.code else ""
 
 
 def default_project() -> str:
@@ -274,8 +283,12 @@ def check() -> dict[str, Any]:
 
     from orchestrator_core import runner
 
+    google_is_busy = False
+
     def ask(*words: str) -> Any:
-        got = runner.run_gcloud([*words, "--quiet"])
+        nonlocal google_is_busy
+        got = busy.retry(lambda: runner.run_gcloud([*words, "--quiet"]), lambda r: "" if r.ok else r.stderr or r.stdout)
+        google_is_busy = not got.ok and busy.is_busy(got.stderr or got.stdout)
         try:
             return json.loads(got.stdout) if got.ok else None
         except ValueError:
@@ -283,7 +296,7 @@ def check() -> dict[str, Any]:
 
     rows = ask("projects", "list", "--filter=lifecycleState:ACTIVE", "--sort-by=projectId", "--limit=500", "--format=json(projectId,name)")
     if not isinstance(rows, list):
-        return _answer(WORDS["bad_token"] if ran_out() else NOT_CHECKED)
+        return _answer(WORDS["bad_token"] if ran_out() else busy.busy_line() if google_is_busy else NOT_CHECKED)
     projects = [{"id": str(row["projectId"]), "name": str(row.get("name") or "")} for row in rows if isinstance(row, dict) and row.get("projectId")]
     if not projects:
         return _answer(NO_PROJECTS)

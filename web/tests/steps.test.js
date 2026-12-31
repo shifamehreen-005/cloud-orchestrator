@@ -33,6 +33,12 @@ test("pieces fall back to the plan, in plain words", () => {
   assert.deepEqual(planPieces(null), []);
 });
 
+test("the page shows what is being checked, and that it still goes on", () => {
+  for (const [agent, blob, message] of [["planner", "planner", "Working out your plan"], ["guard", "guard", "Checking your budget (8 s)"], ["worker", "worker", "Still working on it: Database (12 s)"]]) {
+    assert.deepEqual(progressLine({ kind: "info", agent, message, ts: 1 }), { blob, text: message });
+  }
+});
+
 test("a block gets one short word, even with no action", () => {
   assert.equal(shortName({ name: "dorm-photos", label: "x" }, planPieces(snap())), "files");
   assert.equal(shortName({ action: "pubsub.create_topic" }), "alerts");

@@ -253,6 +253,8 @@ def test_the_worker_says_each_piece_as_it_happens(monkeypatch):
     finally:
         unsub()
     assert PASSWORD not in json.dumps([ev.to_dict() for ev in seen], default=str)
+    assert seen[0].message == "Turning on the Google services you need"
+    seen = [ev for ev in seen if ev.kind != "info"]
     said = [(ev.kind, ev.step_id) for ev in seen]
     assert said == [
         ("step_start", "s3"), ("step_end", "s3"), ("step_start", "s4"), ("step_end", "s4"),
