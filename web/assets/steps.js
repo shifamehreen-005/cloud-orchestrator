@@ -1,10 +1,10 @@
 // What the build page works out from the server's snapshot and live events.
 
 import { plainText } from "./format.js";
-import { sameName } from "./money.js";
+import { LEFT, sameName } from "./money.js";
 
 export const STEP_NAMES = ["Connect", "Describe", "Check", "Build", "Your cloud"];
-export const COLORS = ["#46b78c", "#ffd166", "#ff8a5b", "#7fa8ff"];
+export const COLORS = ["#46b78c", "#ffd166", "#ff8a5b", "#7fa8ff", "#f2a5c8", "#c3a6f5", "#8fd8ea", "#c9d46a", "#d8b48f", "#c4ccdb"];
 
 // Every word the server can read as a yes (agents/consent.py). A message made only of
 // these, or of the plan's own step names, belongs on the plan's yes button.
@@ -59,14 +59,6 @@ export function describe(action = "") {
   return { label: verb[0].toUpperCase() + verb.slice(1), short, why: "Changes something you already have.", service };
 }
 
-/** One word for a block. The server's standing list has no action, so match by name. */
-export function shortName(piece, planned = []) {
-  const known = piece.short || planned.find((p) => p.name && p.name === piece.name)?.short;
-  if (known) return known;
-  if (piece.action) return describe(piece.action).short;
-  return String(piece.label || "piece").trim().split(/\s+/).pop();
-}
-
 const NAME_KEYS = [
   "bucket", "bucket_name", "topic", "subscription", "database", "database_id", "secret_id", "account_id",
   "instance", "service", "dataset", "table", "repository", "network", "sink", "cluster_name", "display_name", "name",
@@ -82,10 +74,18 @@ function nameOf(step) {
 const planSteps = (snap) => (Array.isArray(snap?.diagram?.plan?.steps) ? snap.diagram.plan.steps : []);
 export const planKey = (snap) => (planSteps(snap).length ? JSON.stringify(snap.diagram.plan) : "");
 
+/** What each piece needs first and its turn, as the server says. Without that nothing is made up. */
+function placesOf(graph) {
+  const order = Array.isArray(graph?.order) ? graph.order : [];
+  const edges = Array.isArray(graph?.edges) ? graph.edges : [];
+  return (id) => ({ needs: edges.filter((e) => e.target === id).map((e) => e.source), ...(order.includes(id) && { turn: order.indexOf(id) }) });
+}
+
 /** The pieces to show, from plan_steps, or from the plan itself when the server has no plan_steps. */
 export function planPieces(snap) {
   const steps = planSteps(snap);
   const costs = new Map((snap?.diagram?.nodes || []).map((n) => n?.data || n || {}).map((n) => [n.id, n.cost]));
+  const place = placesOf(snap?.plan_graph);
   if (Array.isArray(snap?.plan_steps)) {
     return snap.plan_steps.map((p) => {
       const step = steps.find((s) => s.id === p.id);
@@ -106,16 +106,18 @@ export function planPieces(snap) {
         approval: p.approval || "",
         secrets: Array.isArray(p.secrets) ? p.secrets : [],
         grant: p.grant || null,
+        ...place(p.id),
       };
     });
   }
-  return steps.map((s) => ({ id: s.id, action: s.action, name: nameOf(s), ...describe(s.action), cost: costs.get(s.id) || "", cost_text: "", removes: REMOVES.test(s.action), facts: [], approval: "" }));
+  return steps.map((s) => ({ id: s.id, action: s.action, name: nameOf(s), ...describe(s.action), cost: costs.get(s.id) || "", cost_text: "", removes: REMOVES.test(s.action), facts: [], approval: "", ...place(s.id) }));
 }
 
 /** `outcome` is the server's word for a piece that is removed, was already gone, or was only asked for. */
 function stateOf({ status, message, outcome, data }) {
   const became = outcome || data?.outcome;
-  if (["removed", "gone", "asked", "partly", "unsure"].includes(became)) return became;
+  if (["removed", "gone", "asked", "partly", "unsure", "blocked"].includes(became)) return became;
+  if (status === "failed" && /^blocked by /.test(data?.why || "")) return "blocked"; // It never ran.
   if (became === "not_saved") return "kept"; // It was already there, and the new password was dropped.
   if (status === "deleted") return "removed";
   if (["created", "exists_owned", "updated"].includes(status)) return "ready";
@@ -126,7 +128,7 @@ function stateOf({ status, message, outcome, data }) {
 
 /**
  * The state of each piece: waiting, building, ready, practice, approval, failed,
- * skipped, unknown, removed, gone, asked, partly, unsure or kept. Pass `results` once the turn is over. After that, a piece
+ * blocked, skipped, unknown, removed, gone, asked, partly, unsure or kept. Pass `results` once the turn is over. After that, a piece
  * the server said nothing about is never called ready.
  */
 export function stepStates(pieces, events, results) {
@@ -167,9 +169,25 @@ export function keepBuilt(before, now) {
     const was = before[i]?.state;
     if (!["waiting", "skipped"].includes(next.state)) return next;
     if (was === "ready" || was === "built") return { state: "built", message: "" };
-    if (["failed", "removed", "gone", "asked", "kept", "partly", "unsure"].includes(was)) return before[i];
+    if (["failed", "blocked", "removed", "gone", "asked", "kept", "partly", "unsure"].includes(was)) return before[i];
     return next.state === "waiting" ? { state: "unknown", message: "" } : next;
   });
+}
+
+const isPiece = (p, x) => x.action === p.action && Boolean(x.name && p.name) && sameName(x.name, p.name);
+
+/** The state of each piece of the last plan on the last step: what the build said, or what the list says. "" when neither does. */
+export function cloudStates(pieces, states, list) {
+  return pieces.map((p, i) => {
+    const there = list.find((x) => isPiece(p, x));
+    if (LEFT[there?.left]) return there.left;
+    return states[i]?.state || (there ? "ready" : "");
+  });
+}
+
+/** After a clean-up: the pieces that were on the list and are not any more are removed. */
+export function takenAway(pieces, states, before, after) {
+  return pieces.map((p, i) => (before.some((x) => isPiece(p, x)) && !after.some((x) => isPiece(p, x)) ? { state: "removed", message: "" } : states[i] || { state: "", message: "" }));
 }
 
 /** The title while building. `unsure`: the turn broke off, so a piece may exist. */
@@ -206,7 +224,7 @@ export function progressLine(event, pieces = []) {
     const label = piece?.label || "One piece";
     const state = stateOf(event);
     if (event.status === "ok" && state !== "gone") return null;
-    const said = { ready: " is ready", approval: " needs your yes", removed: ": removed", gone: ": was already gone", asked: ": asked for, not finished yet", partly: " is only partly set up", unsure: ": not sure it was made", kept: ": already there. Your new password was not saved" };
+    const said = { ready: " is ready", approval: " needs your yes", removed: ": removed", gone: ": was already gone", asked: ": asked for, not finished yet", partly: " is only partly set up", unsure: ": not sure it was made", kept: ": already there. Your new password was not saved", blocked: " was skipped, because one it needs didn't work" };
     return { blob: "worker", text: label + (said[state] || " didn't work") };
   }
   if (event.agent === "orchestrator") return null;

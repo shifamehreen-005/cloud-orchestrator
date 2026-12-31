@@ -3,6 +3,7 @@ import { createApi, friendlyError } from "./api.js";
 import { blob } from "./blobs.js";
 import { h, out, s } from "./dom.js";
 import { parseReply, parseSpans, plainText, pointToButton } from "./format.js";
+import { colorsOf, graph, inOrder } from "./graph.js";
 import { KEY_WARNING } from "./keyshape.js";
 import { keys } from "./keys.js";
 import {
@@ -13,8 +14,8 @@ import { running } from "./running.js";
 import { IDEAS, SAMPLE_COST } from "./sample.js";
 import { createBoxes, problem as passwordProblem, strongPassword, wanted } from "./secrets.js";
 import {
-  COLORS, STEP_NAMES, blockSpots, buildTitle, cloudTitle, describe, isYes, keepBuilt, landing, partMayExist, planKey, planPieces,
-  progressLine, shortName, stepStates, stillWorking, turnOutcome,
+  STEP_NAMES, blockSpots, buildTitle, cloudStates, cloudTitle, describe, isYes, keepBuilt, landing, partMayExist, planKey, planPieces,
+  progressLine, stepStates, stillWorking, takenAway, turnOutcome,
 } from "./steps.js";
 
 const CONNECT = 0, DESCRIBE = 1, CHECK = 2, BUILD = 3, CLOUD = 4;
@@ -39,7 +40,7 @@ let since = 0;
 let lastNews = 0;
 let source = null;
 let timer = 0;
-let landed = 0;
+let landed = new Set(); // The pieces whose landing was already shown.
 let opening = null; // the one request that opens the chat
 
 const needs = (what) => Boolean(config?.[what]);
@@ -113,34 +114,37 @@ function draw(focus = false) {
   }
 }
 
+const INK = { stroke: "#14213d", "stroke-width": 4 };
+/** The cloud in a hard hat. */
+const mascot = () => [
+  s("path", { d: "M104 132c-26 0-44-17-44-38s17-36 37-37c8-23 29-37 55-37 29 0 52 18 58 43 24 0 42 15 42 35s-18 34-43 34z", fill: "#fff", ...INK }),
+  s("path", { d: "M104 44c3-23 23-34 47-34s45 11 48 34z", fill: "#ffb703", ...INK }),
+  s("path", { d: "M92 45h118", stroke: "#14213d", "stroke-width": 8, "stroke-linecap": "round" }),
+  s("circle", { cx: 132, cy: 80, r: 5, fill: "#14213d" }), s("circle", { cx: 172, cy: 80, r: 5, fill: "#14213d" }),
+  s("path", { d: "M142 94c6 7 14 7 20 0", fill: "none", ...INK, "stroke-linecap": "round" })];
+
+/** The side of the page. Until there is a plan, dotted blocks wait on the ground. After that the plan is drawn on the card. */
 function drawBlocks() {
-  const pieces = S.step === CLOUD ? standing().map((p) => ({ short: shortName(p, S.pieces) })) : S.pieces;
-  const blocks = landing(pieces); // A delete puts nothing new in the cloud.
-  const planned = pieces.length > 0;
-  const shown = (planned || S.step >= BUILD ? blocks.map((b) => b.piece.short) : EXAMPLE_BLOCKS).slice(0, 9);
-  const up = (i) => planned && (S.step === CLOUD || (S.step === BUILD && ["ready", "built", "kept"].includes(S.states[blocks[i].at]?.state)));
-  const count = blocks.filter((_, i) => up(i)).length;
-  const { spots, lift } = blockSpots(shown.length);
+  const blocks = landing(S.pieces); // A delete puts nothing new in the cloud.
   const label = (x, y, text, fill = "#14213d") => s("text", { x, y, "text-anchor": "middle", "font-family": "Figtree, sans-serif", "font-weight": 700, "font-size": 19, fill }, text);
-  const ink = { stroke: "#14213d", "stroke-width": 4 };
-  const art = s("svg", { viewBox: `0 ${-lift} 320 ${380 + lift}`, role: "img", "aria-label": `A cloud in a hard hat above your building site. ${count} of ${shown.length} blocks are in place.` },
-    s("g", { transform: `translate(0 ${-lift})` },
-      s("path", { d: "M104 132c-26 0-44-17-44-38s17-36 37-37c8-23 29-37 55-37 29 0 52 18 58 43 24 0 42 15 42 35s-18 34-43 34z", fill: "#fff", ...ink }),
-      s("path", { d: "M104 44c3-23 23-34 47-34s45 11 48 34z", fill: "#ffb703", ...ink }),
-      s("path", { d: "M92 45h118", stroke: "#14213d", "stroke-width": 8, "stroke-linecap": "round" }),
-      s("circle", { cx: 132, cy: 80, r: 5, fill: "#14213d" }), s("circle", { cx: 172, cy: 80, r: 5, fill: "#14213d" }),
-      s("path", { d: "M142 94c6 7 14 7 20 0", fill: "none", ...ink, "stroke-linecap": "round" })),
-    shown.map((text, i) => s("g", { class: up(i) && i >= landed ? "blk" : null },
-      s("rect", { x: spots[i].x, y: spots[i].y, width: 124, height: 52, rx: 8, fill: up(i) ? COLORS[i % COLORS.length] : "#fff", "stroke-dasharray": up(i) ? null : "7 6", ...ink }),
+  if (S.step >= CHECK) {
+    const up = blocks.filter(({ at }) => ["ready", "built", "kept"].includes(S.states[at]?.state)).length;
+    const there = standing().length;
+    const note = S.step === CLOUD ? (there ? `${pieceCount(there)} in place.` : "The site is clear.")
+      : !blocks.length ? "This plan only removes things."
+        : S.step === BUILD ? `${up} of ${blocks.length} in place` : "Dotted pieces are only a plan.";
+    return document.getElementById("blocks").replaceChildren(s("svg", { viewBox: "16 0 280 142", role: "img", "aria-label": "A cloud in a hard hat" }, mascot()), h("p", null, note));
+  }
+  const shown = (S.pieces.length ? blocks.map((b) => b.piece.short) : EXAMPLE_BLOCKS).slice(0, 9);
+  const { spots, lift } = blockSpots(shown.length);
+  const art = s("svg", { viewBox: `0 ${-lift} 320 ${380 + lift}`, role: "img", "aria-label": "A cloud in a hard hat above your building site." },
+    s("g", { transform: `translate(0 ${-lift})` }, mascot()),
+    shown.map((text, i) => s("g", null,
+      s("rect", { x: spots[i].x, y: spots[i].y, width: 124, height: 52, rx: 8, fill: "#fff", "stroke-dasharray": "7 6", ...INK }),
       label(spots[i].x + 62, spots[i].y + 33, text.length > 11 ? `${text.slice(0, 10)}…` : text))),
-    s("rect", { x: 8, y: 292, width: 304, height: 58, rx: 8, fill: "#1d56db", ...ink }),
+    s("rect", { x: 8, y: 292, width: 304, height: 58, rx: 8, fill: "#1d56db", ...INK }),
     label(160, 328, "your Google Cloud", "#fff"));
-  landed = count;
-  const note = S.step === CLOUD ? (pieces.length ? `${pieceCount(pieces.length)} in place.` : "The site is clear.")
-    : planned && !blocks.length ? "This plan only removes things."
-    : S.step === BUILD ? `${count} of ${blocks.length} in place`
-      : S.step === CHECK ? "Dotted blocks are only a plan." : "Your blocks will land here.";
-  document.getElementById("blocks").replaceChildren(art, h("p", null, note));
+  document.getElementById("blocks").replaceChildren(art, h("p", null, S.pieces.length ? (blocks.length ? "Dotted blocks are only a plan." : "This plan only removes things.") : "Your blocks will land here."));
 }
 
 // ---- 1. Connect ----
@@ -345,8 +349,9 @@ function drawCheck() {
     h("p", null, pieceCount(n), projectName() && !sample && [", in ", h("strong", null, projectName())], "."),
     noticeBox(), errorBox(),
     problem && h("p", { class: "box bad", role: "alert" }, h("strong", null, spans(parseSpans(problem.reason))), " ", spans(parseSpans(problem.next || "")), problem.url && out(problem.url, problem.link)),
+    planGraph(),
     h("ul", { class: "plain pieces" }, S.pieces.map((p, i) => h("li", { class: "piece" },
-      h("span", { "aria-hidden": "true", style: `background: ${COLORS[i % COLORS.length]}` }),
+      h("span", { "aria-hidden": "true", style: `background: ${colorsOf(S.pieces)[i]}` }),
       h("div", null, h("strong", null, p.label), h("div", { class: p.destructive ? "paid" : null }, plainText(p.why)),
         h("div", { class: "small soft" }, [p.service, p.name].filter(Boolean).join(" · "), costText(p) && [" · ", h("span", { class: p.cost === "paid" ? "paid" : "" }, costText(p))]),
         p.facts?.length > 0 && h("ul", { class: "small" }, p.facts.map((fact) => h("li", null, spans(parseSpans(fact)))))))),
@@ -407,7 +412,7 @@ function build() {
   if (S.busy || !(sample || passwords.filled(S.pieces)) || !mayBuild(S.pieces, S.ticked, S.given) || !(sample || S.plan?.agree_text)) return;
   S.stopped = null;
   S.states = S.pieces.map(() => ({ state: "waiting" }));
-  landed = 0;
+  landed = new Set();
   S.step = BUILD;
   if (sample) return sampleBuild();
   const secrets = passwords.values(S.pieces);
@@ -420,12 +425,28 @@ function build() {
 const STATE_WORDS = {
   waiting: "Waiting", building: "Building…", ready: "Ready", built: "Was built. Check Google Cloud", practice: "Practice run, not built", approval: "Needs your yes",
   kept: "Already there. Your new password was not saved", removed: "Removed", gone: "Was already gone", asked: "Asked for, not finished yet", ...LEFT,
-  failed: "Didn't work", skipped: "Not started", unknown: "Not sure. Check Google Cloud",
+  failed: "Didn't work", blocked: "Skipped. One it needs didn't work", skipped: "Not started", unknown: "Not sure. Check Google Cloud",
 };
-const stateRow = (p, i) => {
-  const { state, message } = S.states[i] || { state: "waiting" };
-  return h("li", { class: state }, h("div", null, h("strong", null, p.label), message && h("div", { class: "small" }, plainText(message))), h("span", null, STATE_WORDS[state]));
-};
+
+/** "After Files and An alert", for screen readers. */
+function afterWords(piece) {
+  const first = S.pieces.filter((p) => piece.needs?.includes(p.id)).map((p) => p.label);
+  return first.length ? ` After ${first.join(" and ")}. ` : " Can be built first. ";
+}
+/** The plan as a drawing, and the same order as a list for screen readers. `states` has one word for each piece. */
+function planGraph(states = null, line = true) {
+  if (!S.pieces.length) return null;
+  const up = (i) => ["ready", "built", "kept"].includes(states?.[i]);
+  const fresh = (i) => S.step === BUILD && up(i) && !landed.has(i);
+  const drawing = graph(S.pieces, states, fresh);
+  S.pieces.forEach((_, i) => { if (up(i)) landed.add(i); });
+  return [
+    drawing,
+    line && S.pieces.some((p) => p.needs?.length) && h("p", { class: "small soft dag-line" }, S.pieces.every((p) => p.removes) ? "Arrows show what goes first." : "Arrows show what gets built first."),
+    h("ol", { class: `sr${S.step === BUILD ? " lines" : ""}`, "aria-label": "The order" }, inOrder(S.pieces).map(({ piece, at }) => h("li", { class: states?.[at] },
+      h("strong", null, piece.label), piece.name && ` ${piece.name}.`, afterWords(piece), states && h("span", null, STATE_WORDS[states[at]]), S.states[at]?.message && states && ` ${plainText(S.states[at].message)}`))),
+  ];
+}
 
 function drawBuild() {
   return [
@@ -434,7 +455,7 @@ function drawBuild() {
     (S.lost || S.unsure) && h("p", null, "Some pieces may still be getting built. Check again, or look in ", out("https://console.cloud.google.com/", "Google Cloud"), "."),
     errorBox(),
     S.stopped && h("div", { class: "box bad" }, replyParts(S.stopped)),
-    h("ul", { class: "plain lines" }, S.pieces.map(stateRow)),
+    planGraph(S.pieces.map((_, i) => S.states[i]?.state || "waiting")),
     liveLine(),
     !S.busy && h("div", { class: "row" },
       S.lost || S.unsure ? button("main", "Check again", recheck) : button("main", "Back to the plan", () => goTo(CHECK)),
@@ -446,7 +467,7 @@ function drawBuild() {
 
 function drawCloud() {
   const list = standing();
-  const tried = S.pieces.map((p, i) => ({ ...p, ...S.states[i] })).filter((p) => ["failed", "unknown", "approval", "skipped", "partly", "unsure"].includes(p.state));
+  const tried = S.pieces.map((p, i) => ({ ...p, ...S.states[i] })).filter((p) => ["failed", "blocked", "unknown", "approval", "skipped", "partly", "unsure"].includes(p.state));
   // These are on the list above, with why it stopped.
   const rows = tried.filter((p) => !LEFT[p.state] || !list.some((x) => x.action === p.action && x.name && p.name && sameName(x.name, p.name)));
   const there = list.filter((p) => p.left !== "unsure").length;
@@ -456,9 +477,12 @@ function drawCloud() {
   // The pieces on the list above show their own note.
   const also = did.filter((p) => removed.includes(p) || (["asked", "ready", "kept"].includes(p.state) && !list.some((x) => x.action === p.action && x.name && p.name && sameName(x.name, p.name))));
   const practice = S.states.some((x) => x.state === "practice");
+  const now = cloudStates(S.pieces, S.states, list);
+  const picture = now.some(Boolean) && planGraph(now, false);
   if (S.cleared && !list.length) {
     return [h("h1", null, "All cleared away"),
       h("p", null, sample ? "In a real build, we'd check that every piece is gone." : S.cleared === 1 ? "We checked, and it's gone." : `We checked, and all ${S.cleared} pieces are gone.`),
+      picture,
       h("div", { class: "row" }, button("main", "Build something new", () => goTo(DESCRIBE)))];
   }
   const removable = list.filter((p) => p.can_remove !== false);
@@ -474,6 +498,7 @@ function drawCloud() {
     h("h1", null, cloudTitle(there, tried, practice, removed.length, kept.length)),
     h("p", null, text),
     noticeBox(), errorBox(),
+    picture,
     list.length > 0 && h("ul", { class: "plain lines" }, list.map((p) => h("li", null,
       h("div", null, h("strong", null, labelOf(p)), h("div", { class: "small soft" }, [p.name, LEFT[p.left] || "Still running"].filter(Boolean).join(" · ")), [p.tell, p.note].filter(Boolean).map((text) => h("div", { class: "small" }, plainText(text))), p.warning && h("div", { class: "small costs" }, plainText(p.warning)),
         !sample && !S.busy && p.can_say_gone && button("link", "I checked, it's gone", () => checkedGone(p))),
@@ -481,9 +506,9 @@ function drawCloud() {
     !sample && also.length > 0 && [h("h2", { class: "gap" }, "Also done"), h("ul", { class: "plain lines", id: "also", style: "margin-top: 8px" }, also.map((p) => h("li", null,
       h("div", null, h("strong", null, p.label), h("div", { class: "small soft" }, [p.name, STATE_WORDS[p.state]].filter(Boolean).join(" · ")), p.message && h("div", { class: "small" }, plainText(p.message))),
       !removed.includes(p) && toCloud(p.url))))],
-    rows.length > 0 && [h("h2", { class: "gap" }, "Not finished"), h("ul", { class: "plain lines", style: "margin-top: 8px" }, rows.map((p) => h("li", { class: p.state === "skipped" ? "" : "failed" },
+    rows.length > 0 && [h("h2", { class: "gap" }, "Not finished"), h("ul", { class: "plain lines", style: "margin-top: 8px" }, rows.map((p) => h("li", { class: ["skipped", "blocked"].includes(p.state) ? "" : "failed" },
       h("div", null, h("strong", null, p.label), h("div", { class: "small" }, plainText(p.message) || STATE_WORDS[p.state]), partMayExist(p) && h("div", { class: "small" }, "Part of it may exist, so check Google Cloud.")),
-      toCloud(p.url))))],
+      p.state !== "blocked" && toCloud(p.url))))],
     command && (earlier || (!canRemove && list.length > 0)) && h("div", { class: "box info" }, h("p", null, earlier || "To delete them all at once, run this in your terminal. It asks before it deletes."), h("p", { style: "margin-top: 10px" }, h("code", null, command))),
     S.busy ? liveLine() : S.asking === "remove" ? h("div", { class: "sure", role: "group", tabindex: "-1", "aria-label": "Confirm removal" },
       h("p", null, h("strong", null, removable.length === 1 ? "Remove this piece and everything in it?" : `Remove ${removable.length < list.length ? "these" : "all"} ${removable.length} pieces and everything in them?`), " You can't undo this."),
@@ -509,6 +534,7 @@ async function remove() {
   S.notice = "";
   if (sample) {
     S.cleared = before.length;
+    S.states = takenAway(S.pieces, S.states, before, []);
     sample.standing = [];
     return draw(true);
   }
@@ -518,6 +544,7 @@ async function remove() {
     if (answer) {
       const left = afterCleanup(before, answer);
       running.set(left);
+      S.states = takenAway(S.pieces, S.states, before, left);
       S.snap = { ...S.snap, standing: answer.standing, standing_hash: answer.standing_hash };
       S.cleared = before.length;
       S.notice = leftoverText(left);
@@ -656,8 +683,11 @@ function showPlan(snap) {
     S.given = new Set();
     emptyPasswords();
   }
+  const before = JSON.stringify(S.pieces.map((p) => [p.id, p.action, p.name]));
   S.plan = snap;
   S.pieces = planPieces(snap);
+  // What an earlier build said is not about a new plan.
+  if (snap?.plan_id || JSON.stringify(S.pieces.map((p) => [p.id, p.action, p.name])) !== before) S.states = [];
 }
 
 /** One message. `plan` is set for a yes: the plan on screen when the button was pressed. `secrets` are its passwords. */
@@ -695,7 +725,7 @@ async function turn(message, plan, secrets) {
       }
     } else if (error.code === "offline" || error.code === "unknown") {
       S.lost = true;
-      S.states = S.pieces.map((_, i) => (["ready", "failed"].includes(S.states[i]?.state) ? S.states[i] : { state: "unknown" }));
+      S.states = S.pieces.map((_, i) => (["ready", "failed", "blocked"].includes(S.states[i]?.state) ? S.states[i] : { state: "unknown" }));
     } else {
       S.stopped = "";
       const now = await api.snapshot().catch(() => null);
@@ -861,7 +891,7 @@ function sampleBuild() {
       sample.standing = S.pieces;
       S.cleared = 0;
       goTo(CLOUD);
-    }, 1100);
+    }, 850);
   };
   show();
 }
