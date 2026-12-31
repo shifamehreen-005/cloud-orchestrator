@@ -8,7 +8,7 @@ from typing import Any, Callable, Optional
 
 from pydantic import BaseModel, Field
 
-from orchestrator_core import runner, validate
+from orchestrator_core import runner, secrecy, validate
 from orchestrator_core.registry import Cost, Maturity, RunContext, action
 from orchestrator_core.results import ActionResult, Status, redact
 from orchestrator_core.services._existing import compare
@@ -222,26 +222,6 @@ def _public_ids(doc_ids: list[str]) -> list[str]:
     return list(doc_ids)
 
 
-def _secret_strings(obj: Any) -> tuple[str, ...]:
-    found: list[str] = []
-    if isinstance(obj, dict):
-        for key, value in obj.items():
-            if str(key).lower() in {"value", "password", "secret", "secret_value", "api_key", "token", "root_password"}:
-                raw = value.get_secret_value() if hasattr(value, "get_secret_value") else value
-                if isinstance(raw, str) and raw:
-                    found.append(raw)
-            else:
-                found.extend(_secret_strings(value))
-    elif isinstance(obj, list):
-        for item in obj:
-            found.extend(_secret_strings(item))
-    elif hasattr(obj, "get_secret_value"):
-        raw = obj.get_secret_value()
-        if isinstance(raw, str) and raw:
-            found.append(raw)
-    return tuple(found)
-
-
 def _existing_db(action_name: str, database: str, location: str, kind: str, payload: Any) -> ActionResult:
     kinds = {"FIRESTORE_NATIVE": "firestore-native", "DATASTORE_MODE": "datastore-mode"}
     now = kinds.get(str((payload or {}).get("type") or "")) if isinstance(payload, dict) else None
@@ -375,8 +355,7 @@ def seed_docs(p: SeedDocs, ctx: RunContext) -> ActionResult:
             else:
                 created_ids.append(doc_id)
     except Exception as exc:  # noqa: BLE001 — handler must not crash the worker
-        secrets = tuple(s for _, data in prepared for s in _secret_strings(data))
-        safe = redact(str(exc), secrets)
+        safe = redact(str(exc), secrecy.collect([data for _, data in prepared]))
         return _fail(action_name, collection, str(safe))
 
     details = {
@@ -483,6 +462,13 @@ def set_ttl(p: SetTtl, ctx: RunContext) -> ActionResult:
     err = _err_text(updated)
     if _is_already_exists(err):
         return ActionResult(action_name, Status.EXISTS_OWNED, resource, "TTL policy already enabled")
+    if p.expiration_offset and "unrecognized arguments" in err:
+        # The flag is in Google's docs, but older versions of gcloud do not have it (526 does not).
+        return ActionResult(
+            action_name, Status.NOT_SUPPORTED, resource,
+            "The gcloud tool here is too old to set a wait before records are deleted. Nothing was changed. "
+            "Update it with: gcloud components update. Or ask for no wait.",
+        )
     return _fail(action_name, resource, err or "TTL update failed")
 
 

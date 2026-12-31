@@ -378,6 +378,43 @@ def test_set_ttl_success_exact_commands():
     ]
 
 
+def test_set_ttl_says_when_gcloud_is_too_old_for_a_wait():
+    """Google's docs list --expiration-offset. gcloud 526 does not know it yet and stops before doing anything."""
+    old = "ERROR: (gcloud.firestore.fields.ttls.update) unrecognized arguments: --expiration-offset=7d"
+    with fake_runner(strict=True) as fr:
+        fr.on("gcloud", "firestore", "databases", "describe", stdout=_describe_ok())
+        fr.on("gcloud", "firestore", "fields", "ttls", "list", stdout="[]")
+        fr.on("gcloud", "firestore", "fields", "ttls", "update", returncode=2, stderr=old)
+        result = fs.set_ttl(
+            fs.SetTtl(database="app-db", collection="items", field="expiresAt", expiration_offset="7d"), CTX
+        )
+    assert result.status == Status.NOT_SUPPORTED
+    assert "too old" in result.message and "Nothing was changed" in result.message
+
+
+@pytest.mark.parametrize("name", ["db_pass", "client_secret", "contraseña", "stripe_key"])
+def test_seed_docs_hides_every_name_the_shared_rules_call_a_secret(name):
+    class Broken:
+        def collection(self, _name):
+            raise RuntimeError("could not write DummyPass-123")
+
+    fs.set_client_factory(lambda project, database: Broken())
+    try:
+        with fake_runner(strict=True) as fr:
+            fr.on("gcloud", "firestore", "databases", "describe", stdout=_describe_ok())
+            result = fs.seed_docs(
+                fs.SeedDocs(
+                    database="app-db", collection="items",
+                    documents=[fs.SeedDoc(id="a", data={"deep": [{name: "DummyPass-123"}]})],
+                ),
+                CTX,
+            )
+    finally:
+        fs.set_client_factory(None)
+    assert result.status == Status.FAILED
+    assert "could not write" in result.message and "DummyPass-123" not in result.message
+
+
 def test_set_ttl_already_exists_owned():
     listed = json.dumps(
         [{"name": f"projects/{PROJECT}/databases/app-db/collectionGroups/items/fields/expiresAt"}]
