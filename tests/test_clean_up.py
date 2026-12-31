@@ -349,3 +349,9 @@ def test_the_words_come_in_spanish_too(cloud):
     cloud(mine)
     [result] = remove(ledger.Ledger(None, [mine]), language="es")
     assert result.message == "Quitado."
+
+
+def test_a_table_is_looked_at_without_a_flag_bq_does_not_have():
+    """`bq show` has --dataset and no --table: a name without a flag is a table. See scripts/check_commands.py."""
+    look = pieces.look_command("bigquery.create_table", WHERE["bigquery.create_table"][0], PROJECT)
+    assert look[-2:] == ["show", "demo-project:demo_data.visits"] and "--table" not in look

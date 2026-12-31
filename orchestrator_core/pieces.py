@@ -70,7 +70,7 @@ def _gcloud(*words: str) -> Callable[[Where], list[str]]:
 
 
 def _bq(what: str, name: str) -> Callable[[Where], list[str]]:
-    return lambda where: ["bq", "show", what, name.format(**where)]
+    return lambda where: ["bq", "show", *([what] if what else []), name.format(**where)]
 
 
 def _last(value: Any) -> str:
@@ -129,7 +129,7 @@ KINDS: dict[str, Kind] = {
         ("dataset",), "bigquery.delete_dataset", look=_bq("--dataset", "{project}:{dataset}"), flags=_BQ_LABEL, mark="labels"),
     "bigquery.create_table": Kind(
         ("dataset", "table"), "bigquery.delete_table", parent="bigquery.create_dataset",
-        look=_bq("--table", "{project}:{dataset}.{table}"), flags=_BQ_LABEL, mark="labels"),
+        look=_bq("", "{project}:{dataset}.{table}"), flags=_BQ_LABEL, mark="labels"),
     "cloud_deploy.promote_release": Kind(),
     # `run deploy` also changes a service that is there. A fresh one is at its first generation.
     "cloud_run.deploy_service": Kind(

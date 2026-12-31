@@ -396,6 +396,9 @@ def _tools_problem(plan: Plan) -> str:
     gcloud = runner.tool("gcloud")
     if gcloud and gcloud.older_than(*monitoring.ALERTS_SINCE) and any(s.action in monitoring.ALERT_ACTIONS for s in plan.steps):
         return monitoring.alerts_problem(gcloud.version)
+    if gcloud and gcloud.older_than(566) and any(s.action == "firestore.set_ttl" and s.params.get("expiration_offset") for s in plan.steps):
+        return (f"Deleting records some time after a date needs gcloud 566 or newer (yours is {gcloud.version}). "
+                "Run `gcloud components update` in your terminal, or leave out the waiting time.")
     return ""
 
 

@@ -539,11 +539,11 @@ def _ask(prompt: Prompt, message: str) -> str:
         return ""
 
 
-def _tools_ready(names: Iterable[str], language: str = "en") -> bool:
+def _tools_ready(names: Iterable[str]) -> bool:
     """Says which gcloud and bq are used, or why there is none. Without gcloud nothing can be looked at."""
     for name in names:
-        problem = runner.tool_problem(name, language)
-        if said := problem or runner.tool_choice(name, language):
+        problem = runner.tool_problem(name)
+        if said := problem or runner.tool_choice(name):
             print(said)
         if problem and name == "gcloud":
             return False
@@ -578,7 +578,7 @@ def clean_saved_list(list_only: bool, prompt: Prompt) -> int:
               + ("" if row["can_remove"] else f" {row['console_url']}"))
     if list_only:
         return unread
-    if not _tools_ready(["gcloud", *(["bq"] if any(p.action.startswith("bigquery.") for p in book.pieces) else [])], language):
+    if not _tools_ready(["gcloud", *(["bq"] if any(p.action.startswith("bigquery.") for p in book.pieces) else [])]):
         return 1
     mine = sum(row["can_remove"] for row in rows)
     if mine:
@@ -607,10 +607,9 @@ def clean_saved_list(list_only: bool, prompt: Prompt) -> int:
 
 def _user_checked(book: ledger.Ledger, piece: ledger.Piece, language: str, prompt: Prompt) -> bool:
     """For a piece nobody is sure of: the user can look in Google Cloud and say it is gone. True when it is off the list."""
-    es, name = language == "es", terminal.plain(piece.name)
-    question = (f'  Si miraste en Google Cloud y {name} no está, escribe "no está". Si no, pulsa Enter: ' if es
-                else f'  If you looked in Google Cloud and {name} is not there, type "gone". If not, press Enter: ')
-    if _ask(prompt, question).lower() not in {"gone", "no está", "no esta"}:
+    name = terminal.plain(piece.name)
+    question = f'  If you looked in Google Cloud and {name} is not there, type "gone". If not, press Enter: '
+    if _ask(prompt, question).lower() != "gone":
         return False
     results = clean_up.say_gone(book, piece.id, language)
     print(f"- {name}: {results[0].message}")

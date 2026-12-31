@@ -124,28 +124,25 @@ def tool(name: str) -> Optional[Tool]:
     return _pick(name, _installs(name)) if _backend is _subprocess_backend else None
 
 
-def tool_problem(name: str, language: str = "en") -> str:
+def tool_problem(name: str) -> str:
     """Why there is no gcloud or bq to use, in plain words, or ""."""
-    got, es = tool(name), language == "es"
+    got = tool(name)
     if got is None or got.path:
         return ""
     if not got.found:
-        said = f"La herramienta {name} de Google Cloud no está en esta computadora. Instálala" if es else f"Google Cloud's {name} tool is not on this computer. Install it"
+        said = f"Google Cloud's {name} tool is not on this computer. Install it"
     elif got.found == 1:
-        said = f"La herramienta {name} de Google Cloud no arranca en esta computadora. Instálala otra vez" if es else f"Google Cloud's {name} tool doesn't start on this computer. Install it again"
+        said = f"Google Cloud's {name} tool doesn't start on this computer. Install it again"
     else:
-        said = (f"Ninguna de las {got.found} copias de {name} en esta computadora arranca. Instálala otra vez" if es
-                else f"None of the {got.found} copies of {name} on this computer starts. Install it again")
-    return f"{said}{', y prueba de nuevo' if es else ', then try again'}: {INSTALL}"
+        said = f"None of the {got.found} copies of {name} on this computer starts. Install it again"
+    return f"{said}, then try again: {INSTALL}"
 
 
-def tool_choice(name: str, language: str = "en") -> str:
+def tool_choice(name: str) -> str:
     """Which copy is used, when there is more than one. Else ""."""
     got = tool(name)
     if got is None or not got.path or got.found < 2:
         return ""
-    if language == "es":
-        return f"Esta computadora tiene {got.found} copias de {name}. Uso la versión {got.version or '?'}: {got.path}"
     return f"This computer has {got.found} copies of {name}. I use version {got.version or '?'}: {got.path}"
 
 

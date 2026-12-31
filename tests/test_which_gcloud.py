@@ -75,7 +75,6 @@ def test_when_none_starts_it_says_so_in_plain_words(tmp_path, on_path, copies):
 def test_when_there_is_none_at_all(tmp_path, on_path):
     on_path(str(tmp_path))
     assert "not on this computer" in runner.tool_problem("gcloud")
-    assert "no está en esta computadora" in runner.tool_problem("gcloud", "es")
     with pytest.raises(FileNotFoundError):
         runner.run(["gcloud", "version"])
 
@@ -141,6 +140,15 @@ def test_alerts_with_an_old_gcloud_are_stopped_before_the_yes(tools, step):
     for version in ("549.0.0", "566.0.0", ""):  # "" is one that does not say.
         tools["gcloud"] = runner.Tool("gcloud", "/a", version, 1)
         assert check_plan(plan(TOPIC, step))["status"] != "BLOCK"
+
+
+def test_an_old_gcloud_cannot_keep_records_for_a_while_and_says_so_before_the_yes(tools):
+    """--expiration-offset came in gcloud 566. The same step without a wait is fine."""
+    tools["gcloud"] = runner.Tool("gcloud", "/a", "549.0.0", 1)
+    ttl = {"collection": "items", "field": "ends"}
+    report = check_plan(plan(("firestore.set_ttl", {**ttl, "expiration_offset": "7d"})))
+    assert report["status"] == "BLOCK" and "566" in report["reasons"][0] and "549.0.0" in report["reasons"][0]
+    assert check_plan(plan(("firestore.set_ttl", ttl)))["status"] != "BLOCK"
 
 
 UNKNOWN_COMMAND = "ERROR: (gcloud.monitoring) Invalid choice: 'policies'.\nMaybe you meant:\n  gcloud alpha monitoring policies"
