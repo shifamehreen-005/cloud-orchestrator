@@ -46,11 +46,12 @@ def steps_of(*raw):
 def test_the_offered_words_build_the_plan(name, language):
     chat = Chat()
     chat.say("a place for photos", plan(*PLANS[name]))
-    words = consent.agree_text(steps_of(*PLANS[name]), language)
+    steps = consent.waiting_plan(chat.state).steps
+    words = consent.agree_text(steps, language)
     decision = consent.decide(words, chat.state)
     assert decision.kind == consent.BUILD
     assert decision.spanish is (language == "es")
-    assert f"**{words}**" in consent.how_to_agree(steps_of(*PLANS[name]), language)
+    assert f"**{words}**" in consent.how_to_agree(steps, language)
 
 
 def test_the_exact_words():
@@ -72,6 +73,7 @@ def test_a_waiting_plan_is_described_in_plain_words():
     assert bucket == {
         "id": "s1", "label": "Storage bucket", "name": "demo-photos", "why": "Keeps photos and other files",
         "cost": "free", "cost_text": "usually $0 for a small test", "destructive": False,
+        "removes": False, "facts": [], "approval": "",
     }
     assert (vm["cost"], vm["destructive"], vm["name"]) == ("paid", False, "demo-vm")
     assert (old["cost"], old["destructive"]) == ("free", True)
@@ -81,7 +83,7 @@ def test_a_waiting_plan_is_described_in_plain_words():
 
 
 def test_nothing_waiting_means_nothing_to_agree_to():
-    empty = {"plan_steps": [], "cost_line": "", "agree_text": "", "blocked": None}
+    empty = {"plan_steps": [], "cost_line": "", "warnings": [], "agree_text": "", "blocked": None}
     assert plan_view({}) == empty
     chat = Chat()
     chat.say("a place for photos", plan(BUCKET))
@@ -152,6 +154,9 @@ def test_every_paid_action_has_a_line_without_a_made_up_price():
 
     for name, action in all_actions().items():
         line = costs.cost_line([{"id": "s1", "action": name, "params": {}}], "en")
+        if costs.removes(name):
+            assert line == ""  # Taking something away has no cost.
+            continue
         assert line.startswith("Cost: ") and line.endswith(DONE)
         if action.cost.value == "paid" and not action.destructive:
             assert "can cost money" in line and "https://cloud.google.com/" in line

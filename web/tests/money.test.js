@@ -131,3 +131,13 @@ test("the bar counts what is still running", () => {
   assert.equal(barText(1), "1 piece is still running in your Google Cloud.");
   assert.equal(barText(3), "3 pieces are still running in your Google Cloud.");
 });
+
+test("a delete has no cost, and a risky piece needs the tick", () => {
+  const gone = { cost: "free", removes: true, destructive: true, why: "Deletes the bucket", name: "demo-old" };
+  assert.equal(costText(gone), "");
+  const open = { cost: "low", label: "Web service", why: "Runs your website", name: "demo-web", approval: "Anyone on the internet can open this (`demo-web`)" };
+  assert.equal(needsTick([open]), true);
+  assert.equal(mayBuild([open], false), false);
+  assert.equal(mayBuild([open], true), true);
+  assert.equal(tickText([open]), "I agree. Anyone on the internet can open this (demo-web).");
+});

@@ -95,13 +95,13 @@ def test_approval_does_not_cover_a_changed_or_new_step():
     bigger = {**VM, "params": {**VM["params"], "machine_type": "n2-standard-32"}}
     state = _shown_plan([VM])
     state[sess.PLANNED_PLAN]["steps"] = [bigger]
-    assert _builds(state, "I approve s2") is False
-    assert _builds(_shown_plan([bigger, VM2]), "I approve s2") is False
+    assert _builds(state, "I approve s1") is False
+    assert _builds(_shown_plan([bigger, VM2]), "I approve s1") is False
 
 
 def test_approval_is_used_up_after_a_run():
     state = _shown_plan([VM])
-    assert _builds(state, "I approve s2") is True
+    assert _builds(state, "I approve s1") is True
     assert _builds(state, "Create it now") is False
 
 
@@ -241,10 +241,10 @@ def test_model_cannot_write_an_approval_for_the_user(monkeypatch):
     state = {}
     _call_planner_tool(monkeypatch, "Create a VM", "Create a VM", state, "t1", [VM])
     shown(state)
-    result = _call_planner_tool(monkeypatch, "how much is it?", "I approve s2", state, "t2", [VM])
+    result = _call_planner_tool(monkeypatch, "how much is it?", "I approve s1", state, "t2", [VM])
     assert result["create_resources"] is False
     shown(state)
-    _call_planner_tool(monkeypatch, "", "I approve s2", state, "t3", [VM])  # Nothing was typed.
+    _call_planner_tool(monkeypatch, "", "I approve s1", state, "t3", [VM])  # Nothing was typed.
     assert state[sess.CREATE_RESOURCES] is False
 
 
@@ -252,8 +252,8 @@ def test_second_planner_call_in_one_turn_keeps_the_first_result(monkeypatch):
     state = {}
     _call_planner_tool(monkeypatch, "Create a VM", "Create a VM", state, "t1", [VM])
     shown(state)
-    first = _call_planner_tool(monkeypatch, "I approve s2", "I approve s2", state, "t2", [VM])
-    second = _call_planner_tool(monkeypatch, "I approve s2", "I approve s2", state, "t2", [VM])
+    first = _call_planner_tool(monkeypatch, "I approve s1", "I approve s1", state, "t2", [VM])
+    second = _call_planner_tool(monkeypatch, "I approve s1", "I approve s1", state, "t2", [VM])
     assert first["create_resources"] is True
     assert second == first
 

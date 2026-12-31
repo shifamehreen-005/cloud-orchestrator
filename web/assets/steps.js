@@ -22,7 +22,7 @@ const KINDS = [
   [/^pubsub\./, "An alert", "alerts", "Passes a message along. Your app still has to send the email or text.", "Pub/Sub"],
   [/^iam\./, "An app account", "account", "Lets your app use the other pieces safely.", "IAM"],
   [/^secret/, "A safe for secrets", "secret", "Keeps a password out of your code.", "Secret Manager"],
-  [/^monitoring\..*alert/, "A health warning", "warning", "Tells you when something looks wrong.", "Cloud Monitoring"],
+  [/^monitoring\..*alert/, "A health warning", "warning", "Shows an alert in Google Cloud. It doesn't email you yet.", "Cloud Monitoring"],
   [/^monitoring\./, "A status page", "status", "Shows whether things are working.", "Cloud Monitoring"],
   [/^bigquery\./, "A data table", "data", "Stores data you want to ask questions about.", "BigQuery"],
   [/^compute\./, "A server", "server", "A computer that runs in the cloud.", "Compute Engine"],
@@ -39,6 +39,11 @@ const KINDS = [
 ];
 // Actions that make something new. The rest change something that is already there.
 const MAKES = /\.(create|deploy|launch|submit|train|batch|snapshot|build|helm)/;
+
+// Taking something away has no cost, and nothing new lands in the cloud.
+const REMOVES = /\.(delete|cancel)_/;
+/** The pieces that land as blocks, each with its place in the plan. */
+export const landing = (pieces) => pieces.map((piece, at) => ({ piece, at })).filter(({ piece }) => !piece.removes);
 
 export function describe(action = "") {
   const kind = KINDS.find(([re]) => re.test(action));
@@ -91,10 +96,13 @@ export function planPieces(snap) {
         cost: p.cost || "",
         cost_text: p.cost_text || "",
         destructive: Boolean(p.destructive),
+        removes: Boolean(p.removes),
+        facts: Array.isArray(p.facts) ? p.facts : [],
+        approval: p.approval || "",
       };
     });
   }
-  return steps.map((s) => ({ id: s.id, action: s.action, name: nameOf(s), ...describe(s.action), cost: costs.get(s.id) || "", cost_text: "" }));
+  return steps.map((s) => ({ id: s.id, action: s.action, name: nameOf(s), ...describe(s.action), cost: costs.get(s.id) || "", cost_text: "", removes: REMOVES.test(s.action), facts: [], approval: "" }));
 }
 
 const sameName = (a, b) => a === b || a.endsWith(`/${b}`) || b.endsWith(`/${a}`);

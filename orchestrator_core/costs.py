@@ -63,9 +63,13 @@ def tier(action: str) -> str:
     found = get(action) if action else None
     if found is None:
         return "unknown"
-    if found.destructive and re.search(r"\.(?:delete|cancel)_", action):
-        return "free"
-    return found.cost.value
+    return "free" if removes(action) else found.cost.value
+
+
+def removes(action: str) -> bool:
+    """True when the step only takes something away, so there is no cost to talk about."""
+    found = get(action) if action else None
+    return bool(found and found.destructive and re.search(r"\.(?:delete|cancel)_", action))
 
 
 def tier_label(name: str, language: str = "en") -> str:
@@ -78,7 +82,9 @@ def tier_label(name: str, language: str = "en") -> str:
 
 
 def cost_text(action: str, language: str = "en") -> str:
-    """The cost of one piece, for the website's plan."""
+    """The cost of one piece, for the website's plan. A delete has none."""
+    if removes(action):
+        return ""
     name = tier(action)
     if action in PRICES:
         return _t(language, "starts at ", "desde ") + PRICES[action][1 if language == "es" else 0]
@@ -106,8 +112,9 @@ def _paid_sentence(action: str, language: str) -> str:
 
 
 def cost_line(steps: Iterable[Any], language: str = "en") -> str:
-    """The cost of the whole plan, and the reminder to clean up."""
+    """The cost of the whole plan, and the reminder to clean up. "" when it only removes things."""
     actions = [str(s.get("action") if isinstance(s, dict) else s.action) for s in steps]
+    actions = [action for action in actions if not removes(action)]
     if not actions:
         return ""
     paid: dict[str, str] = {}  # One sentence per service. A piece with a known price speaks for it.

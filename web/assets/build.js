@@ -6,12 +6,12 @@ import { parseReply, parseSpans, pointToButton } from "./format.js";
 import { keys } from "./keys.js";
 import {
   BUDGET, DONE_NOTE, MONEY_NOTE, NO_BILLING, WALLETS, WALLET_QUESTION, WALLET_TITLE,
-  afterCleanup, cardLine, costText, isBillingBlock, mayBuild, needsTick, safeConsoleUrl, standingFrom, tickText,
+  afterCleanup, cardLine, costText, isBillingBlock, mayBuild, needsTick, ownApproval, safeConsoleUrl, standingFrom, tickText,
 } from "./money.js";
 import { running } from "./running.js";
 import { IDEAS, SAMPLE_COST } from "./sample.js";
 import {
-  COLORS, STEP_NAMES, blockSpots, describe, isYes, planKey, planPieces,
+  COLORS, STEP_NAMES, blockSpots, describe, isYes, landing, planKey, planPieces,
   progressLine, shortName, stepStates, stillWorking, turnOutcome,
 } from "./steps.js";
 
@@ -110,10 +110,11 @@ function draw(focus = false) {
 
 function drawBlocks() {
   const pieces = S.step === CLOUD ? standing().map((p) => ({ short: shortName(p, S.pieces) })) : S.pieces;
+  const blocks = landing(pieces); // A delete puts nothing new in the cloud.
   const planned = pieces.length > 0;
-  const shown = (planned || S.step >= BUILD ? pieces.map((p) => p.short) : EXAMPLE_BLOCKS).slice(0, 9);
-  const up = (i) => planned && (S.step === CLOUD || (S.step === BUILD && S.states[i]?.state === "ready"));
-  const count = pieces.filter((_, i) => up(i)).length;
+  const shown = (planned || S.step >= BUILD ? blocks.map((b) => b.piece.short) : EXAMPLE_BLOCKS).slice(0, 9);
+  const up = (i) => planned && (S.step === CLOUD || (S.step === BUILD && S.states[blocks[i].at]?.state === "ready"));
+  const count = blocks.filter((_, i) => up(i)).length;
   const { spots, lift } = blockSpots(shown.length);
   const label = (x, y, text, fill = "#14213d") => s("text", { x, y, "text-anchor": "middle", "font-family": "Figtree, sans-serif", "font-weight": 700, "font-size": 19, fill }, text);
   const ink = { stroke: "#14213d", "stroke-width": 4 };
@@ -131,7 +132,8 @@ function drawBlocks() {
     label(160, 328, "your Google Cloud", "#fff"));
   landed = count;
   const note = S.step === CLOUD ? (pieces.length ? `${pieceCount(pieces.length)} in place.` : "The site is clear.")
-    : S.step === BUILD ? `${count} of ${pieces.length} in place`
+    : planned && !blocks.length ? "This plan only removes things."
+    : S.step === BUILD ? `${count} of ${blocks.length} in place`
       : S.step === CHECK ? "Dotted blocks are only a plan." : "Your blocks will land here.";
   document.getElementById("blocks").replaceChildren(art, h("p", null, note));
 }
@@ -306,7 +308,7 @@ function drawCheck() {
   const problem = sample ? null : planProblem(S.snap);
   const canAgree = sample || Boolean(S.snap?.agree_text);
   const n = S.pieces.length;
-  const yes = button("main", S.pieces.some((p) => p.destructive) ? "Yes, go ahead" : n === 1 ? "Yes, build it" : `Yes, build these ${n}`, build, !mayBuild(S.pieces, S.ticked));
+  const yes = button("main", S.pieces.some(ownApproval) ? "Yes, go ahead" : n === 1 ? "Yes, build it" : `Yes, build these ${n}`, build, !mayBuild(S.pieces, S.ticked));
   return [
     h("h1", null, problem ? "This plan can't be built yet" : "Here's the plan"),
     h("p", null, pieceCount(n), projectName() && !sample && [", in ", h("strong", null, projectName())], "."),
@@ -315,7 +317,10 @@ function drawCheck() {
     h("ul", { class: "plain pieces" }, S.pieces.map((p, i) => h("li", { class: "piece" },
       h("span", { "aria-hidden": "true", style: `background: ${COLORS[i % COLORS.length]}` }),
       h("div", null, h("strong", null, p.label), h("div", { class: p.destructive ? "paid" : null }, p.why),
-        h("div", { class: "small soft" }, [p.service, p.name].filter(Boolean).join(" · "), " · ", h("span", { class: p.cost === "paid" ? "paid" : "" }, costText(p))))))),
+        h("div", { class: "small soft" }, [p.service, p.name].filter(Boolean).join(" · "), costText(p) && [" · ", h("span", { class: p.cost === "paid" ? "paid" : "" }, costText(p))]),
+        p.facts?.length > 0 && h("ul", { class: "small" }, p.facts.map((fact) => h("li", null, spans(parseSpans(fact)))))))),
+    ),
+    canAgree && !sample && (S.snap?.warnings || []).map((text) => h("p", { class: "box bad", role: "alert" }, spans(parseSpans(text)))),
     line && (paid ? redLine("", spans(parseSpans(line))) : h("p", { class: "box" }, spans(parseSpans(line)), " ", out(FREE_PAGE, "See Google's free limits"))),
     !canAgree && !problem && h("p", { class: "box info" }, "This plan isn't waiting for a yes any more. Ask for it again if you still want it."),
     canAgree && needsTick(S.pieces) && h("label", { class: "tick" },

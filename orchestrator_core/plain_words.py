@@ -83,7 +83,7 @@ _ACTIONS: dict[str, tuple[tuple[str, str], str, str]] = {
     "logging.create_sink": (_LOGS, "Sends chosen logs to another place", "Envía registros elegidos a otro lugar"),
     "logging.delete_sink": (_LOGS, "Stops the log export", "Detiene la exportación de registros"),
     "logging.list_sinks": (_LOGS, "Lists your log exports", "Muestra tus exportaciones de registros"),
-    "monitoring.create_alert": (_ALERT, "Warns when a number gets too high", "Avisa cuando un número sube demasiado"),
+    "monitoring.create_alert": (_ALERT, "Shows an alert in Google Cloud", "Muestra una alerta en Google Cloud"),
     "monitoring.create_dashboard": (_PAGE, "Shows whether everything is working", "Muestra si todo está funcionando"),
     "monitoring.delete_dashboard": (_PAGE, "Deletes the status page", "Borra la página de estado"),
     "pubsub.create_subscription": (_SUB, "Receives messages sent to the topic", "Recibe los mensajes del tema"),
@@ -117,6 +117,7 @@ _UNKNOWN = (("Cloud piece", "Pieza de nube"), "Part of this plan", "Parte de est
 
 # People expect these to send the email. The model says so too, so its reasons are not used.
 _MESSAGES = {"pubsub.create_topic", "pubsub.create_subscription"}
+_ALERTS = {"monitoring.create_alert"}  # It has no notification channel.
 
 
 def your_app_sends(language: str = "en") -> str:
@@ -128,15 +129,28 @@ def your_app_sends(language: str = "en") -> str:
 
 
 def message_note(actions: Iterable[str], language: str = "en") -> str:
-    """What a topic and a subscription do not do, or "" when there are none."""
-    if not _MESSAGES & set(actions):
-        return ""
+    """What a topic, a subscription and an alert do not do, or "" when there are none."""
+    actions = set(actions)
+    alert = no_email_yet(language) if _ALERTS & actions else ""
+    if not _MESSAGES & actions:
+        return f"{type_name('monitoring.create_alert', language)}: {alert}" if alert else ""
     pass_on = (
         "A topic and a subscription only pass a message along."
         if language != "es"
         else "Un tema y una suscripción solo pasan un mensaje."
     )
-    return f"{pass_on} {your_app_sends(language)}"
+    return f"{pass_on} {your_app_sends(language)}" + (f" {type_name('monitoring.create_alert', language)}: {alert}" if alert else "")
+
+
+def no_email_yet(language: str = "en") -> str:
+    return "It doesn't email you yet." if language != "es" else "Todavía no te envía correos."
+
+
+def step_note(action: str, language: str = "en") -> str:
+    """What this one piece does not do, or ""."""
+    if action in _MESSAGES:
+        return your_app_sends(language)
+    return no_email_yet(language) if action in _ALERTS else ""
 
 
 def type_name(action: str, language: str = "en") -> str:
@@ -176,7 +190,7 @@ def clean_why(why: object, user_text: str = "", secrets: Iterable[str] = ()) -> 
 
 def purpose(action: str, language: str = "en", why: str = "") -> str:
     """What the piece is for: the cleaned reason, else a fixed phrase."""
-    if why and action not in _MESSAGES:
+    if why and action not in _MESSAGES | _ALERTS:
         return why
     entry = _ACTIONS.get(action or "", _UNKNOWN)
     return entry[2 if language == "es" else 1]

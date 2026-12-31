@@ -58,6 +58,7 @@ def check_session_plan(tool_context: Optional[ToolContext] = None) -> dict[str, 
         state["guard_plan_hash"] = getter("plan_hash") if callable(getter) else None
         reasons = report.get("reasons") or []
         state["guard_message"] = "; ".join(str(item) for item in reasons)
+        state["guard_reasons"] = [str(item) for item in reasons] if report.get("status") == "WARN" else []
         state["apis_to_enable"] = list(report.get("apis_to_enable") or [])
     return report
 

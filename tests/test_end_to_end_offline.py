@@ -244,7 +244,7 @@ def test_dorm_request_end_to_end_offline(monkeypatch):
         assert "```mermaid" in second.reply or second.diagram_mermaid
 
         shown(state)
-        assert plan_turn("yes", state=state, complete_fn=model).create_resources is True
+        assert plan_turn("yes, I approve s6", state=state, complete_fn=model).create_resources is True
 
         report = check_plan(state[sess.PLANNED_PLAN])
         outputs.append(json.dumps(report, default=str))

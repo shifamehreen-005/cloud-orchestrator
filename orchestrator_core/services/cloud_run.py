@@ -416,6 +416,8 @@ def delete_service(p: DeleteService, ctx: RunContext) -> ActionResult:
             "--quiet",
         ]
     )
-    if deleted.ok or _not_found(deleted.stderr, deleted.stdout):
+    if deleted.ok:
         return ActionResult(name, Status.DELETED, service, "Cloud Run service deleted.")
+    if _not_found(deleted.stderr, deleted.stdout):
+        return ActionResult(name, Status.DELETED, service, "Cloud Run service was already gone.")
     return _fail(name, service, deleted.stderr or deleted.stdout)

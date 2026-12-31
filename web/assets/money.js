@@ -79,18 +79,20 @@ const COST_TEXT = {
 };
 
 export function costText(piece) {
+  if (piece?.removes) return "";
   const given = String(piece?.cost_text || "").trim();
   if (given && !/^free\.?$/i.test(given)) return given;
   return COST_TEXT[piece?.cost] || "cost not known, so check Google's pricing";
 }
 
-/** Paid pieces need the tick box. So does a piece whose cost we don't know, or that can't be undone. */
-const maySpend = (p) => p.cost !== "free" && p.cost !== "low";
-export const needsTick = (pieces) => pieces.some((p) => maySpend(p) || p.destructive);
+/** Paid pieces need the tick box. So does a piece whose cost we don't know, or that needs its own approval. */
+const maySpend = (p) => !p.removes && p.cost !== "free" && p.cost !== "low";
+export const ownApproval = (p) => Boolean(p.destructive || p.approval);
+export const needsTick = (pieces) => pieces.some((p) => maySpend(p) || ownApproval(p));
 /** What the tick agrees to, piece by piece. */
 export const tickText = (pieces) => ["I agree.",
   ...pieces.filter(maySpend).map((p) => `${p.label} can cost money.`),
-  ...pieces.filter((p) => p.destructive).map((p) => `${p.why || p.label}${p.name ? ` (${p.name})` : ""}.`)].join(" ");
+  ...pieces.filter(ownApproval).map((p) => (p.approval ? `${p.approval.replace(/`/g, "")}.` : `${p.why || p.label}${p.name ? ` (${p.name})` : ""}.`))].join(" ");
 export const mayBuild = (pieces, ticked) => pieces.length > 0 && (ticked || !needsTick(pieces));
 
 const MADE = new Set(["created", "exists_owned", "updated"]);

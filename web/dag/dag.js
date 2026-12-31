@@ -199,7 +199,7 @@
       escapeHtml(data.service || "") +
       "</p>" +
       "<p>Cost: " +
-      escapeHtml(data.cost_badge || data.cost || "") +
+      escapeHtml(data.cost_badge ?? data.cost ?? "") +
       "</p>" +
       "<p>Status: " +
       escapeHtml(data.status || "pending") +

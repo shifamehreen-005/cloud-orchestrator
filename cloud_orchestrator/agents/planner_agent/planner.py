@@ -558,7 +558,45 @@ def _resource_label(step: PlanStep) -> str:
 
 def _needs_approval(step: PlanStep) -> bool:
     action = get(step.action)
-    return bool(action and action.needs_approval)
+    return bool(action and action.needs_approval) or consent.needs_own_approval(step)
+
+
+def _number_steps(plan: Plan) -> dict[str, str]:
+    """Name the steps s1, s2... so the user can approve them. Returns the new id of each old one."""
+    new: dict[str, str] = {}
+    for index, step in enumerate(plan.steps, start=1):
+        new.setdefault(step.id, f"s{index}")
+    for index, step in enumerate(plan.steps, start=1):
+        step.id = f"s{index}"
+        step.depends_on = [new[dep] for dep in step.depends_on if dep in new]
+    return new
+
+
+def _typed(address: str, conversation: str) -> bool:
+    """True when the user wrote this whole address, not just a longer one that contains it."""
+    return bool(re.search(rf"(?<![\w.+@-]){re.escape(address)}(?![\w@-]|\.\w)", conversation or "", re.I))
+
+
+def _check_access(plan: Plan, conversation: str) -> None:
+    """Access goes to an address the user typed, or to the app account this plan makes.
+
+    Anything else came from the model, so it is removed and the user is asked.
+    """
+    own = {
+        str(s.params["account_id"]): f"{s.params['account_id']}@{plan.project}.iam.gserviceaccount.com"
+        for s in plan.steps
+        if s.action == "iam.create_sa" and s.params.get("account_id")
+    }
+    for step in plan.steps:
+        if "member" not in step.params:
+            continue
+        kind, _, address = str(step.params["member"] or "").partition(":")
+        account, _, domain = address.partition("@")
+        account = naming.apply_prefix(account, "account_id", naming.env_prefix())
+        if kind == "serviceAccount" and domain == f"{plan.project}.iam.gserviceaccount.com" and account in own:
+            step.params["member"] = f"serviceAccount:{own[account]}"
+        elif not address or not _typed(address, conversation):
+            step.params["member"] = ""
 
 
 def _secret_mentioned(value: str, conversation: str) -> bool:
@@ -637,6 +675,8 @@ def _collect_questions(
                         "¿Qué contraseña o secreto debo guardar? No inventaré uno.",
                     )
                 )
+            elif req == "member":
+                questions.append(replies.who_gets_access(language))
             else:
                 questions.append(replies.missing_detail(step, req, language))
         # Secret fields that are optional in the schema but empty still need a user value
@@ -857,9 +897,10 @@ def _only_asks_settled_facts(parsed: dict[str, Any], kept: list[str], asked_prod
 
 def _step_whys(parsed: dict[str, Any], plan: Plan, conversation: str, secrets: tuple[str, ...]) -> dict[str, str]:
     """The model's reasons that are fit to show. Risky steps keep our own wording."""
+    # The steps were just numbered in this order.
     whys = {
-        str(raw.get("id") or ""): clean_why(raw.get("why"), conversation, secrets)
-        for raw in parsed.get("steps") or []
+        f"s{index}": clean_why(raw.get("why"), conversation, secrets)
+        for index, raw in enumerate(parsed.get("steps") or [], start=1)
         if isinstance(raw, dict)
     }
     return {
@@ -908,12 +949,16 @@ def _question_turn(
     secrets: tuple[str, ...],
 ) -> PlannerResult:
     reply = replies.only_google_links(str(parsed.get("reply") or ""))
+    claimed = replies.claims_work(str(parsed.get("reply") or ""))
     if not questions:
         questions = [replies.what_to_build(language)]
         reply = ""
     asked = [str(q).strip() for q in _questions_of(parsed) if str(q).strip()]
     if not reply or asked != questions or replies.claims_work(reply):
         # The model's own text may still ask for something we dropped.
+        reply = "\n".join(questions)
+    if claimed:
+        questions = _with_truth(state, questions, language)
         reply = "\n".join(questions)
     questions = [str(redact(q, secrets)) for q in questions]
     reply = str(redact(reply, secrets))
@@ -985,9 +1030,30 @@ def _consent_turn(state: Any, decision: consent.Decision, language: str) -> Plan
     return result
 
 
+def _was_built(item: dict[str, Any]) -> bool:
+    """Not a check, not something that was already there, and not a setting that was changed."""
+    status, action = item.get("status"), get(str(item.get("action") or ""))
+    return status not in ("ok", "exists_owned") and not (status == "updated" and action and not action.creates)
+
+
+def _truth(state: Any, language: str) -> str:
+    """The line that takes the place of a claim by the model."""
+    if any(_was_built(c) and c.get("resource") for c in _created_resources(state)):
+        return _built_earlier(state, language)
+    return replies.nothing_built(language)
+
+
+def _with_truth(state: Any, questions: list[str], language: str) -> list[str]:
+    """The questions, after what was really built. Said once."""
+    truth = _truth(state, language)
+    if not questions or any(truth in q for q in questions):
+        return questions
+    return [f"{truth} {questions[0]}", *questions[1:]]
+
+
 def _built_earlier(state: Any, language: str) -> str:
     """What was really built, from worker results only."""
-    names = [str(c.get("resource") or "") for c in _created_resources(state) if c.get("status") != "ok"]
+    names = [str(c.get("resource") or "") for c in _created_resources(state) if _was_built(c)]
     shown = ", ".join(f"`{name}`" for name in dict.fromkeys(names) if name)
     if shown:
         return _t(language, f"Built earlier in this chat: {shown}.", f"Construido antes en este chat: {shown}.")
@@ -1059,6 +1125,9 @@ def _model_turn(prompt: str, state: Any, complete_fn: Optional[CompleteFn]) -> P
         raw = _ask(completer, user_block + extra, secrets)
         return parse_model_json(raw), raw
 
+    def truth(spoken: str) -> str:
+        return _truth(state, spoken)
+
     parsed: dict[str, Any] | None = None
     raw = ""
     try:
@@ -1089,7 +1158,7 @@ def _model_turn(prompt: str, state: Any, complete_fn: Optional[CompleteFn]) -> P
             )
 
     assert parsed is not None
-    model_questions, asked_product = replies.plain_questions(_questions_of(parsed), conversation)
+    model_questions, asked_product = replies.plain_questions(_questions_of(parsed), conversation, truth)
     if _only_asks_settled_facts(parsed, model_questions, asked_product):
         # It asked only for a region or a prefix. Those have defaults, so ask it to plan.
         try:
@@ -1097,7 +1166,7 @@ def _model_turn(prompt: str, state: Any, complete_fn: Optional[CompleteFn]) -> P
                 f"\n\nThe region is {replies.default_region()} and you choose the names. "
                 "Do not ask about either. Return the full JSON object with the steps."
             )
-            model_questions, asked_product = replies.plain_questions(_questions_of(parsed), conversation)
+            model_questions, asked_product = replies.plain_questions(_questions_of(parsed), conversation, truth)
         except busy.GoogleBusy:
             raise
         except Exception as error:
@@ -1105,7 +1174,7 @@ def _model_turn(prompt: str, state: Any, complete_fn: Optional[CompleteFn]) -> P
 
     kind = replies.reply_kind(parsed)
     if kind in replies.MESSAGE_KINDS:
-        text = replies.message_text(kind, parsed, language)
+        text = replies.message_text(kind, parsed, language, truth)
         if not text and replies.claims_work(str(parsed.get("reply") or "")):
             text = _built_earlier(state, language)
         if text:
@@ -1146,6 +1215,7 @@ def _model_turn(prompt: str, state: Any, complete_fn: Optional[CompleteFn]) -> P
             )
 
     secrets = _known_secrets(state, plan)
+    _number_steps(plan)
     planned = list(plan.steps)
     plan.steps, skipped_fs = _drop_unasked_firestore(plan.steps, conversation)
     plan.steps, skipped_exp = _filter_experimental(plan.steps, conversation)
@@ -1164,7 +1234,10 @@ def _model_turn(prompt: str, state: Any, complete_fn: Optional[CompleteFn]) -> P
     region_question = replies.settle_region(
         plan, any(_step_needs_region(s) for s in plan.steps), latest, conversation, language
     )
-    _state_set(state, sess.STEP_WHYS, _step_whys(parsed, plan, conversation, secrets))
+    _check_access(plan, conversation)
+    whys = _step_whys(parsed, plan, conversation, secrets)
+    numbers = _number_steps(plan)  # Again, because some steps were left out or added.
+    _state_set(state, sess.STEP_WHYS, {numbers[old]: why for old, why in whys.items()})
 
     bulk = _bulk_refusal(latest, plan.steps, language)
     if bulk:
@@ -1187,6 +1260,8 @@ def _model_turn(prompt: str, state: Any, complete_fn: Optional[CompleteFn]) -> P
             uniq_q.append(q)
     questions = uniq_q
 
+    if questions and replies.claims_work(str(parsed.get("reply") or "")):
+        questions = _with_truth(state, questions, language)
     if questions:
         # Approval questions still describe the proposed steps in the reply,
         # but the session must not keep an executable stale plan.

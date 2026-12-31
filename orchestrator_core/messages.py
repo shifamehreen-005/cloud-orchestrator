@@ -12,8 +12,9 @@ import re
 from typing import Any, Iterable, Mapping, Sequence
 from urllib.parse import quote
 
-from orchestrator_core.costs import cost_line, tier, tier_label
+from orchestrator_core.costs import cost_line, removes, tier, tier_label
 from orchestrator_core.plain_words import message_note, purpose, type_name
+from orchestrator_core.plan_facts import facts
 from orchestrator_core.results import redact
 
 CONSOLE = "https://console.cloud.google.com"
@@ -208,7 +209,8 @@ def conversation_blob(state: Any) -> str:
 
 
 def _topic_of(question: str) -> str:
-    lowered = (question or "").lower()
+    # A resource name such as `demo-project-files` does not make it a question about the project.
+    lowered = re.sub(r"`[^`]*`", " ", question or "").lower()
     for topic, needles in _QUESTION_TOPICS:
         if any(n in lowered for n in needles):
             return topic
@@ -369,6 +371,7 @@ def plan_card(
     offers: Sequence[str] | None = None,
     whys: Mapping[str, str] | None = None,
     notes: Sequence[str] | None = None,
+    warnings: Sequence[str] | None = None,
 ) -> str:
     plan = plan or {}
     whys = whys or {}
@@ -395,13 +398,21 @@ def plan_card(
         ),
         "| --- | --- | --- | --- |",
     ]
+    details = []
     for step in steps:
         action = str(step.get("action") or "")
         resource = resource_from_step(step)
+        said = facts(action, step.get("params"), language, resource)
+        if said:
+            details.append(f"- {step.get('id')}, {type_name(action, language)}: {' '.join(said)}")
         what = purpose(action, language, whys.get(str(step.get("id") or ""), ""))
         label = resource or type_name(action, language)
-        lines.append(f"| {type_name(action, language)} | `{label}` | {what} | {tier_label(tier(action), language)} |")
+        lines.append(f"| {type_name(action, language)} | `{label}` | {what} | {_cost_cell(action, language)} |")
     lines.append("")
+    if details:
+        lines += [_t(language, "**Check these details**", "**Revisa estos detalles**"), "", *details, ""]
+    for warning in warnings or []:
+        lines += [_t(language, "**Warning:** ", "**Aviso:** ") + str(warning), ""]
     for note in [cost_line(steps, language), message_note([s.get("action") for s in steps], language), *(notes or [])]:
         if not note:
             continue
@@ -422,6 +433,10 @@ def plan_card(
     )
     lines.append(f"{status} {agree}".strip())
     return "\n".join(lines)
+
+
+def _cost_cell(action: str, language: str) -> str:
+    return "–" if removes(action) else tier_label(tier(action), language)
 
 
 def progress_lines(
@@ -519,6 +534,14 @@ def next_steps(
     return steps[:3]
 
 
+_ALREADY_GONE = re.compile(r"\balready (?:absent|gone)\b", re.I)
+
+
+def already_gone(item: Mapping[str, Any]) -> bool:
+    """True when there was nothing to delete. The handlers say so in the message."""
+    return bool(_ALREADY_GONE.search(str(item.get("message") or ""))) and removes(str(item.get("action") or ""))
+
+
 def _step_of(item: Mapping[str, Any], plan: Mapping[str, Any] | None) -> dict[str, Any]:
     """The plan step behind a result. Two buckets must not share one link."""
     action = str(item.get("action") or "")
@@ -542,7 +565,7 @@ def check_it_card(
         details = item.get("details")
         if isinstance(details, Mapping) and details.get("dry_run"):
             continue
-        if str(item.get("status") or "") not in {"created", "exists_owned", "updated", "ok"}:
+        if str(item.get("status") or "") not in {"created", "exists_owned", "updated", "ok"} or already_gone(item):
             continue
         action = str(item.get("action") or "")
         step = _step_of(item, plan)
@@ -597,9 +620,10 @@ def results_card(
         what = purpose(action, language, whys.get(str(step.get("id") or ""), ""))
         label = resource or type_name(action, language)
         link = f"[open]({url})" if language != "es" else f"[abrir]({url})"
+        gone = already_gone(item)
+        status = _t(language, "already gone", "ya no existía") if gone else status_label(str(item.get("status") or ""), language)
         lines.append(
-            f"| `{label}` | {what} | {link} | {tier_label(tier(action), language)} | "
-            f"{status_label(str(item.get('status') or ''), language)} |"
+            f"| `{label}` | {what} | {'–' if gone else link} | {_cost_cell(action, language)} | {status} |"
         )
     lines.append("")
     lines.append(_t(language, "**Next steps**", "**Siguientes pasos**"))

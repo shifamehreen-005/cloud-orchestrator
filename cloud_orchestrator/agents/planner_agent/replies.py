@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import os
 import re
-from typing import Any, Iterable, Optional
+from typing import Any, Callable, Iterable, Optional
 
 from orchestrator_core import naming
 from orchestrator_core.plain_words import type_name
@@ -310,20 +310,25 @@ def reply_kind(parsed: dict[str, Any]) -> str:
     return "answer" if short_reply(parsed.get("reply")) else "question"
 
 
-def message_text(kind: str, parsed: dict[str, Any], language: str) -> str:
-    """The whole reply for a turn that is not a plan. "" means ask instead."""
+def message_text(
+    kind: str, parsed: dict[str, Any], language: str, truth: Callable[[str], str] = nothing_built
+) -> str:
+    """The whole reply for a turn that is not a plan. "" means ask instead.
+
+    `truth` says what was really built. It takes the place of a dropped claim.
+    """
     if kind == "off_topic":
         return off_topic(language)
     if kind == "refused":
         return refused(language)
     if kind == "not_supported":
-        return _not_supported(parsed, language)
+        return _not_supported(parsed, language, truth)
     short, dropped = _without_claims(parsed.get("reply"))
     # With no text left, the planner answers from the worker results instead.
-    return f"{short} {nothing_built(language)}" if short and dropped else short
+    return f"{short} {truth(language)}" if short and dropped else short
 
 
-def _not_supported(parsed: dict[str, Any], language: str) -> str:
+def _not_supported(parsed: dict[str, Any], language: str, truth: Callable[[str], str]) -> str:
     service = str(parsed.get("service") or "").strip()
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 /+.-]{1,39}", service):
         service = ""
@@ -346,7 +351,7 @@ def _not_supported(parsed: dict[str, Any], language: str) -> str:
     steps = [text for text, _dropped in checked if text][:_MAX_MANUAL_STEPS]
     extra, extra_dropped = _without_claims(parsed.get("reply"))
     if extra_dropped or any(dropped for _text, dropped in checked):
-        first += " " + nothing_built(language)
+        first += " " + truth(language)
     if not steps:
         return f"{first} {extra}".strip()
     link = _allowed_link(str(parsed.get("link") or "").strip()) or _DOCS
@@ -427,13 +432,15 @@ def _said(word: str, conversation: str) -> bool:
     return re.sub(r"(?:es|s)$", "", word.lower()) in (conversation or "").lower()
 
 
-def plain_questions(questions: Iterable[Any], conversation: str) -> tuple[list[str], bool]:
+def plain_questions(
+    questions: Iterable[Any], conversation: str, truth: Callable[[str], str] = nothing_built
+) -> tuple[list[str], bool]:
     """Questions a beginner can answer, and whether one asked for a product name.
 
     Region and names have safe defaults, so those questions are dropped.
     """
     kept: list[str] = []
-    asked_product = said_nothing_built = False
+    asked_product = said_truth = False
     for raw in questions:
         question = str(raw or "").strip()
         if not question:
@@ -449,9 +456,9 @@ def plain_questions(questions: Iterable[Any], conversation: str) -> tuple[list[s
             continue
         sentences = _sentences(question)
         true_ones = [s for s in sentences if not _is_claim(s)]
-        if len(true_ones) < len(sentences) and not said_nothing_built:
-            true_ones[:0] = [nothing_built("es" if _LOOKS_SPANISH.search(question) else "en")] if true_ones else []
-            said_nothing_built = bool(true_ones)
+        if len(true_ones) < len(sentences) and not said_truth:
+            true_ones[:0] = [truth("es" if _LOOKS_SPANISH.search(question) else "en")] if true_ones else []
+            said_truth = bool(true_ones)
         if true_ones:
             kept.append(" ".join(true_ones))
     return kept, asked_product
@@ -569,6 +576,14 @@ def fill_defaults(plan: Plan) -> None:
             step.params["topic"] = topic
         if step.action == "compute.create_vm" and not step.params.get("zone"):
             step.params["zone"] = default_location(plan, "zone")
+
+
+def who_gets_access(language: str) -> str:
+    return _t(
+        language,
+        "Who should get access? Type their full email address.",
+        "¿Quién debe tener acceso? Escribe su dirección de correo completa.",
+    )
 
 
 def missing_detail(step: PlanStep, param: str, language: str) -> str:

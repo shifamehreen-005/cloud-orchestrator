@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from cloud_orchestrator.agents.orchestrator_gate import guard_cleared
-from orchestrator_core import naming
+from orchestrator_core import naming, plan_facts
 from orchestrator_core.plain_words import purpose
 from orchestrator_core.plan import Plan, PlanStep
 from orchestrator_core.registry import get
@@ -29,7 +29,7 @@ BUILD, CANCEL, NO_PLAN, NOT_COVERED, ASK_MODEL = "build", "cancel", "no_plan", "
 @dataclass(frozen=True)
 class Decision:
     kind: str
-    approved: list[str] = field(default_factory=list)  # Ids of paid or destructive steps.
+    approved: list[str] = field(default_factory=list)  # Ids of the steps that need more than a plain yes.
     spanish: bool = False
 
 
@@ -38,7 +38,7 @@ def decide(message: str, state: Any) -> Decision:
 
     BUILD needs a plan from an earlier turn that is still waiting, that has not
     changed since it was shown, and a message that is nothing but a yes. Paid
-    and destructive steps must be covered by that same message.
+    steps and steps with their own approval must be covered by that same message.
     """
     state = {} if state is None else state
     plan = waiting_plan(state)
@@ -52,11 +52,11 @@ def decide(message: str, state: Any) -> Decision:
     if plan is None:
         asked = state.get("needs_clarification") and state.get("clarification_questions")
         return Decision(ASK_MODEL if asked else NO_PLAN, spanish=spanish)  # "yes" may answer a question.
-    gated = {step.id for step in [*paid_steps(steps), *destructive_steps(steps)]}
-    if not gated <= covered:
+    if not _covers(covered, steps):
         return Decision(NOT_COVERED, spanish=spanish)
     if not _claim(state.get(WAITING)["id"]):
         return Decision(NO_PLAN, spanish=spanish)  # A second click got here first.
+    gated = {step.id for step in [*paid_steps(steps), *own_approval_steps(steps)]}
     return Decision(BUILD, sorted(gated), spanish)
 
 
@@ -69,6 +69,7 @@ def offer(state: Any) -> None:
             "hash": plan.plan_hash(),
             "notes": list(state.get("plan_notes") or []),
             "whys": dict(state.get("step_whys") or {}),
+            "warnings": list(state.get("guard_reasons") or []),
         }
 
 
@@ -94,14 +95,29 @@ def paid_steps(steps: list[PlanStep]) -> list[PlanStep]:
     return [s for s in steps if (a := get(s.action)) and a.needs_approval and not a.destructive]
 
 
-def destructive_steps(steps: list[PlanStep]) -> list[PlanStep]:
-    return [s for s in steps if (a := get(s.action)) and a.destructive]
+def own_approval_steps(steps: list[PlanStep]) -> list[PlanStep]:
+    """Steps that must be approved by name: deletes, project roles, public access, auto-delete, open addresses."""
+    return [s for s in steps if needs_own_approval(s)]
+
+
+def needs_own_approval(step: PlanStep) -> bool:
+    action = get(step.action)
+    return bool((action and action.destructive) or plan_facts.risks(step.action, step.params))
+
+
+def approval_text(step: PlanStep, language: str) -> str:
+    """What approving this step allows, or "" when a plain yes is enough."""
+    if not needs_own_approval(step):
+        return ""
+    name = next((v for k, v in step.params.items() if v and naming.is_name_param(step.action, k)), "")
+    risks = [text.rstrip(".") for text in plan_facts.risks(step.action, step.params, language)]
+    return (". ".join(risks) or purpose(step.action, language)) + (f" (`{name}`)" if name else "")
 
 
 def agree_text(steps: list[PlanStep], language: str) -> str:
     """The exact sentence that builds this plan. `decide` accepts it."""
     es = language == "es"
-    gated = destructive_steps(steps)
+    gated = own_approval_steps(steps)
     ids = (" y " if es else " and ").join(s.id for s in gated)
 
     def sentence(named: str) -> str:
@@ -111,20 +127,19 @@ def agree_text(steps: list[PlanStep], language: str) -> str:
         return ", ".join(["sí" if es else "yes", *([(" y " if es else " and ").join(parts)] if parts else [])])
 
     text = sentence(ids)
-    needed = {s.id for s in [*paid_steps(steps), *gated]}
-    # A long list of ids is not read as a yes, so approve them together.
-    return text if needed <= (_yes(text, steps) or set()) else sentence("todo" if es else "all")
+    # Too long, or ids that are not read as names: approve them together.
+    return text if _covers(_yes(text, steps), steps) else sentence("todo" if es else "all")
 
 
 def how_to_agree(steps: list[PlanStep], language: str) -> str:
     """The exact words that build this plan."""
     es = language == "es"
-    paid, gated = paid_steps(steps), destructive_steps(steps)
+    paid, gated = paid_steps(steps), own_approval_steps(steps)
     if not paid and not gated:
         return "Responde **sí** para construirlo." if es else "Reply **yes** to build it."
     # The approval names a step id, so say what that step does.
     own = "El paso {} necesita su propia aprobación: {}." if es else "Step {} needs its own approval: {}."
-    what = " ".join(own.format(s.id, _what(s, language)) for s in gated)
+    what = " ".join(own.format(s.id, approval_text(s, language)) for s in gated)
     if es:
         why = "Este plan puede costar dinero." if paid else ""
         why = f"{why} {what}"
@@ -132,11 +147,6 @@ def how_to_agree(steps: list[PlanStep], language: str) -> str:
     why = "This plan can cost money." if paid else ""
     why = f"{why} {what}"
     return f"{why.strip()} To agree, type: **{agree_text(steps, language)}**"
-
-
-def _what(step: PlanStep, language: str) -> str:
-    name = next((v for k, v in step.params.items() if v and naming.is_name_param(step.action, k)), "")
-    return purpose(step.action, language) + (f" (`{name}`)" if name else "")
 
 
 # --- Reading the message. Every word must be on a list; one other word means it is not a yes. ---
@@ -157,7 +167,7 @@ _SPANISH = re.compile(
     r"\b(?:si|vale|dale|claro|adelante|hazlo|crealos?|construyelos?|de acuerdo|procede|confirmo|acepto|apruebo|"
     r"autorizo|por favor|cancela|cancelar|cancelalo|para|detente|olvidalo|dejalo|no lo hagas|ahora no|gracias)\b"
 )
-_MAX_LENGTH = 200
+_MAX_LENGTH = 400  # Room for our own sentence with 40 step ids, the most a plan can have.
 
 
 def _plain(text: str) -> str:
@@ -181,15 +191,30 @@ def _is_spanish(message: str) -> bool:
     return bool(_SPANISH.search(_plain(message)))
 
 
-def _yes(message: str, steps: list[PlanStep]) -> set[str] | None:
-    """Ids of the steps this yes covers by name, or None when it is not a plain yes."""
+@dataclass
+class _Covered:
+    named: set[str] = field(default_factory=set)  # Steps approved by name, or with "all".
+    cost: bool = False
+
+
+def _covers(covered: _Covered | None, steps: list[PlanStep]) -> bool:
+    """Accepting the cost never stands in for a step's own approval."""
+    if covered is None:
+        return False
+    own = {s.id for s in own_approval_steps(steps)}
+    paid = {s.id for s in paid_steps(steps)}
+    return own <= covered.named and (covered.cost or paid <= covered.named)
+
+
+def _yes(message: str, steps: list[PlanStep]) -> _Covered | None:
+    """What this yes covers, or None when it is not a plain yes."""
     text = _plain(message)
     if len(text) > _MAX_LENGTH:
         return None
-    covered: set[str] = set()
+    covered = _Covered()
 
     def cost(_match: re.Match) -> str:
-        covered.update(s.id for s in paid_steps(steps))
+        covered.cost = True
         return "yes"
 
     def approval(match: re.Match) -> str:
@@ -197,7 +222,7 @@ def _yes(message: str, steps: list[PlanStep]) -> set[str] | None:
         for step in steps:
             named = any(f" {_plain(name)} " in said for name in (step.id, step.action) if _plain(name))
             if named or re.search(r" (?:all|everything|todo|todos|todas) ", said):
-                covered.add(step.id)
+                covered.named.add(step.id)
         return "yes"
 
     names = {_plain(n) for s in steps for n in (s.id, s.action)} - {""}

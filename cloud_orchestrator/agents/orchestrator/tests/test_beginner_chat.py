@@ -546,7 +546,7 @@ def test_a_question_after_a_run_does_not_revive_an_approval():
     state: dict[str, Any] = {}
     plan_turn("Create a VM", state, model(payload))
     shown(state)
-    assert plan_turn("I approve s2", state).create_resources is True
+    assert plan_turn("I approve s1", state).create_resources is True
     plan_turn("what does it cost?", state, model({"kind": "answer", "reply": "A few dollars a month."}))
     assert plan_turn("Create it now", state).create_resources is False
     plan_turn("Create a VM", state, model(payload))

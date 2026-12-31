@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  blockSpots, isYes, planPieces, progressLine, shortName, stepStates, stillWorking, turnOutcome,
+  blockSpots, describe, isYes, landing, planPieces, progressLine, shortName, stepStates, stillWorking, turnOutcome,
 } from "../assets/steps.js";
 import { IDEAS, SAMPLE_COST } from "../assets/sample.js";
 
@@ -115,4 +115,15 @@ test("blocks stack two and one, like the design", () => {
   assert.equal(blockSpots(5).lift, 62);
   const { spots } = blockSpots(7);
   assert.equal(new Set(spots.map((s) => `${s.x},${s.y}`)).size, 7);
+});
+
+test("the server's facts reach the page, and a delete lands no block", () => {
+  const pieces = planPieces(snap({ plan_steps: [
+    { id: "s1", removes: true, facts: ["Also deletes everything inside it."] },
+    { id: "s2", approval: "Anyone on the internet can open this" },
+  ] }));
+  assert.deepEqual(pieces[0].facts, ["Also deletes everything inside it."]);
+  assert.equal(pieces[1].approval, "Anyone on the internet can open this");
+  assert.deepEqual(landing(pieces).map((b) => [b.piece.id, b.at]), [["s2", 1]]);
+  assert.match(describe("monitoring.create_alert").why, /It doesn't email you yet\.$/);
 });

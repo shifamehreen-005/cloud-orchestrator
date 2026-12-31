@@ -255,26 +255,26 @@ def test_a_plain_yes_does_not_cover_a_paid_piece():
 def test_accepting_the_cost_does_not_cover_a_delete():
     chat = Chat()
     reply = chat.say("a vm, and delete demo-old", plan(VM, DELETE))
-    assert "type: **yes, I accept the cost and I approve s3**" in reply
-    assert "Step s3 needs its own approval: Deletes the empty bucket (`demo-old`)." in reply
-    for text in ("yes", "yes, I accept the cost", "yes, I approve s3"):
+    assert "type: **yes, I accept the cost and I approve s2**" in reply
+    assert "Step s2 needs its own approval: Deletes the empty bucket (`demo-old`)." in reply
+    for text in ("yes", "yes, I accept the cost", "yes, I approve s2"):
         assert "type: **yes" in chat.say(text)
         assert chat.changes == []
-    chat.say("yes, I accept the cost and I approve s3")
+    chat.say("yes, I accept the cost and I approve s2")
     assert len(chat.names_built()) == 2
 
 
-@pytest.mark.parametrize("text", ["yes, I approve s3", "I approve storage.delete_bucket", "apruebo s3", "I approve all"])
+@pytest.mark.parametrize("text", ["yes, I approve s1", "I approve storage.delete_bucket", "apruebo s1", "I approve all"])
 def test_a_delete_needs_its_own_approval(text):
     chat = Chat()
-    assert "type: **yes, I approve s3**" in chat.say("delete demo-old", plan(DELETE))
+    assert "type: **yes, I approve s1**" in chat.say("delete demo-old", plan(DELETE))
     chat.say("yes")
     assert chat.changes == []
     chat.say(text)
     assert any("delete" in c for c in chat.changes)
 
 
-@pytest.mark.parametrize("text", ["I do not approve s3", "I approve all except s3", "I approve s30", "yes, I approve"])
+@pytest.mark.parametrize("text", ["I do not approve s1", "I approve all except s1", "I approve s10", "yes, I approve"])
 def test_wording_that_does_not_approve_a_delete(text):
     chat = Chat()
     chat.say("delete demo-old", plan(DELETE))

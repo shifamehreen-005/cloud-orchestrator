@@ -193,8 +193,9 @@ def test_dorm_flow_questions_then_yes_creates_eight(monkeypatch):
         await chat.start()
         first = await chat.send(DORM_FIRST)
         shown = await chat.send(DORM_ANSWERS)
+        assert "Step s6 needs its own approval" in shown
         assert "### Plan" in shown and not (await chat.state()).get(sess.WORKER_RESULTS)
-        second = await chat.send("yes")
+        second = await chat.send("yes, I approve s6")
         return first, second, await chat.state()
 
     with fake_runner(strict=False) as cloud:
@@ -390,7 +391,7 @@ def test_vm_approval_declined_and_approved(monkeypatch):
         chat = AdkSession()
         await chat.start()
         first = await chat.send("Create a VM named demo-vm in us-central1-a.")
-        second = await chat.send("I approve s2")
+        second = await chat.send("I approve s1")
         return first, second, await chat.state()
 
     with fake_runner(strict=False) as cloud:
@@ -401,7 +402,7 @@ def test_vm_approval_declined_and_approved(monkeypatch):
     _assert_user_voice(second)
     results = state.get(sess.WORKER_RESULTS) or []
     assert results
-    assert "s2" in (state.get(sess.APPROVED) or []) or "compute.create_vm" in str(state.get(sess.APPROVED))
+    assert "s1" in (state.get(sess.APPROVED) or []) or "compute.create_vm" in str(state.get(sess.APPROVED))
 
 
 def test_a_planner_that_sets_the_build_flag_itself_builds_nothing(monkeypatch):

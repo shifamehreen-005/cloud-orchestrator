@@ -17,7 +17,7 @@ import re
 import sys
 import time
 from collections import Counter, defaultdict, deque
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any, Mapping, Optional
 
@@ -27,9 +27,9 @@ if str(_REPO_ROOT) not in sys.path:
 
 from pydantic import ValidationError
 
-from orchestrator_core import naming, runner, validate
+from orchestrator_core import naming, plan_facts, runner, validate
 from orchestrator_core.events import emit
-from orchestrator_core.messages import resource_from_step
+from orchestrator_core.messages import already_gone, resource_from_step
 from orchestrator_core.plan import Plan, PlanStep
 from orchestrator_core.registry import Action, RunContext, discover, get
 from orchestrator_core.results import SECRET_KEYS, ActionResult, Status, redact
@@ -39,9 +39,6 @@ logger = logging.getLogger("worker_hub.execute_plan")
 _API_NAME = re.compile(r"^[a-z][a-z0-9.-]{0,62}\.googleapis\.com$")
 _TRUTHY = {"1", "true", "yes", "on"}
 _READ_VERBS = {"list", "get", "pull", "access", "describe", "read", "get_url", "get_external_ip", "list_sinks", "list_subnets"}
-
-# Handlers say "deleted" with these words in the message when there was nothing to delete.
-_ALREADY_GONE = re.compile(r"\balready absent\b", re.I)
 
 
 @dataclass
@@ -341,7 +338,7 @@ def _run_handler(action: Action, params: Any, ctx: RunContext, secrets: tuple[st
         secrets,
     )
     status = outcome.status if isinstance(outcome.status, Status) else Status.FAILED
-    if status == Status.DELETED and _ALREADY_GONE.search(outcome.message or ""):
+    if status == Status.DELETED and already_gone({"action": action.name, "message": outcome.message}):
         status = Status.OK  # Nothing was deleted in this run.
     return ActionResult(
         action=str(redacted.get("action") or action.name),
@@ -442,7 +439,9 @@ def execute_plan(
                 )
             )
             continue
-        if action.needs_approval and not _approved_for(step, run_ctx):
+        # Checked before any API is turned on.
+        needs_approval = action.needs_approval or bool(plan_facts.risks(step.action, step.params))
+        if needs_approval and not _approved_for(step, run_ctx):
             work.append(
                 (
                     step,
@@ -453,7 +452,7 @@ def execute_plan(
                         Status.NEEDS_APPROVAL,
                         message=(
                             f"step {step.id} ({step.action}) needs explicit approval "
-                            "(PAID or destructive)"
+                            "(PAID, destructive, public, or gives wide access)"
                         ),
                     ),
                 )
@@ -552,7 +551,9 @@ def execute_plan(
         executed_any = True
         started = time.time()
         _tell_start(step, secrets)
-        outcome = _run_handler(action, params, run_ctx, secrets)
+        # Handlers know their action, not the step id. The approval counts for this step only.
+        approved_here = {step.id, step.action} if _approved_for(step, run_ctx) else set()
+        outcome = _run_handler(action, params, replace(run_ctx, approved=frozenset(approved_here)), secrets)
         _tell_end(step, outcome, secrets, started)
         results.append(outcome)
         by_id_result[step.id] = outcome

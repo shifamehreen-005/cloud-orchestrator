@@ -196,7 +196,7 @@ def test_dorm_flow_asks_then_builds_results_card(monkeypatch):
             _assert_user_voice(planned)
             assert "### Plan" in planned
             assert not state.get(sess.WORKER_RESULTS)
-            second = run_turn("yes", state=state, complete_fn=model)
+            second = run_turn("yes, I approve s6", state=state, complete_fn=model)
             _assert_user_voice(second)
             assert "### Results" in second
             assert f"{PREFIX}-photos" in second

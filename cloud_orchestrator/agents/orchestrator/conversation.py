@@ -26,7 +26,7 @@ from orchestrator_core.plan import Plan
 from orchestrator_core.results import SECRET_KEYS, redact
 
 from cloud_orchestrator.agents import consent
-from cloud_orchestrator.agents.orchestrator.blocked import blocked_words
+from cloud_orchestrator.agents.orchestrator.blocked import blocked_words, warning_words
 from cloud_orchestrator.agents.planner_agent import session as sess
 from cloud_orchestrator.agents.planner_agent.planner import detect_language, plan_turn
 
@@ -277,6 +277,7 @@ def reply_from_state(state: Any, latest: str = "") -> str:
         offers=offers,
         whys=whys,
         notes=notes,
+        warnings=warning_words(list(_get(state, "guard_reasons") or []), language),
     )
     progress = progress_lines(
         language=language,

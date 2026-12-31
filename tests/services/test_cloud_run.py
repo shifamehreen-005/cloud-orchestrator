@@ -427,3 +427,11 @@ def test_service_names_must_match_resource_rules(bad):
         result = cloud_run.get_url(cloud_run.GetUrl(service=bad), CTX)
     assert result.status == Status.FAILED
     assert fr.commands == []
+
+
+def test_a_service_that_vanished_on_its_own_was_not_deleted_by_us():
+    with fake_runner() as fake:
+        fake.on("gcloud", "run", "services", "describe", stdout="{}")
+        fake.on("gcloud", "run", "services", "delete", returncode=1, stderr="Service could not be found")
+        result = cloud_run.delete_service(cloud_run.DeleteService(service=SERVICE), CTX)
+    assert "already gone" in result.message
