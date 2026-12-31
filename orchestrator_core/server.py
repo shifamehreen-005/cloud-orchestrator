@@ -34,7 +34,7 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, SecretStr, StrictBool, field_validator
 
-from orchestrator_core import built, clean_up, events, gemini_key, google_code, ledger, notes, pieces, secrecy, secret_box, terminal
+from orchestrator_core import built, clean_up, events, gemini_key, google_code, ledger, notes, pieces, plain_errors, secrecy, secret_box, terminal
 from orchestrator_core.console import console_url
 from orchestrator_core.plain_words import type_name
 from orchestrator_core.registry import discover, get
@@ -171,6 +171,12 @@ def _outcome(said: str, status: str, why: Any) -> str:
     return said or ("blocked" if status == "failed" and str(why or "").startswith("blocked by ") else "")
 
 
+def _said(result: clean_up.Result) -> tuple[str, str]:
+    """Why a piece is still there: plain words, and what Google said."""
+    _, by_google, raw = result.message.partition("Google said no: ")
+    return plain_errors.explain(raw, result.piece.project) if by_google else (result.message, "")
+
+
 def resource_cards(state: Mapping[str, Any], history: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Build result cards from worker session state and step_end events."""
     project = _project_of(state)
@@ -196,13 +202,20 @@ def resource_cards(state: Mapping[str, Any], history: list[dict[str, Any]]) -> l
         seen.add(key)
         meta = _action_meta(action)
         became = _outcome(built.outcome(item), status, item.get("message"))
+        note, details = notes.note(item), ""  # What the user must know, or "".
+        if became == "blocked":
+            note = ""
+        elif status in ("failed", "not_supported"):
+            plain, details = plain_errors.explain(str(item.get("message") or ""), project)
+            note = notes.in_words(plain)
         card = {
             "action": action,
             "label": type_name(action),  # The same words as on the plan.
             "resource": resource,
             "status": status,
             "message": str(item.get("message") or ""),
-            "note": "" if became == "blocked" else notes.note(item),  # What the user must know, or "".
+            "note": note,
+            "details": details,  # Google's own words about a step that failed.
             "outcome": became,  # removed, gone, asked, not_saved, blocked or "".
             "took": took.get((action, resource), []),
             "purpose": meta["purpose"],
@@ -697,7 +710,8 @@ def create_app(
             return scrub({
                 "results": [
                     {
-                        "id": r.piece.id, "status": r.status, "outcome": r.outcome, "message": r.message, "warning": r.warning,
+                        "id": r.piece.id, "status": r.status, "outcome": r.outcome, "warning": r.warning,
+                        **dict(zip(("message", "details"), _said(r))),
                         "console_url": console_url(r.piece.action, r.piece.name, r.piece.project, r.piece.region),
                     }
                     for r in results

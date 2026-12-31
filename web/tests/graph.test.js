@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { colorsOf, costMark, inOrder, layout } from "../assets/graph.js";
-import { cloudStates, planPieces, stepStates, takenAway } from "../assets/steps.js";
+import { colorsOf, costMark, layout } from "../assets/graph.js";
+import { cloudStates, endedStates, planPieces, stepStates, takenAway } from "../assets/steps.js";
 import { IDEAS } from "../assets/sample.js";
 
 const piece = (id, needs = [], extra = {}) => ({ id, needs, label: id, service: id, ...extra });
@@ -82,9 +82,8 @@ test("the needs and the order come from the server and are never guessed", () =>
     diagram: { plan: { steps: [{ id: "s1", action: "x.y", depends_on: [] }, { id: "s2", action: "x.y", depends_on: ["s1"] }] } },
   };
   const pieces = planPieces(snap);
-  assert.deepEqual(pieces.map((p) => p.needs), [["s2"], []]);
-  assert.deepEqual(inOrder(pieces).map(({ piece: p, at }) => [p.id, at]), [["s2", 1], ["s1", 0]]);
-  assert.deepEqual(planPieces({ ...snap, plan_graph: undefined }).map((p) => p.needs), [[], []]);
+  assert.deepEqual(pieces.map((p) => [p.id, p.needs]), [["s2", []], ["s1", ["s2"]]]);
+  assert.deepEqual(planPieces({ ...snap, plan_graph: undefined }).map((p) => [p.id, p.needs]), [["s1", []], ["s2", []]]);
 });
 
 test("the sample is a graph with at least two arrows", () => {
@@ -107,8 +106,8 @@ test("the last step shows what is there now", () => {
   const pieces = [piece("s1", [], { action: "a.create", name: "one" }), piece("s2", [], { action: "b.create", name: "two" })];
   const list = [{ action: "a.create", name: "one", left: "" }];
   assert.deepEqual(cloudStates(pieces, [{ state: "ready" }, { state: "failed" }], list), ["ready", "failed"]);
-  assert.deepEqual(cloudStates(pieces, [], list), ["ready", ""]);
-  assert.deepEqual(cloudStates(pieces, [], [{ ...list[0], left: "unsure" }]), ["unsure", ""]);
+  assert.deepEqual(cloudStates(pieces, [], list), ["ready", "unfinished"]);
+  assert.deepEqual(cloudStates(pieces, [], [{ ...list[0], left: "unsure" }]), ["unsure", "unfinished"]);
 });
 
 test("a piece that was cleaned up fades, and one that was never there does not", () => {
@@ -129,4 +128,25 @@ test("pieces that belong together stay together, and the ones on their own fill 
   const level = Object.fromEntries(nodes.map((n) => [n.id, levels.indexOf(n.y)]));
   for (const p of pieces) for (const need of p.needs) assert.equal(level[p.id] - level[need], 1, `${need} > ${p.id}`);
   assert.equal(levels.length, 4);
+});
+
+test("after a reload the server's answer says how each piece ended", () => {
+  const pieces = [["s1", "a.create"], ["s2", "b.create"], ["s3", "c.create"], ["s4", "d.create"]].map(([id, action]) => piece(id, [], { action, name: `n-${id}` }));
+  const end = (step_id, status, ts, outcome = "") => ({ kind: "step_end", step_id, status, outcome, ts });
+  const snap = {
+    plan_id: "",
+    progress: [end("s1", "failed", 1), { kind: "plan", agent: "orchestrator", ts: 2 }, end("s1", "created", 3), end("s2", "failed", 4), end("s3", "failed", 5, "blocked"), end("s4", "created", 6)],
+    results: [{ action: "a.create", resource: "n-s1", status: "created" }, { action: "b.create", resource: "n-s2", status: "failed", note: "Name taken." }, { action: "d.delete", resource: "n-s4", status: "deleted" }],
+  };
+  const now = endedStates(pieces, snap);
+  assert.deepEqual(now.map((s) => s.state), ["ready", "failed", "blocked", "removed"]);
+  assert.equal(now[1].message, "Name taken.");
+  assert.deepEqual(endedStates(pieces, { ...snap, plan_id: "x" }), []);
+  assert.deepEqual(endedStates(pieces, { ...snap, progress: [] }), []);
+});
+
+test("a piece nobody knows about is not finished, never a silent box", () => {
+  const pieces = [piece("s1", [], { action: "a.create", name: "one" }), piece("s2", [], { action: "b.create", name: "two" })];
+  assert.deepEqual(cloudStates(pieces, [], [{ action: "a.create", name: "one" }]), ["ready", "unfinished"]);
+  assert.deepEqual(cloudStates(pieces, [], []), ["", ""]);
 });

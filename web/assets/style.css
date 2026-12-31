@@ -226,6 +226,8 @@ a.btn.main:hover { color: #fff; }
 .lines .ready { background: #d9f3e8; }
 .lines .building, .lines .kept { background: #fff0c9; }
 .lines .failed, .lines .unknown { background: #ffe0d3; }
+.said summary { width: fit-content; margin-top: 4px; cursor: pointer; text-decoration: underline; }
+.said div { margin-top: 4px; overflow-wrap: anywhere; }
 .secret .btn.link { min-height: 44px; margin-top: 6px; padding: 0; }
 .secret p.small .btn.link { margin: 0 0 0 8px; }
 .card .secret label.name { margin-top: 0; }
