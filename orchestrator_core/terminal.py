@@ -44,6 +44,12 @@ def _stream() -> TextIO:
     return sys.stderr
 
 
+def red(warning: str, out: TextIO) -> str:
+    """The warning, in red where the terminal can show it."""
+    colour = out.isatty() and not os.environ.get("NO_COLOR")
+    return f"{_RED if colour else ''}⚠️ {warning}{_PLAIN if colour else ''}"
+
+
 def _say(lines: Iterable[str], warning: str = "") -> None:
     """All lines in one write, so that no log line can land between them. The warning is red."""
     if _quiet():
@@ -51,8 +57,7 @@ def _say(lines: Iterable[str], warning: str = "") -> None:
     out = _stream()
     text = "\n".join(lines)
     if warning:
-        colour = out.isatty() and not os.environ.get("NO_COLOR")
-        text += f"\n{_RED if colour else ''}⚠️ {warning}{_PLAIN if colour else ''}"
+        text += f"\n{red(warning, out)}"
     encoding = getattr(out, "encoding", None) or "utf-8"
     try:
         out.write(f"\n{text}\n".encode(encoding, "replace").decode(encoding))
@@ -98,7 +103,7 @@ def _reminder(language: str) -> str:
 
 
 def _list(items: list[ledger.Piece], language: str) -> list[str]:
-    names = [f"{p.name} ({_t(language, 'not sure', 'sin confirmar')})" if p.left == "unsure" else p.name for p in items[:_MOST]]
+    names = [f"{p.name} ({_t(language, 'not sure', 'sin confirmar')})" if p.unsure else p.name for p in items[:_MOST]]
     more = len(items) - _MOST
     if more > 0:
         names.append(_t(language, f"and {more} more", f"y {more} más"))
@@ -129,8 +134,16 @@ def on_exit() -> None:
         _say([_t(language, f"I couldn't read the list of what was built. Look at it yourself: {ledger.default_path()}",
                  f"No pude leer la lista de lo que se creó. Mírala tú: {ledger.default_path()}")])
         return
-    if items:
-        _say(_list(items, language), _can_cost(language))
+    older = damaged(language)
+    if items or older:
+        _say([*(_list(items, language) if items else []), *older], _can_cost(language))
+
+
+def damaged(language: str) -> list[str]:
+    """One line for each list that could not be read and was kept. Its pieces may still run."""
+    return [_t(language, f"I couldn't read an older list, so I kept it. Open it, look for its pieces in Google Cloud, then delete it: {path}",
+               f"No pude leer una lista anterior, así que la guardé. Ábrela, busca sus piezas en Google Cloud y luego bórrala: {path}")
+            for path in ledger.set_aside()]
 
 
 def watch_exit() -> None:

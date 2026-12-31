@@ -55,6 +55,7 @@ _SHAPES = [(re.compile(pattern), what) for pattern, what in (
     (r"The resource '[^']+' already exists", ALREADY_EXISTS),
     (r"argument [\w-]+.*: ", BAD_ARGUMENT),
     (r"unrecognized arguments:", BAD_ARGUMENT),
+    (r"Invalid choice: ", BAD_ARGUMENT),  # This version of gcloud does not know the command.
     (r"Invalid value for ", BAD_ARGUMENT),
 )]
 

@@ -21,7 +21,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
-from typing import Any, Callable, Iterable, Iterator, Mapping, Optional
+from typing import IO, Any, Callable, Iterable, Iterator, Mapping, Optional
 
 from orchestrator_core import built, costs, google_errors, pieces, runner
 from orchestrator_core.registry import RunContext, get
@@ -116,6 +116,46 @@ def _read(path: Path) -> list[Piece]:
 
 
 _file_lock = threading.Lock()
+_LOCK_S = 10  # A change takes milliseconds, so this is long.
+
+if os.name == "nt":
+    import msvcrt
+
+    def _try_lock(handle: IO[bytes]) -> None:
+        handle.seek(0)
+        msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+
+    def _unlock(handle: IO[bytes]) -> None:
+        handle.seek(0)
+        msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+else:
+    import fcntl
+
+    def _try_lock(handle: IO[bytes]) -> None:
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+    def _unlock(handle: IO[bytes]) -> None:
+        fcntl.flock(handle, fcntl.LOCK_UN)
+
+
+@contextmanager
+def _locked(path: Path) -> Iterator[None]:
+    """Only one program at a time reads or changes the file. The system lets go when a program dies."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with _file_lock, open(path.with_suffix(".lock"), "ab") as handle:
+        until = time.monotonic() + _LOCK_S
+        while True:
+            try:
+                _try_lock(handle)
+                break
+            except OSError as error:
+                if time.monotonic() > until:
+                    raise TimeoutError("another program is using the list") from error
+                time.sleep(0.01)
+        try:
+            yield
+        finally:
+            _unlock(handle)
 
 
 class Ledger:
@@ -125,6 +165,7 @@ class Ledger:
         self.path = path
         self._items = list(items)
         self._lock = threading.Lock()
+        self._unsaved: list[Callable[[list[Piece]], list[Piece]]] = []  # Tried again with the next change.
 
     @property
     def pieces(self) -> list[Piece]:
@@ -146,11 +187,16 @@ class Ledger:
     def _change(self, change: Callable[[list[Piece]], list[Piece]]) -> None:
         with self._lock:
             self._items = change(self._items)
-        if self.path is None:
-            return
+            if self.path is None:
+                return
+            self._unsaved.append(change)
         try:
-            with _file_lock:  # Other sessions keep their pieces in the same file.
-                _write(self.path, change(_read_or_set_aside(self.path)))
+            with _locked(self.path):  # Other sessions and programs keep their pieces in the same file.
+                items, doing = _read_or_set_aside(self.path), list(self._unsaved)
+                for one in doing:
+                    items = one(items)
+                _write(self.path, items)
+                del self._unsaved[: len(doing)]
         except OSError as error:
             logger.warning("the list of what was built could not be saved: %s", type(error).__name__)
 
@@ -331,10 +377,16 @@ def _read_or_set_aside(path: Path) -> list[Piece]:
     try:
         return _read(path)
     except Unreadable:
-        aside = path.with_name(f"{path.stem}.broken-{int(time.time())}{path.suffix}")
+        aside = path.with_name(f"{path.stem}.broken-{time.time_ns()}{path.suffix}")
         os.replace(path, aside)
         logger.warning("the saved list could not be read. It is kept as %s", aside.name)
         return []
+
+
+def set_aside(path: Optional[Path] = None) -> list[Path]:
+    """Lists that were damaged and are kept next to the good one. They may name pieces that still run."""
+    path = path or default_path()
+    return sorted(path.parent.glob(f"{path.stem}.broken-*{path.suffix}")) if path else []
 
 
 def _write(path: Path, items: list[Piece]) -> None:
@@ -343,6 +395,8 @@ def _write(path: Path, items: list[Piece]) -> None:
     try:
         with os.fdopen(handle, "w", encoding="utf-8") as out:
             json.dump([asdict(piece) for piece in items], out, indent=1)
+            out.flush()
+            os.fsync(out.fileno())
         os.replace(temporary, path)  # Whole or not at all, also when the computer stops here.
     except OSError:
         Path(temporary).unlink(missing_ok=True)
@@ -359,7 +413,13 @@ def default_path() -> Optional[Path]:
 def saved(path: Optional[Path] = None) -> Ledger:
     """Everything on the saved list, from every session. Raises Unreadable."""
     path = path or default_path()
-    return Ledger(path, _read(path) if path else [])
+    if path is None or not path.exists():
+        return Ledger(path)
+    try:
+        with _locked(path):
+            return Ledger(path, _read(path))
+    except OSError as error:
+        raise Unreadable(type(error).__name__) from error
 
 
 _current: ContextVar[Optional[Ledger]] = ContextVar("session_ledger", default=None)

@@ -46,6 +46,7 @@ SAID = [
     ("ERROR: (gcloud.artifacts.repositories.create) INVALID_ARGUMENT: Request contains an invalid argument.", BAD_ARGUMENT),
     ("ERROR: (gcloud.sql.instances.create) argument --tier: expected one argument\nUsage: gcloud sql instances create", BAD_ARGUMENT),
     ("ERROR: (gcloud.run.deploy) unrecognized arguments: --lables", BAD_ARGUMENT),
+    ("ERROR: (gcloud.monitoring) Invalid choice: 'policies'.\nMaybe you meant:\n  gcloud alpha monitoring policies list", BAD_ARGUMENT),
     # Google had started, or nobody can tell.
     ("ERROR: (gcloud.container.clusters.create-auto) Operation [<Operation name: 'op-1'>] finished with error: PERMISSION_DENIED: not found", UNKNOWN),
     ("ERROR: gcloud crashed (ServerNotFoundError): Unable to find the server at sqladmin.googleapis.com", UNKNOWN),

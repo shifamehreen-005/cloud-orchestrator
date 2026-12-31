@@ -16,14 +16,14 @@ import re
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable, Iterable
+from typing import Callable, Iterable, Mapping
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from cloud_orchestrator.load_env import load_repo_env
-from orchestrator_core import clean_up, events, ledger, runner, terminal, validate
+from orchestrator_core import clean_up, events, google_errors, ledger, runner, terminal, validate
 from orchestrator_core.console import console_url
 from orchestrator_core.validate import ValidationError
 
@@ -44,6 +44,7 @@ class Resource:
     name: str
     delete_args: list[str]
     extra: dict[str, str] = field(default_factory=dict)
+    listed_by: str = ""  # The listing it came from.
 
 
 def _prompt(message: str) -> str:
@@ -92,28 +93,36 @@ def region_for(location: str) -> str:
     return location
 
 
-def list_gcloud(args: list[str]) -> list[dict]:
-    result = runner.run_gcloud(args)
+class CouldNotList(Exception):
+    """`kind` is one of google_errors, or OFF when the service was never turned on in this project."""
+
+    def __init__(self, kind: str) -> None:
+        super().__init__(kind)
+        self.kind = kind
+
+
+OFF = "off"
+_IS_OFF = re.compile(r"SERVICE_DISABLED|has not been used in project \S+ before or it is disabled|API \[[\w.]+\] not enabled on project")
+
+
+def _rows(result: runner.RunResult) -> list[dict]:
+    """What a listing shows. A listing that failed is never an empty one."""
     if not result.ok:
-        return []
+        off = _IS_OFF.search(f"{result.stderr}\n{result.stdout}")
+        raise CouldNotList(OFF if off else google_errors.kind(result))
     try:
         rows = parse_json(result.stdout)
-    except json.JSONDecodeError:
-        return []
+    except json.JSONDecodeError as error:
+        raise CouldNotList(google_errors.UNKNOWN) from error
     return [row for row in rows if isinstance(row, dict)]
+
+
+def list_gcloud(args: list[str]) -> list[dict]:
+    return _rows(runner.run_gcloud(args))
 
 
 def list_bq(project: str) -> list[dict]:
-    result = runner.run_bq(
-        [f"--project_id={project}", "--format=json", "--quiet", "ls"]
-    )
-    if not result.ok:
-        return []
-    try:
-        rows = parse_json(result.stdout)
-    except json.JSONDecodeError:
-        return []
-    return [row for row in rows if isinstance(row, dict)]
+    return _rows(runner.run_bq([f"--project_id={project}", "--format=json", "--quiet", "ls"]))
 
 
 def _zone_name(row: dict) -> str:
@@ -129,8 +138,25 @@ def _region_name(row: dict) -> str:
     return last_segment(location) if location else ""
 
 
-def collect(project: str, prefix: str, location: str) -> list[Resource]:
+def collect(project: str, prefix: str, location: str, failed: dict[str, str] | None = None) -> list[Resource]:
+    """`failed` gets the listings that did not work, and why."""
+    failed = {} if failed is None else failed
     found: list[Resource] = []
+    now = [""]
+
+    def listing(name: str, ask: Callable[[], list[dict]]) -> list[dict]:
+        for item in found:
+            item.listed_by = item.listed_by or now[0]
+        now[0] = name
+        try:
+            return ask()
+        except CouldNotList as error:
+            failed[name] = error.kind
+            return []
+
+    def listed(args: list[str]) -> list[dict]:
+        return listing(" ".join(args[: args.index("list")]), lambda: list_gcloud(args))
+
     region = region_for(location)
     proj = f"--project={project}"
     quiet = "--quiet"
@@ -140,7 +166,7 @@ def collect(project: str, prefix: str, location: str) -> list[Resource]:
         if matches_prefix(name, prefix):
             found.append(Resource(kind, name, delete_args, extra))
 
-    for row in list_gcloud(["dataflow", "jobs", "list", proj, fmt, quiet]):
+    for row in listed(["dataflow", "jobs", "list", "--status=active", proj, fmt, quiet]):
         name = str(row.get("name") or "")
         job_id = str(row.get("id") or row.get("jobId") or "")
         job_region = str(row.get("location") or region)
@@ -161,7 +187,7 @@ def collect(project: str, prefix: str, location: str) -> list[Resource]:
                 )
             )
 
-    for row in list_gcloud(
+    for row in listed(
         ["dataproc", "batches", "list", f"--region={region}", proj, fmt, quiet]
     ):
         full = str(row.get("name") or "")
@@ -172,7 +198,7 @@ def collect(project: str, prefix: str, location: str) -> list[Resource]:
             ["dataproc", "batches", "delete", name, f"--region={region}", proj, quiet],
         )
 
-    for row in list_gcloud(
+    for row in listed(
         ["dataproc", "clusters", "list", f"--region={region}", proj, fmt, quiet]
     ):
         name = str(row.get("clusterName") or last_segment(str(row.get("name") or "")))
@@ -182,7 +208,7 @@ def collect(project: str, prefix: str, location: str) -> list[Resource]:
             ["dataproc", "clusters", "delete", name, f"--region={region}", proj, quiet],
         )
 
-    for row in list_gcloud(["container", "clusters", "list", proj, fmt, quiet]):
+    for row in listed(["container", "clusters", "list", proj, fmt, quiet]):
         name = str(row.get("name") or "")
         loc = str(row.get("location") or row.get("zone") or region)
         add(
@@ -191,7 +217,7 @@ def collect(project: str, prefix: str, location: str) -> list[Resource]:
             ["container", "clusters", "delete", name, f"--location={loc}", proj, quiet],
         )
 
-    for row in list_gcloud(
+    for row in listed(
         ["ai", "endpoints", "list", f"--region={region}", proj, fmt, quiet]
     ):
         display = str(row.get("displayName") or "")
@@ -215,7 +241,7 @@ def collect(project: str, prefix: str, location: str) -> list[Resource]:
                 )
             )
 
-    for row in list_gcloud(["run", "services", "list", proj, fmt, quiet]):
+    for row in listed(["run", "services", "list", proj, fmt, quiet]):
         meta = row.get("metadata") if isinstance(row.get("metadata"), dict) else {}
         name = str(meta.get("name") or row.get("name") or "")
         name = last_segment(name)
@@ -228,11 +254,11 @@ def collect(project: str, prefix: str, location: str) -> list[Resource]:
             ["run", "services", "delete", name, f"--region={loc}", proj, quiet],
         )
 
-    for row in list_gcloud(["sql", "instances", "list", proj, fmt, quiet]):
+    for row in listed(["sql", "instances", "list", proj, fmt, quiet]):
         name = str(row.get("name") or "")
         add("cloud_sql", name, ["sql", "instances", "delete", name, proj, quiet])
 
-    for row in list_gcloud(["compute", "instances", "list", proj, fmt, quiet]):
+    for row in listed(["compute", "instances", "list", proj, fmt, quiet]):
         name = str(row.get("name") or "")
         zone = _zone_name(row)
         args = ["compute", "instances", "delete", name, proj, quiet]
@@ -240,7 +266,7 @@ def collect(project: str, prefix: str, location: str) -> list[Resource]:
             args.insert(4, f"--zone={zone}")
         add("compute_vm", name, args)
 
-    for row in list_gcloud(["compute", "disks", "list", proj, fmt, quiet]):
+    for row in listed(["compute", "disks", "list", proj, fmt, quiet]):
         name = str(row.get("name") or "")
         zone = _zone_name(row)
         region_name = _region_name(row)
@@ -251,11 +277,11 @@ def collect(project: str, prefix: str, location: str) -> list[Resource]:
             args.insert(4, f"--region={region_name}")
         add("compute_disk", name, args)
 
-    for row in list_gcloud(["compute", "snapshots", "list", proj, fmt, quiet]):
+    for row in listed(["compute", "snapshots", "list", proj, fmt, quiet]):
         name = str(row.get("name") or "")
         add("compute_snapshot", name, ["compute", "snapshots", "delete", name, proj, quiet])
 
-    for row in list_gcloud(
+    for row in listed(
         [
             "compute",
             "networks",
@@ -285,7 +311,7 @@ def collect(project: str, prefix: str, location: str) -> list[Resource]:
             ],
         )
 
-    for row in list_gcloud(["compute", "firewall-rules", "list", proj, fmt, quiet]):
+    for row in listed(["compute", "firewall-rules", "list", proj, fmt, quiet]):
         name = str(row.get("name") or "")
         add(
             "firewall",
@@ -293,7 +319,7 @@ def collect(project: str, prefix: str, location: str) -> list[Resource]:
             ["compute", "firewall-rules", "delete", name, proj, quiet],
         )
 
-    for row in list_gcloud(["compute", "networks", "subnets", "list", proj, fmt, quiet]):
+    for row in listed(["compute", "networks", "subnets", "list", proj, fmt, quiet]):
         name = str(row.get("name") or "")
         loc = _region_name(row) or region
         add(
@@ -302,11 +328,11 @@ def collect(project: str, prefix: str, location: str) -> list[Resource]:
             ["compute", "networks", "subnets", "delete", name, f"--region={loc}", proj, quiet],
         )
 
-    for row in list_gcloud(["compute", "networks", "list", proj, fmt, quiet]):
+    for row in listed(["compute", "networks", "list", proj, fmt, quiet]):
         name = str(row.get("name") or "")
         add("network", name, ["compute", "networks", "delete", name, proj, quiet])
 
-    for row in list_gcloud(["pubsub", "subscriptions", "list", proj, fmt, quiet]):
+    for row in listed(["pubsub", "subscriptions", "list", proj, fmt, quiet]):
         name = last_segment(str(row.get("name") or ""))
         add(
             "pubsub_subscription",
@@ -314,15 +340,15 @@ def collect(project: str, prefix: str, location: str) -> list[Resource]:
             ["pubsub", "subscriptions", "delete", name, proj, quiet],
         )
 
-    for row in list_gcloud(["pubsub", "topics", "list", proj, fmt, quiet]):
+    for row in listed(["pubsub", "topics", "list", proj, fmt, quiet]):
         name = last_segment(str(row.get("name") or ""))
         add("pubsub_topic", name, ["pubsub", "topics", "delete", name, proj, quiet])
 
-    for row in list_gcloud(["secrets", "list", proj, fmt, quiet]):
+    for row in listed(["secrets", "list", proj, fmt, quiet]):
         name = last_segment(str(row.get("name") or ""))
         add("secret", name, ["secrets", "delete", name, proj, quiet])
 
-    for row in list_gcloud(["iam", "service-accounts", "list", proj, fmt, quiet]):
+    for row in listed(["iam", "service-accounts", "list", proj, fmt, quiet]):
         email = str(row.get("email") or "")
         account_id = email.split("@", 1)[0]
         add(
@@ -331,7 +357,7 @@ def collect(project: str, prefix: str, location: str) -> list[Resource]:
             ["iam", "service-accounts", "delete", email or account_id, proj, quiet],
         )
 
-    for row in list_gcloud(["firestore", "databases", "list", proj, fmt, quiet]):
+    for row in listed(["firestore", "databases", "list", proj, fmt, quiet]):
         name = last_segment(str(row.get("name") or ""))
         add(
             "firestore",
@@ -339,7 +365,7 @@ def collect(project: str, prefix: str, location: str) -> list[Resource]:
             ["firestore", "databases", "delete", f"--database={name}", proj, quiet],
         )
 
-    for row in list_bq(project):
+    for row in listing("bigquery datasets", lambda: list_bq(project)):
         dataset_ref = row.get("datasetReference") if isinstance(row.get("datasetReference"), dict) else {}
         name = str(dataset_ref.get("datasetId") or last_segment(str(row.get("id") or "")))
         if matches_prefix(name, prefix):
@@ -359,11 +385,11 @@ def collect(project: str, prefix: str, location: str) -> list[Resource]:
                 )
             )
 
-    for row in list_gcloud(["logging", "sinks", "list", proj, fmt, quiet]):
+    for row in listed(["logging", "sinks", "list", proj, fmt, quiet]):
         name = str(row.get("name") or "")
         add("logging_sink", name, ["logging", "sinks", "delete", name, proj, quiet])
 
-    for row in list_gcloud(["monitoring", "policies", "list", proj, fmt, quiet]):
+    for row in listed(["monitoring", "policies", "list", proj, fmt, quiet]):
         display = str(row.get("displayName") or "")
         full = str(row.get("name") or "")
         policy_id = last_segment(full)
@@ -377,7 +403,7 @@ def collect(project: str, prefix: str, location: str) -> list[Resource]:
                 )
             )
 
-    for row in list_gcloud(["monitoring", "dashboards", "list", proj, fmt, quiet]):
+    for row in listed(["monitoring", "dashboards", "list", proj, fmt, quiet]):
         display = str(row.get("displayName") or "")
         full = str(row.get("name") or "")
         dash_id = last_segment(full)
@@ -391,7 +417,7 @@ def collect(project: str, prefix: str, location: str) -> list[Resource]:
                 )
             )
 
-    for row in list_gcloud(
+    for row in listed(
         ["artifacts", "repositories", "list", proj, fmt, quiet]
     ):
         full = str(row.get("name") or "")
@@ -414,7 +440,7 @@ def collect(project: str, prefix: str, location: str) -> list[Resource]:
             ],
         )
 
-    for row in list_gcloud(
+    for row in listed(
         ["deploy", "delivery-pipelines", "list", f"--region={region}", proj, fmt, quiet]
     ):
         name = last_segment(str(row.get("name") or ""))
@@ -433,7 +459,7 @@ def collect(project: str, prefix: str, location: str) -> list[Resource]:
             ],
         )
 
-    for row in list_gcloud(["storage", "buckets", "list", proj, fmt, quiet]):
+    for row in listed(["storage", "buckets", "list", proj, fmt, quiet]):
         raw = str(row.get("name") or row.get("id") or "")
         name = raw.replace("gs://", "").rstrip("/")
         name = last_segment(name)
@@ -446,17 +472,31 @@ def collect(project: str, prefix: str, location: str) -> list[Resource]:
                 )
             )
 
+    listing("", list)  # The last ones get the name of their listing too.
     return found
 
 
-def format_inventory(resources: Iterable[Resource]) -> str:
+def format_inventory(resources: Iterable[Resource], failed: Mapping[str, str] = {}) -> str:
     rows = list(resources)
     if not rows:
-        return "No resources matched that prefix."
+        return "Nothing matched in what I could list." if failed else "No resources matched that prefix."
     lines = [f"{len(rows)} resource(s):"]
     for item in rows:
         lines.append(f"  {item.kind}: {item.name}")
     return "\n".join(lines)
+
+
+def format_failed(failed: Mapping[str, str]) -> list[str]:
+    """What could not be listed, so nobody takes silence for "nothing there"."""
+    lines = []
+    if google_errors.SIGNED_OUT in failed.values():
+        lines.append("You're signed out of Google Cloud, so I couldn't look. Run `gcloud auth login`, then try again.")
+    words = {google_errors.DENIED: "you don't have access", google_errors.UNKNOWN: "no clear answer", OFF: "the service is turned off in this project"}
+    rest = [(name, kind) for name, kind in failed.items() if kind != google_errors.SIGNED_OUT]
+    if rest:
+        lines.append("I couldn't list these, so check them in Google Cloud:")
+        lines += [f"  {name}: {words.get(kind, words[google_errors.UNKNOWN])}" for name, kind in rest]
+    return lines
 
 
 def delete_all(resources: list[Resource]) -> list[tuple[Resource, bool, str]]:
@@ -507,21 +547,32 @@ def clean_saved_list(list_only: bool, prompt: Prompt) -> int:
     except ledger.Unreadable:
         print(t("I couldn't read the saved list, so nothing was removed:", "No pude leer la lista guardada, así que no se quitó nada:"), ledger.default_path())
         return 1
+    older = terminal.damaged(language)  # Their pieces may still run, so this is never "all clear".
+    for line in older:
+        print(line)
+    unread = 1 if older else 0
     rows = clean_up.standing(book, language)
     if not rows:
         print(t("There is nothing to remove. The saved list is empty.", "No hay nada que quitar. La lista guardada está vacía."))
-        return 0
+        return unread
     projects = {piece.id: piece.project for piece in book.pieces}
     print(t("Made by this tool and still on the list:", "Hecho por esta herramienta y todavía en la lista:"))
     for row in rows:
-        print(f"  - {row['label']} {row['name']} ({projects[row['id']]})" + (f". {row['note']}" if row["note"] else ""))
+        print(f"  - {row['label']} {row['name']} ({projects[row['id']]})" + (f". {row['note']}" if row["note"] else "")
+              + (f" {terminal.red(row['warning'], sys.stdout)}" if row["warning"] else "")
+              + ("" if row["can_remove"] else f" {row['console_url']}"))
     if list_only:
-        return 0
-    question = t(f'Remove these {len(rows)} and everything in them? You can\'t undo this. Type "yes": ',
-                 f'¿Quitar estas {len(rows)} y todo lo que tienen? No se puede deshacer. Escribe "sí": ')
+        return unread
+    mine = sum(row["can_remove"] for row in rows)
+    if mine:
+        question = t(f'Remove {mine} of these and everything in them? You can\'t undo this. Type "yes": ',
+                     f'¿Quitar {mine} de estas y todo lo que tienen? No se puede deshacer. Escribe "sí": ')
+    else:
+        question = t('I can\'t remove any of these for you. Type "yes" and I\'ll check which ones are gone: ',
+                     'No puedo quitar ninguna de estas por ti. Escribe "sí" y reviso cuáles ya no están: ')
     if _ask(prompt, question).lower() not in {"yes", "sí", "si"}:
         print(t("Nothing was removed.", "No se quitó nada."))
-        return 0
+        return unread
     stop = events.subscribe(lambda event: print(f"  {event.message}...", flush=True) if event.agent == "worker" else None)
     try:
         results = clean_up.clean_up(book, [row["id"] for row in rows], language)
@@ -530,7 +581,7 @@ def clean_saved_list(list_only: bool, prompt: Prompt) -> int:
     for r in results:
         link = "" if r.status == "gone" else f" {console_url(r.piece.action, r.piece.name, r.piece.project, r.piece.region)}"
         print(f"- {r.piece.name}: {r.message}{link}")
-    return 0 if all(r.status == "gone" for r in results) else 1
+    return unread if all(r.status == "gone" for r in results) else 1
 
 
 def run_cleanup(argv: list[str] | None = None, prompt: Prompt = _prompt) -> int:
@@ -544,10 +595,16 @@ def run_cleanup(argv: list[str] | None = None, prompt: Prompt = _prompt) -> int:
         print(str(exc))
         return 1
 
-    resources = collect(project, prefix, args.location)
-    print(format_inventory(resources))
+    failed: dict[str, str] = {}
+    resources = collect(project, prefix, args.location, failed)
+    for line in format_failed(failed):
+        print(line)
+    if google_errors.SIGNED_OUT in failed.values():
+        return 1
+    print(format_inventory(resources, failed))
+    unseen = 1 if set(failed.values()) - {OFF} else 0
     if args.list_only or not resources:
-        return 0
+        return unseen
 
     print(
         "WARNING: this list goes by name only. It may include things this tool did not make. "
@@ -556,20 +613,32 @@ def run_cleanup(argv: list[str] | None = None, prompt: Prompt = _prompt) -> int:
     answer = _ask(prompt, f"To delete all {len(resources)} in {project}, type the prefix again: ")
     if answer != prefix:
         print("No resources deleted.")
-        return 0
+        return unseen
 
-    failed = 0
-    for item, ok, message in delete_all(resources):
-        if ok:
-            print(f"deleted {item.kind} {item.name}")
+    done = delete_all(resources)
+    # Google can say yes and still be busy, so only another look says what is gone.
+    blind: dict[str, str] = {}
+    there = [(item.kind, item.delete_args) for item in collect(project, prefix, args.location, blind)]
+    left = 0
+    for item, ok, message in done:
+        if not ok:
+            said = f"failed {item.kind} {item.name}: {message}"
+        elif item.listed_by in blind:
+            said = f"asked Google to remove {item.kind} {item.name}, and couldn't check if it is gone"
+        elif (item.kind, item.delete_args) in there:
+            said = f"asked Google to remove {item.kind} {item.name}. It isn't finished yet, so check again in a few minutes"
         else:
-            failed += 1
-            print(f"failed {item.kind} {item.name}: {message}")
-    return 1 if failed else 0
+            print(f"deleted {item.kind} {item.name}")
+            continue
+        left += 1
+        print(said)
+    return 1 if left else unseen
 
 
 def main() -> int:
     load_repo_env()
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(errors="replace")  # An old Windows terminal can't show every sign.
     return run_cleanup()
 
 

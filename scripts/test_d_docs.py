@@ -335,7 +335,7 @@ def test_cleanup_deletes_matching_bucket_when_the_prefix_is_typed_again():
             ["--prefix", "demo", "--project", "demo-proj-1"],
             prompt=lambda _m: "demo",
         )
-    assert code == 0
+    assert code == 1  # The fake cloud still lists it, so it is not called deleted.
     deletes = [cmd for cmd in fr.commands if cmd[1:3] == ["storage", "rm"]]
     assert deletes
     assert deletes[0][:6] == [
