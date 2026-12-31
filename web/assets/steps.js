@@ -45,8 +45,8 @@ const MAKES = /\.(create|deploy|launch|submit|train|batch|snapshot|build|helm)/;
 
 // Taking something away has no cost, and nothing new lands in the cloud.
 const REMOVES = /\.(delete|cancel)_/;
-/** A failed step can leave something behind, unless it says that it changed nothing. */
-export const partMayExist = (piece) => piece.state === "failed" && !/nothing was changed/i.test(piece.message || "");
+/** A failed step can leave something behind, unless the server is sure or it says that it changed nothing. */
+export const partMayExist = (piece) => piece.state === "failed" && !piece.nothingMade && !/nothing was changed/i.test(piece.message || "");
 /** The pieces that land as blocks, each with its place in the plan. */
 export const landing = (pieces) => pieces.map((piece, at) => ({ piece, at })).filter(({ piece }) => !piece.removes);
 
@@ -156,7 +156,7 @@ export function stepStates(pieces, events, results) {
     const at = left.findIndex((r) => r.action === p.action && (!r.resource || !p.name || sameName(r.resource, p.name)));
     if (at >= 0) {
       const [r] = left.splice(at, 1);
-      return { state: stateOf(r), message: r.note ?? r.message ?? "", details: r.details || "", url: r.console_url || "" };
+      return { state: stateOf(r), message: r.note ?? r.message ?? "", details: r.details || "", url: r.console_url || "", ...(r.nothing_made === true && { nothingMade: true }) };
     }
     if (now.state === "waiting") return { state: "skipped", message: "" };
     if (now.state === "building") return { state: "unknown", message: "" };

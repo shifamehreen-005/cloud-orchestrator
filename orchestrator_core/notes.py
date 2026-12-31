@@ -9,6 +9,7 @@ from __future__ import annotations
 import re
 from typing import Any, Mapping
 
+from orchestrator_core import plain_errors
 from orchestrator_core.built import already_gone
 
 _FAILED = {"failed", "not_supported", "needs_approval"}
@@ -32,11 +33,13 @@ def in_words(message: str) -> str:
     return text[:1].upper() + text[1:]
 
 
-def note(item: Mapping[str, Any]) -> str:
-    """What to show next to this result, or "" when its status says it all."""
+def note(item: Mapping[str, Any], project: str = "") -> str:
+    """What to show next to this result, or "" when its status says it all. Never Google's own words."""
     message = " ".join(str(item.get("message") or "").split())
     if not message or already_gone(item):
         return ""
-    if str(item.get("status") or "") not in _FAILED:
+    if str(item.get("status") or "") in _FAILED:
+        message = plain_errors.why(str(item["message"]), project)[0]
+    else:
         message = " ".join(s for s in _SENTENCE.split(message) if not _REPEATS.fullmatch(s.rstrip(".")))
     return in_words(message)

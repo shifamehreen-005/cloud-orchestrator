@@ -12,6 +12,7 @@ from orchestrator_core import busy, google_code, google_errors
 from orchestrator_core.web_guard import is_public
 
 DONT_KNOW = "This didn't work, and we don't know why."
+NEEDED = "Something it needs was not built."
 _LIMIT = "Google Cloud limits how much you can use, and this needs more. Ask for something smaller, or try another location."
 _SERVICE_OFF = "A Google service this needs is still off in this project. Turning it on can take a few minutes, so try again then."
 
@@ -71,3 +72,14 @@ def explain(message: str, project: str = "") -> tuple[str, str]:
     if (mixed := _OURS_FIRST.fullmatch(message)) and not is_raw(mixed["ours"]):
         return mixed["ours"], message
     return _reason(message, project), message
+
+
+def why(message: str, project: str = "") -> tuple[str, str]:
+    """Like explain, also for a step that never ran because one it needs failed."""
+    return (NEEDED, "") if message.startswith("blocked by ") else explain(message, project)
+
+
+def why_still_there(message: str, project: str = "") -> tuple[str, str]:
+    """The same for a piece that could not be removed."""
+    _, by_google, raw = message.partition("Google said no: ")
+    return explain(raw, project) if by_google else (message, "")

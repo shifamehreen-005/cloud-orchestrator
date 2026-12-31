@@ -171,12 +171,6 @@ def _outcome(said: str, status: str, why: Any) -> str:
     return said or ("blocked" if status == "failed" and str(why or "").startswith("blocked by ") else "")
 
 
-def _said(result: clean_up.Result) -> tuple[str, str]:
-    """Why a piece is still there: plain words, and what Google said."""
-    _, by_google, raw = result.message.partition("Google said no: ")
-    return plain_errors.explain(raw, result.piece.project) if by_google else (result.message, "")
-
-
 def resource_cards(state: Mapping[str, Any], history: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Build result cards from worker session state and step_end events."""
     project = _project_of(state)
@@ -216,6 +210,7 @@ def resource_cards(state: Mapping[str, Any], history: list[dict[str, Any]]) -> l
             "message": str(item.get("message") or ""),
             "note": note,
             "details": details,  # Google's own words about a step that failed.
+            "nothing_made": built.nothing_made(item),  # It failed, and surely left nothing behind.
             "outcome": became,  # removed, gone, asked, not_saved, blocked or "".
             "took": took.get((action, resource), []),
             "purpose": meta["purpose"],
@@ -729,7 +724,7 @@ def create_app(
                 "results": [
                     {
                         "id": r.piece.id, "status": r.status, "outcome": r.outcome, "warning": r.warning,
-                        **dict(zip(("message", "details"), _said(r))),
+                        **dict(zip(("message", "details"), plain_errors.why_still_there(r.message, r.piece.project))),
                         "console_url": console_url(r.piece.action, r.piece.name, r.piece.project, r.piece.region),
                     }
                     for r in results

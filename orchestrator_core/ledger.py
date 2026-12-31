@@ -220,6 +220,9 @@ class Ledger:
         return Step(self, action, params, ctx, name)
 
 
+_LOOKS = {"describe", "list", "ls", "show", "get-iam-policy", "version"}  # Commands that change nothing.
+
+
 class Step(runner.Watcher):
     """What one step makes, from just before the command to the step's own result."""
 
@@ -230,6 +233,8 @@ class Step(runner.Watcher):
         self.parts: dict[str, Piece] = {}  # What this step made or may have made, by kind.
         self.seen: list[tuple[list[str], runner.RunResult]] = []
         self.absent: set[str] = set()  # Kinds Google did not have right before our create.
+        self.said_no = False  # Google clearly refused a change.
+        self.may_have_changed = False  # A command changed something, or nobody knows.
 
     # --- before and after each command ---
 
@@ -251,6 +256,9 @@ class Step(runner.Watcher):
 
     def after(self, args: list[str], result: Optional[runner.RunResult], started: bool = True) -> None:
         try:
+            if started and not self._only_looks(args):
+                no = result is not None and google_errors.refused(result)
+                self.said_no, self.may_have_changed = self.said_no or no, self.may_have_changed or not no
             if result is not None:
                 self.seen.append((args, result))
             kind = pieces.makes(self.action, args)
@@ -273,6 +281,10 @@ class Step(runner.Watcher):
         except Exception as error:  # noqa: BLE001 - the piece is there all the same
             logger.warning("could not mark what %s made: %s", self.action, type(error).__name__)
             self._check_mark(self.action)
+
+    def _only_looks(self, args: list[str]) -> bool:
+        named = {str(value) for value in self.params.model_dump().values()}  # A topic can be called "list".
+        return any(word in _LOOKS and word not in named for word in args[1:])
 
     def _was_absent(self, kind: str) -> bool:
         look = pieces.look_command(kind, pieces.where(kind, self.params, self.ctx), self.ctx.project)
@@ -370,7 +382,7 @@ class Step(runner.Watcher):
             self.book.drop({p.id for p in self.book.pieces if p in taken or parent_place(p) in places})
             return
         if self.found is None or not self.found.creates:
-            return
+            return self._sure(result)
         said = str(result.details.get("left") or "")  # Some handlers know it themselves.
         if not self.parts and (said or result.status == Status.CREATED):
             self._begin(self.action, [], {})  # Made in a way we did not hear. It can't be proved.
@@ -392,6 +404,12 @@ class Step(runner.Watcher):
                 self.book.add(piece)
         if self.parts and not result.ok:
             result.details["left"] = "unsure" if all(p.unsure for p in self.parts.values()) else "partly"
+        self._sure(result)
+
+    def _sure(self, result: ActionResult) -> None:
+        """Says so when Google refused every change this step asked for."""
+        if not result.ok and self.said_no and not (self.may_have_changed or self.parts or result.details.get("left")):
+            result.details["nothing_made"] = True
 
 
 def _was_taken(piece: Piece, action: str, params: Any, ctx: RunContext, result: ActionResult) -> bool:

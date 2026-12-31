@@ -158,6 +158,7 @@ def test_a_failure_is_plain_and_googles_words_are_behind_details(site, page):
     row = page.locator("#card .lines .failed")
     expect(row).to_contain_text("not allowed to do this")
     expect(row).to_contain_text("Ask the project owner for access")
+    expect(row).not_to_contain_text("Part of it may exist")  # Google clearly said no.
     raw = row.get_by_text("PERMISSION_DENIED")
     expect(raw).to_be_hidden()
     row.locator("summary").click()
