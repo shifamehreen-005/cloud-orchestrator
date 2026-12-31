@@ -8,8 +8,8 @@ live piece right before the delete. There are three kinds:
 - Google's own id, which Google never uses twice, read from the answer to our create,
 - the name itself, where Google makes the name up.
 
-Flags checked with `gcloud ... --help` (526.0.1). `gcloud monitoring policies` is not in that version, only
-in `gcloud alpha`, so there an alert can't be made or looked at, and clean-up leaves it to you. Fields checked in Google's references:
+Commands and flags are checked by scripts/check_commands.py. `gcloud monitoring policies` came in gcloud 549, so with
+an older one an alert can't be made or looked at, and clean-up leaves it to you. Fields checked in Google's references:
 labels https://cloud.google.com/resource-manager/docs/labels-overview,
 service account uniqueId https://cloud.google.com/iam/docs/reference/rest/v1/projects.serviceAccounts,
 Compute ids https://cloud.google.com/compute/docs/reference/rest/v1/networks and .../v1/instances,

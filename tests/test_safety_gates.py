@@ -364,7 +364,7 @@ def _fake_sdk(root):
 def test_batch_launcher_is_bypassed_and_arguments_arrive_unchanged(tmp_path, monkeypatch):
     launcher = _fake_sdk(tmp_path)
     monkeypatch.setenv("CLOUDSDK_PYTHON", sys.executable)
-    monkeypatch.setattr(runner.shutil, "which", lambda name: str(launcher))
+    monkeypatch.setattr(runner, "_installs", lambda name: (str(launcher),))
     result = runner.run(["gcloud", *NASTY], timeout=30)
     assert result.ok, result.stderr
     assert json.loads(result.stdout) == NASTY
@@ -374,7 +374,7 @@ def test_batch_launcher_is_bypassed_and_arguments_arrive_unchanged(tmp_path, mon
 def test_batch_launcher_without_python_refuses_unsafe_arguments(tmp_path, monkeypatch):
     launcher = _fake_sdk(tmp_path)
     monkeypatch.setenv("CLOUDSDK_PYTHON", str(tmp_path / "missing.exe"))
-    monkeypatch.setattr(runner.shutil, "which", lambda name: str(launcher))
+    monkeypatch.setattr(runner, "_installs", lambda name: (str(launcher),))
     for value in NASTY:
         with pytest.raises(ValueError, match="unsafe"):
             runner.run(["gcloud", value], timeout=30)

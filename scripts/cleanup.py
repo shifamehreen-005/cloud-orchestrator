@@ -25,6 +25,7 @@ if str(REPO_ROOT) not in sys.path:
 from cloud_orchestrator.load_env import load_repo_env
 from orchestrator_core import clean_up, events, google_errors, ledger, runner, terminal, validate
 from orchestrator_core.console import console_url
+from orchestrator_core.services import monitoring
 from orchestrator_core.validate import ValidationError
 
 PREFIX_RE = re.compile(r"^[a-z][a-z0-9-]{1,28}[a-z0-9]$")
@@ -102,6 +103,7 @@ class CouldNotList(Exception):
 
 
 OFF = "off"
+OLD_GCLOUD = "old_gcloud"  # This gcloud has no such command. Nothing is wrong in the project.
 _IS_OFF = re.compile(r"SERVICE_DISABLED|has not been used in project \S+ before or it is disabled|API \[[\w.]+\] not enabled on project")
 
 
@@ -109,7 +111,8 @@ def _rows(result: runner.RunResult) -> list[dict]:
     """What a listing shows. A listing that failed is never an empty one."""
     if not result.ok:
         off = _IS_OFF.search(f"{result.stderr}\n{result.stdout}")
-        raise CouldNotList(OFF if off else google_errors.kind(result))
+        old = "Invalid choice: 'policies'" in result.stderr
+        raise CouldNotList(OLD_GCLOUD if old else OFF if off else google_errors.kind(result))
     try:
         rows = parse_json(result.stdout)
     except json.JSONDecodeError as error:
@@ -491,7 +494,8 @@ def format_failed(failed: Mapping[str, str]) -> list[str]:
     lines = []
     if google_errors.SIGNED_OUT in failed.values():
         lines.append("You're signed out of Google Cloud, so I couldn't look. Run `gcloud auth login`, then try again.")
-    words = {google_errors.DENIED: "you don't have access", google_errors.UNKNOWN: "no clear answer", OFF: "the service is turned off in this project"}
+    words = {google_errors.DENIED: "you don't have access", google_errors.UNKNOWN: "no clear answer", OFF: "the service is turned off in this project",
+             OLD_GCLOUD: f"needs gcloud {monitoring.ALERTS_SINCE[0]} or newer, run `gcloud components update`"}
     rest = [(name, kind) for name, kind in failed.items() if kind != google_errors.SIGNED_OUT]
     if rest:
         lines.append("I couldn't list these, so check them in Google Cloud:")
@@ -535,6 +539,17 @@ def _ask(prompt: Prompt, message: str) -> str:
         return ""
 
 
+def _tools_ready(names: Iterable[str], language: str = "en") -> bool:
+    """Says which gcloud and bq are used, or why there is none. Without gcloud nothing can be looked at."""
+    for name in names:
+        problem = runner.tool_problem(name, language)
+        if said := problem or runner.tool_choice(name, language):
+            print(said)
+        if problem and name == "gcloud":
+            return False
+    return True
+
+
 def clean_saved_list(list_only: bool, prompt: Prompt) -> int:
     """Removes the pieces this tool made, from every session on this computer."""
     language = terminal.own_language()
@@ -563,6 +578,8 @@ def clean_saved_list(list_only: bool, prompt: Prompt) -> int:
               + ("" if row["can_remove"] else f" {row['console_url']}"))
     if list_only:
         return unread
+    if not _tools_ready(["gcloud", *(["bq"] if any(p.action.startswith("bigquery.") for p in book.pieces) else [])], language):
+        return 1
     mine = sum(row["can_remove"] for row in rows)
     if mine:
         question = t(f'Remove {mine} of these and everything in them? You can\'t undo this. Type "yes": ',
@@ -611,6 +628,8 @@ def run_cleanup(argv: list[str] | None = None, prompt: Prompt = _prompt) -> int:
         print(str(exc))
         return 1
 
+    if not _tools_ready(["gcloud", "bq"]):
+        return 1
     failed: dict[str, str] = {}
     resources = collect(project, prefix, args.location, failed)
     for line in format_failed(failed):
@@ -618,7 +637,7 @@ def run_cleanup(argv: list[str] | None = None, prompt: Prompt = _prompt) -> int:
     if google_errors.SIGNED_OUT in failed.values():
         return 1
     print(format_inventory(resources, failed))
-    unseen = 1 if set(failed.values()) - {OFF} else 0
+    unseen = 1 if set(failed.values()) - {OFF, OLD_GCLOUD} else 0
     if args.list_only or not resources:
         return unseen
 
