@@ -274,6 +274,23 @@ def load_dag_module() -> Any:
         return None
 
 
+def _as_it_runs(plan: dict[str, Any]) -> dict[str, Any]:
+    """The plan with the arrows the page draws: what the worker waits for, not what the model wrote."""
+    from cloud_orchestrator.agents.worker_hub_agent.execute_plan import with_real_dependencies
+    from orchestrator_core.dag import first_to_last
+    from orchestrator_core.plan import Plan
+
+    try:
+        steps = with_real_dependencies(Plan.model_validate(plan).steps)
+    except ValueError:
+        return plan
+    graph = first_to_last(steps)
+    if not graph["order"]:
+        return plan
+    needs = {step.id: [edge["source"] for edge in graph["edges"] if edge["target"] == step.id] for step in steps}
+    return {**plan, "steps": [{**step.model_dump(), "depends_on": needs[step.id]} for step in steps]}
+
+
 def diagram_payload(state: Mapping[str, Any], history: list[dict[str, Any]]) -> dict[str, Any]:
     secrets = secrecy.collect(state)
     mermaid = str(state.get("diagram_mermaid") or "")
@@ -306,15 +323,16 @@ def diagram_payload(state: Mapping[str, Any], history: list[dict[str, Any]]) -> 
         )
         return scrub(payload, secrets)
 
+    drawn = _as_it_runs(plan) if plan else plan
     built: Any = None
     for name in ("web_payload", "graph_payload"):
         fn = getattr(module, name, None)
         if callable(fn):
             try:
-                built = fn(plan, statuses, secrets=secrets) if plan else fn(plan)
+                built = fn(drawn, statuses, secrets=secrets) if plan else fn(plan)
             except TypeError:
                 try:
-                    built = fn(plan, statuses) if plan else fn(plan)
+                    built = fn(drawn, statuses) if plan else fn(plan)
                 except Exception:
                     built = None
             except Exception:
