@@ -15,13 +15,12 @@ from .access import _CLAUSE, _NOT, member_to_use
 from .state_questions import ACCESS, asked_about
 
 # What a message talks about. "Public photos" say nothing about a computer.
-_KINDS = {
-    "files": r"buckets?|storage|folders?|files?|photos?|pictures?|pics|videos?|documents?|cubos?|dep[óo]sitos?|archivos?|fotos?|im[áa]genes|carpetas?",
-    "web": r"web\w*|sites?|pages?|apps?|apis?|docker|containers?|blog|shop|store|sitios?|p[áa]ginas?|tienda|contenedor",
-    "vm": r"vms?|computers?|machines?|servers?|bots?|games?|minecraft|discord|servidor|computadora|ordenador|m[áa]quina|juego",
-    "network": r"networks?|firewalls?|ports?|red|puertos?",
+_KIND = {
+    "files": re.compile(r"\b(?:buckets?|storage|folders?|files?|photos?|pictures?|videos?|documents?)\b", re.I),
+    "web": re.compile(r"\b(?:web\w*|sites?|pages?|apps?|docker|containers?|blog|shop)\b", re.I),
+    "vm": re.compile(r"\b(?:vms?|computers?|machines?|servers?|bots?|games?)\b", re.I),
+    "network": re.compile(r"\b(?:networks?|firewalls?|ports?)\b", re.I),
 }
-_KIND = {kind: re.compile(rf"\b(?:{words})\b", re.I) for kind, words in _KINDS.items()}
 _FITS = {
     "storage.set_public_read": {"files", "web"},
     "cloud_run.deploy_service": {"web", "files"},
@@ -30,34 +29,25 @@ _FITS = {
     "cloud_sql.set_authorized_network": {"network"},
 }
 
-_ALL = r"(?:every(?:one|body)|any(?:one|body)|the (?:whole |entire )?(?:world|internet)|the public|all people|all the world)"
-_TODOS = r"(?:todo el mundo|cualquiera|cualquier persona|todas las personas|todos(?!\s+(?:l[oa]s|mis|sus|nuestros|est[oa]s)\b))"
+_ALL = r"(?:every(?:one|body)|any(?:one|body)|the (?:whole |entire )?(?:world|internet)|the public)"
 # "Everyone in my club" is not the internet.
-_A_GROUP = r"(?!\s+(?:in|at|from|of|on|with|who|that|de|en|del|que)\s+(?!the (?:whole )?(?:world|internet|link)\b|(?:el|todo el) (?:mundo|internet)\b|internet\b|visits?\b|has the link\b|visit[ea]n?\b))"
-_USE = r"(?:see|sees|open|opens|view|visit|visits|access|reach|read|use|join|download|look|connect|play|watch|get)"
-_USAR = r"(?:ve[ar]n?|vean?|abr\w+|visit\w+|acced\w+|entr\w+|us[ae]\w*|le[ae]\w*|descarg\w+|conect\w+|jug\w+)"
+_A_GROUP = r"(?!\s+(?:in|at|from|of|on|with|who)\s+(?!the (?:whole )?(?:world|internet|link)\b|visits?\b|has the link\b))"
+_USE = r"(?:see|open|view|visit|access|reach|read|use|join|download|connect|play|watch)"
 _SAID = re.compile(
-    r"\bpublic(?:ly)?\b(?!\s+(?:librar\w+|keys?|schools?|transport\w*|health|speaking|holidays?|parks?|services?|relations|sector|office))"
-    r"|(?<!la )\bp[úu]blic[oa]s?\b(?!\s+(?:objetivo))"
-    rf"|\b(?:for|to|with|let|lets|so|that|allow|by|want|make)\s+{_ALL}\b{_A_GROUP}"
+    r"\bpublic(?:ly)?\b(?!\s+(?:librar\w+|keys?|schools?|transport\w*|health|speaking|parks?))"
+    rf"|\b(?:for|to|with|let|so|that|allow|by|want)\s+{_ALL}\b{_A_GROUP}"
     rf"|(?<!does )(?<!has )(?<!is )\b{_ALL}\b{_A_GROUP}(?:\s+on the internet)?\s+(?:to\s+|(?:can|could|should|may|must|will)\s+(?:be able to\s+)?)?{_USE}\b"
-    rf"|\b(?:para|con|a|por)\s+{_TODOS}{_A_GROUP}"
-    rf"|\b{_TODOS}{_A_GROUP}\s+(?:lo\s+|la\s+)?(?:pued[ae]n?\s+|deber?[íi]?an?\s+)?{_USAR}"
-    rf"|^\W*(?:to |for |para |a )?(?:{_ALL}|{_TODOS})(?:\s+(?:on the internet|in the world|en internet|please|por favor))?\W*$",
+    rf"|^\W*(?:to |for )?{_ALL}(?:\s+(?:on the internet|in the world|please))?\W*$",
     re.I,
 )
 _CLOSED = re.compile(
-    r"\bprivate(?!\s+(?:key|network))\b|\bprivad[oa]s?\b"
-    r"|\b(?:only|just|solo|s[óo]lo|solamente)\s+(?:for\s+|to\s+|para\s+|con\s+|by\s+)?"
-    r"(?:me|us|my|our|people|some|those|the people|friends?|family|him|her|them|yo|m[íi]|nosotros|la gente|gente|algun\w+|quien|amig\w+)\b",
+    r"\bprivate(?!\s+(?:key|network))\b"
+    r"|\b(?:only|just)\s+(?:for\s+|to\s+|by\s+)?(?:me|us|my|our|people|some|those|the people|friends?|family|him|her|them)\b",
     re.I,
 )
 _PERSON = re.compile(
-    r"(?<![\w-])(?:friends?|mom|mum|mother|dad|father|parents?|brother|sister|wife|husband|partner|girlfriend|boyfriend|son|daughter|"
-    r"cousin|boss|manager|teacher|professor|student|classmates?|colleagues?|co-?workers?|teammates?|roommate|client|"
-    r"designer|developer|someone|somebody|him|her|them|(?:in|with|let|give|only|just) (?:my|our|the) (?:family|class|team|club|group)|"
-    r"amig[oa]s?|mam[áa]|pap[áa]|madre|padre|herman[oa]s?|espos[oa]|novi[oa]|hij[oa]s?|prim[oa]s?|jef[ea]|maestr[oa]|"
-    r"profesora?|compa[ñn]er[oa]s?|alguien|(?:de|con|a|solo) (?:mi|la|el) (?:familia|clase|equipo|club|grupo))(?![\w-])"
+    r"(?<![\w-])(?:friends?|mom|dad|parents?|brother|sister|wife|husband|partner|cousin|boss|manager|teacher|student|classmates?|"
+    r"co-?workers?|teammates?|roommate|client|someone|somebody|him|her|them|(?:in|with|let|give|only|just) (?:my|our|the) (?:family|class|team|club|group))(?![\w-])"
     r"|\bgive\s+(?!it\b|me\b|the\b|a\b|an\b|public\b)\w+\s+(?:\w+\s+){0,2}access\b|\bshare\b(?:.(?!\b(?:everyone|everybody|anyone|anybody)\b))*\bwith\s+\w+",
     re.I,
 )
@@ -72,7 +62,7 @@ def _kinds_near(clause: str, said: re.Match | None) -> set[str]:
     if said is None:
         return _kinds(clause)
     parts, start = [], 0
-    for cut in [*re.finditer(r",|\s(?:and|plus|y|e|más)\s", clause), None]:
+    for cut in [*re.finditer(r",|\s(?:and|plus)\s", clause), None]:
         end = cut.start() if cut else len(clause)
         parts.append((clause[start:end], end))
         start = cut.end() if cut else end

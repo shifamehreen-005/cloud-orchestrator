@@ -45,8 +45,7 @@ def test_the_answer_is_used_and_shown(answer, host):
     chat.say(SAID, plan(SERVER, user()))
     reply = chat.say(answer, plan(SERVER, user(host=host)))
     assert "### Plan" in reply and host_in(chat) == host
-    said = "cualquier dirección" if answer.startswith("desde") else "any address"  # The reply is in the user's language.
-    assert (said if host == "%" else host) in reply
+    assert ("any address" if host == "%" else host) in reply
 
 
 def test_any_address_counts_when_the_model_forgets_it():

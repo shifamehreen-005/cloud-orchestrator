@@ -40,13 +40,6 @@ def test_sharing_with_a_person_asks_for_an_email_address(text):
     assert chat.changes == []
 
 
-@pytest.mark.parametrize("text", ["deja que mi amiga vea mi cubo club-files", "comparte mi cubo club-files con mi jefe"])
-def test_the_email_question_in_spanish(text):
-    chat = Chat()
-    assert "¿Cuál es su dirección de correo?" in chat.say(text, plan(OPEN_BUCKET))
-    assert steps_shown(chat) == []
-
-
 def test_the_address_then_gives_that_person_access_and_nobody_else():
     chat = Chat()
     chat.say("let my friend see my bucket demo-club-files", plan(OPEN_BUCKET))
@@ -73,9 +66,6 @@ def test_a_bucket_nobody_called_public_is_asked_about(text):
     "let anyone open demo-club-files",
     "i want anybody on the internet to see my photos in demo-club-files",
     "share demo-club-files with the whole world",
-    "haz público mi cubo demo-club-files",
-    "quiero que todo el mundo vea mi cubo demo-club-files",
-    "que cualquiera pueda ver mis fotos en demo-club-files",
 ])
 def test_the_users_own_words_open_a_bucket(text):
     chat = Chat()
@@ -110,26 +100,21 @@ def test_the_last_word_counts():
     "i need a computer in the cloud to run my discord bot",
     "a server for my minecraft game",
     "make a bucket for my public photos and a computer for my bot",
-    "necesito una computadora para mi bot",
 ])
 def test_a_computer_gets_no_public_address_nobody_asked_for(text):
     chat = Chat()
     reply = chat.say(text, plan(OPEN_VM))
     [vm] = steps_shown(chat)
     assert vm.params["public"] is False
-    assert "Anyone on the internet can open this" not in reply and "Cualquiera en internet puede abrir esto" not in reply
+    assert "Anyone on the internet can open this" not in reply
     # A bot needs the internet, so the one useful next thing is there.
-    assert "give it a public address" in reply or "dale una dirección pública" in reply
+    assert "give it a public address" in reply
 
 
 def test_a_public_address_that_was_asked_for():
     chat = Chat()
     chat.say("i need a computer in the cloud to run my discord bot", plan(OPEN_VM))
     chat.say("give it a public address", plan(OPEN_VM))
-    assert steps_shown(chat)[0].params["public"] is True
-    chat = Chat()
-    chat.say("necesito una computadora para mi bot", plan(OPEN_VM))
-    chat.say("dale una dirección pública", plan(OPEN_VM))
     assert steps_shown(chat)[0].params["public"] is True
 
 

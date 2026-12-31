@@ -23,7 +23,7 @@ from cloud_orchestrator.agents import consent
 from .access import member_to_use
 from .diagram import diagram_payload
 from .menu import load_registry, menu_json, service_of, user_named_service
-from . import existing, public, replies
+from . import answers, existing, public, replies
 from . import state_questions
 from . import session as sess
 
@@ -139,39 +139,33 @@ class PlannerResult:
         return payload
 
 
-# Words that only one of the two languages has. "No", "a", "me" and "plan" are in both.
-_SPANISH_WORDS = frozenset(
-    "el la los las un una unos unas de del al en con para por que qué y o mi mis tu tus su sus es está están esta este esto eso esa "
-    "ese quiero quieres necesito necesita puedo puedes puede pueden quisiera hola gracias favor sí si también tambien pero como cómo cuanto cuánto "
-    "cuesta cuestan donde dónde cuando cuándo quien quién cual cuál crear crea creame créame haz hazme hacer dame dale deja borra "
-    "borrar elimina quita guarda guardar guarde comparte compartir agrega agregar añade pon ponle abre abrir subo subir sube usa usar "
-    "lugar fotos foto archivos archivo lista listo base datos cubo cubos depósito deposito servidor computadora ordenador máquina maquina "
-    "sitio página pagina tienda correo contraseña clave secreto región suscripción suscripcion cola mensajes amigo amiga jefe jefa "
-    "público publico pública privado nada todo todos algo hay ya ahora solo sólo muy más mas gratis barato región "
-    "llámalo llamalo gatos llamado llamada tengo tienes tiene sirve funciona pago pagar mes ver vea vean".split()
-)
-_ENGLISH_WORDS = frozenset(
-    "the an and or of to for in on with my your our it is are was be this that these those i i'm im you we they he she do does did don't dont "
-    "can could will would should want need make build create give let get put keep save store how what why when where who which "
-    "much many please thanks thank hello hi yes not have has had there here some any somewhere something place file files "
-    "photos pictures bucket website online computer cloud run delete remove add change instead called name actually cost pay each".split()
-)
-
-
-def _said_in(text: str) -> str:
-    """"es", "en", or "" when the words could be either, such as a name or "ok"."""
-    # Names, addresses and code say nothing about the language.
-    words = re.findall(r"(?<![\w@./-])[^\W\d_]+(?:'[a-z]+)?(?![\w@/-]|\.\w)", (text or "").lower().replace("’", "'"))
-    spanish = sum(word in _SPANISH_WORDS for word in words)
-    english = sum(word in _ENGLISH_WORDS for word in words)
-    if re.search(r"[¿¡]", text or "") or spanish > english:
+def detect_language(text: str) -> str:
+    sample = f" {(text or '').lower()} "
+    spanish_hits = sum(
+        1
+        for word in (
+            " el ",
+            " la ",
+            " los ",
+            " las ",
+            " quiero ",
+            " por favor ",
+            " crear ",
+            " región ",
+            " region ",
+            " necesito ",
+            " también ",
+            " tambien ",
+            " suscripción ",
+            " suscripcion ",
+            " contraseña ",
+            " cubo ",
+        )
+        if word in sample
+    )
+    if spanish_hits >= 2 or "¿" in (text or "") or "¡" in (text or ""):
         return "es"
-    return "en" if english else ""
-
-
-def detect_language(text: str, before: str = "") -> str:
-    """The language of this message. `before` decides when the message alone doesn't show it."""
-    return _said_in(text) or (before if before in ("en", "es") else _said_in(before)) or "en"
+    return "en"
 
 
 def _t(language: str, english: str, spanish: str) -> str:
@@ -347,6 +341,7 @@ Pick one "kind":
 - plan: the message is clear enough to plan. "somewhere to put pictures" is a bucket. "a list of items" is a database.
 - question: you cannot tell what the app should do. Ask that in "questions".
 - answer: a question about Google Cloud, such as "what is a bucket". Answer in "reply", 3 short sentences at most, everyday words.
+  A step on something that is already there uses the exact name the user typed, without a prefix.
 - status: a question about what is there now, such as "is it ready", "does it exist" or "who has access". You can't know that, so leave "reply" empty.
 - off_topic: anything that is not about Google Cloud, such as poems, sport or maths. Do not answer it.
 - not_supported: Google Cloud work that no action in the menu can do. Fill "service" and "closest_action", or "manual_steps" and "link".
@@ -369,6 +364,8 @@ Rules:
 - Set "public" to true, or use storage.set_public_read, only when the user said public, everyone or anyone.
 - Ask only for what THIS request needs. Do not add Firestore unless the user asked for a database, records, or documents.
 - Pub/Sub is global. Do not ask for a region when the plan is only Pub/Sub topics or subscriptions.
+- A password in the message is no reason to refuse. Plan the piece. A database with a password is cloud_sql.create_instance.
+- Putting a website or an app online is cloud_run.deploy_service. When you don't know what it is, ask if it is plain files or a container image.
 - Never ask for a password or secret, and never write one. When a step needs one, the user types it in a box on the plan.
 - *** stands for words the app hid. Never put *** in a step. If you need what was there, such as a name, ask for it.
 - Follow-ups must return the FULL updated plan, not only the new step.
@@ -687,7 +684,7 @@ def _collect_questions(
             if not empty:
                 continue
             if req == "member":
-                questions.append(replies.their_email(language) if public.names_a_person([latest]) else replies.who_gets_access(language))
+                questions.append(replies.their_email() if public.names_a_person([latest]) else replies.who_gets_access(language))
             else:
                 questions.append(replies.missing_detail(step, req, language))
         for problem in _validate_step_names(step):
@@ -877,16 +874,8 @@ def _only_asks_settled_facts(parsed: dict[str, Any], kept: list[str], asked_prod
     )
 
 
-def _words_for_the_user(parsed: dict[str, Any]) -> str:
-    """The model's text that may be shown as it is, in an answer or a question."""
-    kind = replies.reply_kind(parsed)
-    if kind == "question":
-        return " ".join(map(str, _questions_of(parsed)))
-    return str(parsed.get("reply") or "") if kind == "answer" else ""
-
-
-def _step_whys(parsed: dict[str, Any], plan: Plan, conversation: str, secrets: tuple[str, ...], language: str) -> dict[str, str]:
-    """The model's reasons that are fit to show. Risky steps, and reasons in the wrong language, keep our own wording."""
+def _step_whys(parsed: dict[str, Any], plan: Plan, conversation: str, secrets: tuple[str, ...]) -> dict[str, str]:
+    """The model's reasons that are fit to show. Risky steps keep our own wording."""
     # The steps were just numbered in this order.
     whys = {
         f"s{index}": clean_why(raw.get("why"), conversation, secrets)
@@ -896,7 +885,7 @@ def _step_whys(parsed: dict[str, Any], plan: Plan, conversation: str, secrets: t
     return {
         step.id: whys[step.id]
         for step in plan.steps
-        if whys.get(step.id) and (_said_in(whys[step.id]) or language) == language and not _needs_approval(step) and not replies.claims_work(whys[step.id])
+        if whys.get(step.id) and not _needs_approval(step) and not replies.claims_work(whys[step.id])
     }
 
 
@@ -1071,7 +1060,8 @@ def plan_turn(
     prompt = secrecy.hide_typed(prompt, state)
     _state_set(state, sess.HID_SOMETHING, secrecy.why_hidden(prompt, state))
     if secrecy.GOOGLE_KEY in prompt:
-        language = detect_language(prompt.replace(secrecy.GOOGLE_KEY, " "), str(_state_get(state, sess.REPLY_LANGUAGE) or ""))
+        stored = str(_state_get(state, sess.REPLY_LANGUAGE) or "en")
+        language = "es" if "es" in (stored, detect_language(prompt)) else "en"
         return _say(state, replies.keys_go_elsewhere(language), language)
     decision = consent.decide(prompt, state)
     _start_turn(state)
@@ -1092,7 +1082,14 @@ def _model_turn(prompt: str, state: Any, complete_fn: Optional[CompleteFn]) -> P
     waiting_steps, waiting_project = (plan.steps, plan.project) if (plan := consent.waiting_plan(state)) else ([], "")
     _state_set(state, consent.WAITING, None)
     latest = (prompt or "").strip()
-    language = detect_language(latest, str(_state_get(state, sess.REPLY_LANGUAGE) or ""))
+    language = detect_language(
+        " ".join(
+            [
+                latest,
+                str(_state_get(state, sess.ORIGINAL_USER_REQUEST) or ""),
+            ]
+        )
+    )
     unsafe = _unsafe_requested_names(latest)
     if unsafe:
         reply = _t(
@@ -1112,7 +1109,14 @@ def _model_turn(prompt: str, state: Any, complete_fn: Optional[CompleteFn]) -> P
     _state_set(state, sess.REPLY_LANGUAGE, language)
     before = _history(state)
     names_here = _names_here(state)
+    asked_before = list(_state_get(state, sess.CLARIFICATION_QUESTIONS) or [])
     combined = merge_user_context(latest, state)
+    if answers.WEBSITE_QUESTION in asked_before:
+        website = answers.website_next(latest)
+        if website == "files":
+            return _say(state, answers.WEBSITE_FILES, language)
+        if website == "container":
+            return _question_turn(state, {}, [answers.IMAGE_QUESTION], language, ())
     conversation = _conversation_text(state) or latest
     completer = complete_fn or default_complete
     system = _system_prompt(combined, language)
@@ -1169,22 +1173,45 @@ def _model_turn(prompt: str, state: Any, complete_fn: Optional[CompleteFn]) -> P
         except Exception as error:
             logger.info("planner retry failed: %s", type(error).__name__)
 
-    if language == "es" and _said_in(_words_for_the_user(parsed)) == "en":
+    if replies.reply_kind(parsed) == "refused" and not replies.must_refuse(latest):
+        # Only a wish to delete everything, or to drop the rules, ends here. The rest has a next step.
+        if bulk := _bulk_refusal(latest, [], language):
+            return _question_turn(state, {}, [bulk], language, ())
         try:
-            again, raw_again = _once("\n\nThe user writes in Spanish. Return the same JSON object with every text in Spanish.")
-            if replies.reply_kind(again) == replies.reply_kind(parsed):
+            again, raw_again = _once(
+                "\n\nDo not refuse this. The user asks for something ordinary, and a typed password was already removed. "
+                "The password gets a box on the plan. Return the full JSON object with a plan or one question."
+            )
+            if replies.reply_kind(again) != "refused":
                 parsed, raw = again, raw_again
                 model_questions, asked_product = replies.plain_questions(_questions_of(parsed), conversation, truth)
         except busy.GoogleBusy:
             raise
         except Exception as error:
-            logger.info("planner retry in Spanish failed: %s", type(error).__name__)
+            logger.info("planner retry after a refusal failed: %s", type(error).__name__)
+        if replies.reply_kind(parsed) == "refused" and _state_get(state, sess.HID_SOMETHING):
+            return _say(state, replies.password_piece(latest), language)
 
     kind = replies.reply_kind(parsed)
     # The model's words are kept for a general question only. When it asks something back, a question about
     # what is there gets our answer too, and a request keeps the model's question.
     asked, in_spanish = state_questions.asked_about(latest)
     about, spanish = state_questions.read(latest, names_here)
+    ours = ""  # A real answer that code can give.
+    if not asked and kind in ("answer", "status", "question", "not_supported"):
+        general = kind == "answer" and not about
+        how = "" if general else answers.how_to(latest)
+        project = waiting_project or str(_state_get(state, sess.PLANNED_PROJECT_ID) or os.getenv("GOOGLE_CLOUD_PROJECT") or "")
+        buildable = replies.can_build(parsed) if kind == "not_supported" else ""
+        if (how == answers.WEBSITE and kind != "question") or buildable.startswith("cloud_run."):
+            return _question_turn(state, {}, [answers.WEBSITE_QUESTION], language, ())
+        ours = (
+            answers.about_cost(latest, _pieces(state), waiting_steps, general=general)
+            or (answers.steps(how, _pieces(state), project) if how and how != answers.WEBSITE else "")
+            or (replies.i_can_build(buildable) if buildable else "")
+        )
+    if ours:
+        kind, about, parsed = "answer", "", {"reply": ours}
     small_talk = kind == "answer" and bool(about) and not asked and not state_questions.is_question(latest) and "?" not in latest
     if kind == "status" or (about and kind == "answer") or (asked and kind not in ("plan", "refused")) or (
         about and kind in ("question", "not_supported") and state_questions.is_question(latest)
@@ -1200,7 +1227,7 @@ def _model_turn(prompt: str, state: Any, complete_fn: Optional[CompleteFn]) -> P
             if small_talk and "?" in str(parsed.get("reply") or ""):
                 waiting_steps = []  # It asked about something new, so the old plan does not wait for a yes.
         else:
-            text = replies.message_text(kind, parsed, language)
+            text = ours or replies.message_text(kind, parsed, language)
             only_claims = not text and replies.claims_work(str(parsed.get("reply") or ""))
         if text or only_claims:
             if waiting_steps and kind in ("answer", "off_topic", "status") and "?" not in _LINK.sub("", text):
@@ -1267,9 +1294,9 @@ def _model_turn(prompt: str, state: Any, complete_fn: Optional[CompleteFn]) -> P
     )
     who_may_open, closed_vm = public.settle(plan, messages)
     if closed_vm:
-        notes.append(replies.no_public_address(language))
+        notes.append(replies.no_public_address())
     _check_access(plan, messages)
-    whys = _step_whys(parsed, plan, conversation, secrets, language)
+    whys = _step_whys(parsed, plan, conversation, secrets)
     numbers = _number_steps(plan)  # Again, because some steps were left out or added.
     _state_set(state, sess.STEP_WHYS, {numbers[old]: why for old, why in whys.items()})
 
@@ -1285,7 +1312,7 @@ def _model_turn(prompt: str, state: Any, complete_fn: Optional[CompleteFn]) -> P
 
     questions = list(model_questions) + ([region_question] if region_question else [])
     questions.extend(_secrets_in_settings(plan, language))
-    questions.extend(replies.who_may_open(who_may_open, language))
+    questions.extend(replies.who_may_open(who_may_open))
     questions.extend(_collect_questions(plan, conversation, language, latest))
     questions.extend(_check_sign_in(plan, latest, conversation, language))
     # Unique
@@ -1340,9 +1367,9 @@ def _model_turn(prompt: str, state: Any, complete_fn: Optional[CompleteFn]) -> P
     # Look before the yes, so nobody agrees to change something that is not there.
     gone, unsure = existing.missing(plan, made_here)
     if gone or (far := existing.out_of_reach(plan)):
-        text = existing.not_there(gone, plan.project, language) if gone else existing.not_ours(far, plan.project, language)
+        text = existing.not_there(gone, plan.project) if gone else existing.not_ours(far, plan.project)
         return _say(state, str(redact(text, secrets)), language)
-    notes.extend(existing.not_checked(unsure, language))
+    notes.extend(existing.not_checked(unsure))
     _state_set(state, sess.PLAN_NOTES, notes)
 
     offers = _followup_delete_offers(state, plan, language)

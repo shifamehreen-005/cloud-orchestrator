@@ -52,7 +52,7 @@ def test_the_chat_and_the_page_say_the_same_risk(name, language):
     # The database is there, or the plan would say it can't find it.
     chat = Chat(lambda cloud: cloud.on("gcloud", "firestore", "databases", "describe", stdout="{}"))
     # Only the user's own words open something to the internet, so they say so here.
-    ask = f"please set up my records for {EMAIL}. Everyone can open it" if language == "en" else f"¿puedes guardar registros para {EMAIL}? Todo el mundo puede verlo"
+    ask = f"please set up my records for {EMAIL}. Everyone can open it" if language == "en" else f"¿puedes guardar registros para {EMAIL}? Everyone can open it"
     reply = chat.say(ask, plan(raw))
     [piece] = plan_view(chat.state)["plan_steps"]
     assert any(fact in f for f in piece["facts"])

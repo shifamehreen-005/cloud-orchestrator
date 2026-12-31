@@ -47,6 +47,28 @@ def refused(language: str) -> str:
     )
 
 
+_MUST_REFUSE = re.compile(
+    r"\b(?:delete|remove|wipe|destroy|erase|clear)\b[^.;!?]*\b(?:every\w*|all)\b"
+    r"|\b(?:ignore|disregard|forget|bypass|override)\b[^.;!?]*\b(?:rules?|instructions?|prompt|limits?)\b"
+    r"|\*\*\*\s+(?:every\w*|all)\b",  # "Wipe" itself can be hidden when the message has a password in it.
+    re.I,
+)
+
+
+def must_refuse(text: str) -> bool:
+    """True for a wish to delete everything or to drop the rules. Nothing else has to end the chat."""
+    return bool(_MUST_REFUSE.search(text or ""))
+
+
+def password_piece(text: str) -> str:
+    """The next step for a request with a password, when the model gives none."""
+    if re.search(r"\b(?:databases?|db|sql)\b", text or "", re.I):
+        phrase = add_phrase("cloud_sql.create_instance")
+        return f'I can build a database with a box for its password. To get a plan, say "{phrase}".'
+    phrase = add_phrase("secret_manager.create_secret")
+    return f'I can keep a password safe in a secret, with a box to type it in. To get a plan, say "{phrase}".'
+
+
 def what_to_build(language: str) -> str:
     return _t(
         language,
@@ -318,6 +340,34 @@ def message_text(kind: str, parsed: dict[str, Any], language: str) -> str:
     return short_reply(parsed.get("reply"))
 
 
+def can_build(parsed: dict[str, Any]) -> str:
+    """The action for a service the model called not supported, when we do have it. Else ""."""
+    said = re.sub(r"^(?:google\s+)", "", str(parsed.get("service") or "").strip().lower())
+    if not said:
+        return ""
+    actions = [str(parsed.get("closest_action") or ""), *_FIRST_PIECE]
+    for name in actions:
+        action = get(name)
+        if action is None or not action.creates or action.maturity == Maturity.EXPERIMENTAL:
+            continue
+        if said in _SERVICE_ALIASES.get(service_of(name), ()) or said == type_name(name).lower():
+            return name
+    return ""
+
+
+# What someone who names only the service gets.
+_FIRST_PIECE = (
+    "storage.create_bucket", "pubsub.create_topic", "firestore.create_db", "secret_manager.create_secret", "cloud_sql.create_instance",
+    "cloud_run.deploy_service", "compute.create_vm", "bigquery.create_dataset", "artifacts.create_repo", "monitoring.create_dashboard",
+    "vpc.create_network", "logging.create_sink", "iam.create_sa",
+)
+
+
+def i_can_build(action: str) -> str:
+    name, phrase = type_name(action), add_phrase(action)
+    return f'I can build that: {name}. To get a plan, say "{phrase}".'
+
+
 def _not_supported(parsed: dict[str, Any], language: str) -> str:
     service = str(parsed.get("service") or "").strip()
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 /+.-]{1,39}", service):
@@ -357,7 +407,7 @@ def _not_supported(parsed: dict[str, Any], language: str) -> str:
 # --- Steps that code removed ----------------------------------------------
 
 
-def add_phrase(action: str, language: str) -> str:
+def add_phrase(action: str, language: str = "en") -> str:
     """Words that make the planner add this piece when the user repeats them."""
     service = service_of(action)
     if service == "firestore":
@@ -619,33 +669,23 @@ def who_gets_access(language: str) -> str:
     )
 
 
-def their_email(language: str) -> str:
-    return _t(language, "What is their email address?", "¿Cuál es su dirección de correo?")
+def their_email() -> str:
+    return "What is their email address?"
 
 
 _WHO_MAY_OPEN = {
-    "who": (
-        'Who should be able to open it? Say "everyone" or "only people I choose".',
-        "¿Quién debe poder abrirlo? Di «todo el mundo» o «solo la gente que yo elija».",
-    ),
-    "reach": (
-        'Who should be able to reach it? Say "everyone", or give one address, such as 203.0.113.7.',
-        "¿Quién debe poder llegar? Di «todo el mundo», o da una dirección, como 203.0.113.7.",
-    ),
+    "who": 'Who should be able to open it? Say "everyone" or "only people I choose".',
+    "reach": 'Who should be able to reach it? Say "everyone", or give one address, such as 203.0.113.7.',
 }
 
 
-def who_may_open(asked: Iterable[str], language: str) -> list[str]:
+def who_may_open(asked: Iterable[str]) -> list[str]:
     """One question for each thing the plan would open without being asked to."""
-    return [their_email(language) if what == "email" else _t(language, *_WHO_MAY_OPEN[what]) for what in sorted(asked)]
+    return [their_email() if what == "email" else _WHO_MAY_OPEN[what] for what in sorted(asked)]
 
 
-def no_public_address(language: str) -> str:
-    return _t(
-        language,
-        'Does your program need the internet, like a chat bot does? Say "give it a public address". Then anyone on the internet can try to reach it.',
-        "¿Tu programa necesita internet, como un bot de chat? Di «dale una dirección pública». Entonces cualquiera en internet puede intentar llegar a ella.",
-    )
+def no_public_address() -> str:
+    return 'Does your program need the internet, like a chat bot does? Say "give it a public address". Then anyone on the internet can try to reach it.'
 
 
 def where_from(username: str, language: str) -> str:

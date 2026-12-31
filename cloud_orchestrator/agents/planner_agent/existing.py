@@ -34,17 +34,17 @@ _NEW = {
 }
 # kind: (an action with the right plain name, the words people use for it)
 _KINDS = {
-    "bucket": ("storage.create_bucket", "buckets?|cubos?|dep[óo]sitos?"),
-    "topic": ("pubsub.create_topic", "topics?|temas?|queues?|colas?"),
-    "subscription": ("pubsub.create_subscription", "subscriptions?|suscripci[óo]n"),
-    "secret": ("secret_manager.create_secret", "secrets?|secretos?"),
-    "account": ("iam.create_sa", "accounts?|cuentas?"),
-    "vm": ("compute.create_vm", "vms?|machines?|computers?|servers?|instances?|m[áa]quinas?|computadora|servidor"),
-    "sql": ("cloud_sql.create_instance", "servers?|databases?|instances?|sql|servidor|base(?: de datos)?"),
-    "web": ("cloud_run.deploy_service", "services?|sites?|websites?|apps?|servicio|sitio"),
-    "database": ("firestore.create_db", "databases?|db|base(?: de datos)?"),
-    "network": ("vpc.create_network", "networks?|red"),
-    "firewall": ("vpc.create_firewall_rule", "rules?|regla"),
+    "bucket": ("storage.create_bucket", "buckets?"),
+    "topic": ("pubsub.create_topic", "topics?|queues?"),
+    "subscription": ("pubsub.create_subscription", "subscriptions?"),
+    "secret": ("secret_manager.create_secret", "secrets?"),
+    "account": ("iam.create_sa", "accounts?"),
+    "vm": ("compute.create_vm", "vms?|machines?|computers?|servers?|instances?"),
+    "sql": ("cloud_sql.create_instance", "servers?|databases?|instances?|sql"),
+    "web": ("cloud_run.deploy_service", "services?|sites?|websites?|apps?"),
+    "database": ("firestore.create_db", "databases?|db"),
+    "network": ("vpc.create_network", "networks?"),
+    "firewall": ("vpc.create_firewall_rule", "rules?"),
     "sink": ("logging.create_sink", "exports?|sinks?"),
 }
 _KIND_OF_PARAM = {
@@ -109,7 +109,7 @@ def _is_a_name(word: str, kind: str, text: str) -> bool:
     if re.search(r"[-_.\d]", word):
         return True
     kinds = _KINDS.get(kind, ("", "thing"))[1]
-    return bool(re.search(rf"\b(?:{kinds}|called|named|llamad[oa]|nombre)\s+[\"'`]?{re.escape(word)}\b", text, re.I))
+    return bool(re.search(rf"\b(?:{kinds}|called|named)\s+[\"'`]?{re.escape(word)}\b", text, re.I))
 
 
 def exact_name(value: str, kind: str, project: str, messages: Iterable[str], built: Iterable[str]) -> str:
@@ -216,47 +216,30 @@ def missing(plan: Plan, built: Iterable[str]) -> tuple[Optional[Used], list[str]
 # --- Words ---------------------------------------------------------------------
 
 
-def _t(language: str, english: str, spanish: str) -> str:
-    return spanish if language == "es" else english
-
-
 def _link(item: Used, project: str, *, page: bool) -> str:
     """The thing's own page, or the list it would be on."""
     action = _KINDS.get(item.kind, (item.step.action,))[0]
     return console_url(action, item.name if page else "", project, {"zone": item.step.params.get("zone") or ""})
 
 
-def not_there(item: Used, project: str, language: str) -> str:
-    name, what = item.name, type_name(_KINDS[item.kind][0], language).lower()
+def not_there(item: Used, project: str) -> str:
+    name, what = item.name, type_name(_KINDS[item.kind][0]).lower()
     link = _link(item, project, page=False)
     article = "an" if what[0] in "aeiou" else "a"
-    return _t(
-        language,
-        f"I can't find {article} {what} called `{name}` in `{project}`, so there is nothing to change. "
-        f"[See the names in Google Cloud]({link}). What is its exact name?",
-        f"No encuentro `{name}` ({what}) en `{project}`, así que no hay nada que cambiar. "
-        f"[Mira los nombres en Google Cloud]({link}). ¿Cuál es su nombre exacto?",
-    )
+    return (f"I can't find {article} {what} called `{name}` in `{project}`, so there is nothing to change. "
+        f"[See the names in Google Cloud]({link}). What is its exact name?")
 
 
-def not_ours(item: Used, project: str, language: str) -> str:
+def not_ours(item: Used, project: str) -> str:
     prefix, name = naming.env_prefix(), item.name
     link = _link(item, project, page=True)
     member = str(item.step.params.get("member") or "").partition(":")[2]
     if member and item.kind == "bucket":
-        how = _t(
-            language,
-            f"open [`{name}`]({link}), choose Permissions, then Grant access. Type {member}, pick the role Storage Object Viewer, and save.",
-            f"abre [`{name}`]({link}), elige Permisos y luego Otorgar acceso. Escribe {member}, elige el rol Visualizador de objetos de Storage y guarda.",
-        )
+        how = f"open [`{name}`]({link}), choose Permissions, then Grant access. Type {member}, pick the role Storage Object Viewer, and save."
     else:
-        how = _t(language, f"open [`{name}`]({link}) in Google Cloud.", f"abre [`{name}`]({link}) en Google Cloud.")
-    return _t(
-        language,
-        f"I only change things whose names start with `{prefix}`, so I can't change `{name}`. You can do it yourself: {how}",
-        f"Solo cambio cosas cuyo nombre empieza con `{prefix}`, así que no puedo cambiar `{name}`. Puedes hacerlo tú: {how}",
-    )
+        how = f"open [`{name}`]({link}) in Google Cloud."
+    return f"I only change things whose names start with `{prefix}`, so I can't change `{name}`. You can do it yourself: {how}"
 
 
-def not_checked(names: Iterable[str], language: str) -> list[str]:
-    return [_t(language, f"I couldn't check that `{name}` is there.", f"No pude comprobar que `{name}` existe.") for name in names]
+def not_checked(names: Iterable[str]) -> list[str]:
+    return [f"I couldn't check that `{name}` is there." for name in names]

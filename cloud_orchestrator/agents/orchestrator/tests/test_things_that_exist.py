@@ -36,7 +36,6 @@ def test_round_3_the_friend_and_the_bucket(no_prefix):
     ("delete my bucket club-files", "club-files", step("storage.delete_bucket", bucket=LONG)),
     ("delete the bucket photos", "photos", step("storage.delete_bucket", bucket="demo-photos")),
     ("remove the topic orders2", "orders2", step("pubsub.delete_topic", topic="demo-orders2")),
-    ("borra el cubo fotos.club", "fotos.club", step("storage.delete_bucket", bucket="demo-fotos.club")),
     ("turn off the machine old-bot", "old-bot", step("compute.stop_vm", instance="demo-old-bot", zone="us-central1-a")),
     ("add a subscription to the topic orders2", "orders2", step("pubsub.create_subscription", subscription="sub", topic="demo-orders2")),
 ])
@@ -116,12 +115,6 @@ def test_a_machine_that_is_on_no_list():
     chat = Chat(lambda cloud: cloud.on("gcloud", "compute", "instances", "list", stdout="[]"))
     assert "I can't find a virtual machine called `demo-bot`" in chat.say(
         "delete the machine demo-bot", plan(step("compute.delete_vm", instance="demo-bot", zone="us-central1-a")))
-
-
-def test_it_says_so_in_spanish():
-    raw, _text, command, error = GONE["secret"]
-    chat = Chat(lambda cloud: cloud.on(*command, returncode=1, stderr=error))
-    assert "No encuentro" in chat.say("borra el secreto demo-login", plan(raw))
 
 
 @pytest.mark.parametrize("error", [

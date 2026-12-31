@@ -296,7 +296,9 @@ def run_turn(
 
 def _run_turn(user_text: str, state: dict[str, Any], complete_fn: Optional[CompleteFn], run_helpers: bool) -> str:
     user_text = secrecy.hide_typed(user_text, state)
-    language = detect_language(user_text, str(state.get(sess.REPLY_LANGUAGE) or ""))
+    language = detect_language(
+        " ".join([user_text, str(state.get(sess.ORIGINAL_USER_REQUEST) or "")])
+    )
     emit_phase("Planning", language=language)
     result = plan_turn(user_text, state=state, complete_fn=complete_fn)
     language = result.language or language
