@@ -21,6 +21,8 @@ REPLY_LANGUAGE = "reply_language"
 PLANNER_REPLY = "planner_reply"
 SKIPPED_ACTIONS = "skipped_actions"
 PENDING_DELETE_OFFERS = "pending_delete_offers"
+PLAN_NOTES = "plan_notes"  # Pieces that code left out, and how to add them.
+STEP_WHYS = "step_whys"  # Step id to the model's short reason, already cleaned.
 
 # Written by the worker (or a test double). Planner only reads them.
 CREATED_RESOURCES = "created_resources"
@@ -55,4 +57,6 @@ PLANNER_KEYS = (
     PLANNER_REPLY,
     SKIPPED_ACTIONS,
     PENDING_DELETE_OFFERS,
+    PLAN_NOTES,
+    STEP_WHYS,
 )

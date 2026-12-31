@@ -85,7 +85,8 @@ def test_plan_and_results_cards_are_markdown_without_secrets():
     user = "students can upload photos of found items"
     card = plan_card(plan, language="en", mermaid="flowchart TD\n    s1[\"bucket\"]", user_text=user)
     assert "### Plan" in card
-    assert "photos of found items" in card
+    assert "| Storage bucket | `dorm-photos` | Keeps photos and other files | free |" in card
+    assert "Location: us-central1 (you can change it)" in card
     assert "```mermaid" in card
     assert "DummyPass-123" not in card
     assert not looks_internal(card)
@@ -109,5 +110,7 @@ def test_progress_error_and_spanish_templates():
     assert "Planning" in line and "5/8" in line
     err = error_card("The project check did not pass.", "Turn on billing, then try again.")
     assert "Try this:" in err
-    spanish = question_card(["¿Qué región debo usar?"], "es")
+    spanish = question_card(["¿Quién usará la app?", "¿Qué quieres guardar?"], "es")
     assert "preguntas" in spanish.lower() or "Preguntas" in spanish or "Unas preguntas" in spanish
+    # One question needs no heading.
+    assert question_card(["¿Quién usará la app?"], "es") == "¿Quién usará la app?"

@@ -11,6 +11,7 @@ from typing import Any, Callable, Optional
 
 from orchestrator_core.events import emit
 from orchestrator_core.messages import (
+    check_it_card,
     conversation_blob,
     error_card,
     plan_card,
@@ -20,7 +21,7 @@ from orchestrator_core.messages import (
     sanitize_user_text,
     select_questions,
 )
-from orchestrator_core.results import redact
+from orchestrator_core.results import SECRET_KEYS, redact
 
 from cloud_orchestrator.agents.planner_agent import session as sess
 from cloud_orchestrator.agents.planner_agent.planner import detect_language, plan_turn
@@ -60,7 +61,9 @@ def _secrets_from_state(state: Any) -> tuple[str, ...]:
             params = (step or {}).get("params") or {}
             for key, value in params.items():
                 lowered = str(key).lower()
-                if any(token in lowered for token in ("password", "secret", "token", "api_key")):
+                if lowered.endswith(("_id", "_name")):
+                    continue  # secret_id is the secret's name, which the user should see.
+                if lowered in SECRET_KEYS or any(token in lowered for token in ("password", "secret", "token", "api_key")):
                     if isinstance(value, str) and value:
                         found.append(value)
     # Values the user typed after a password label.
@@ -118,12 +121,18 @@ def emit_error(message: str) -> None:
     emit("error", "orchestrator", message)
 
 
+def _really_ran(summary: Any) -> bool:
+    return isinstance(summary, dict) and summary.get("executed") is True and not summary.get("dry_run")
+
+
 def reply_from_state(state: Any, latest: str = "") -> str:
     """Build the one user-visible Markdown reply from session state."""
     language = _language(state, latest)
     secrets = _secrets_from_state(state)
     user_text = _user_text(state, latest)
     conversation = conversation_blob(state) or latest
+    notes = [str(note) for note in _get(state, sess.PLAN_NOTES) or []]
+    whys = _get(state, sess.STEP_WHYS) or {}
 
     if _get(state, sess.NEEDS_CLARIFICATION):
         questions = list(_get(state, sess.CLARIFICATION_QUESTIONS) or [])
@@ -142,7 +151,8 @@ def reply_from_state(state: Any, latest: str = "") -> str:
             )
         chosen = select_questions(questions, conversation)
         emit_question(chosen, language)
-        return sanitize_user_text(question_card(chosen, language, conversation), secrets)
+        text = "\n\n".join([question_card(chosen, language, conversation), *notes])
+        return sanitize_user_text(text, secrets)
 
     plan = _get(state, sess.PLANNED_PLAN) or _get(state, sess.CURRENT_PLAN)
     if (not isinstance(plan, dict) or not plan.get("steps")) and _get(state, sess.PLANNED_TOOL_CALLS):
@@ -215,8 +225,9 @@ def reply_from_state(state: Any, latest: str = "") -> str:
             language=language,
             user_text=user_text,
             success=success,
+            whys=whys,
         )
-        text = f"{progress}\n\n{card}"
+        text = "\n\n".join([progress, card, *notes])
         emit_summary("results ready" if success else "run finished with problems", success=success)
         if not success:
             failed = [
@@ -233,6 +244,9 @@ def reply_from_state(state: Any, latest: str = "") -> str:
                     else "Dime cómo quieres corregir ese paso y pide intentarlo de nuevo.",
                     language,
                 )
+        elif _really_ran(worker_summary):
+            check = check_it_card(worker_results, plan, language)
+            text = "\n\n".join(part for part in (text, check) if part)
         return sanitize_user_text(text, secrets)
 
     if create and not worker_results:
@@ -259,6 +273,8 @@ def reply_from_state(state: Any, latest: str = "") -> str:
         user_text=user_text,
         create_resources=False,
         offers=offers,
+        whys=whys,
+        notes=notes,
     )
     progress = progress_lines(
         language=language,

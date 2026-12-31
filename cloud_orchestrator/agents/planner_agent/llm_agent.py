@@ -10,12 +10,14 @@ if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
 from google.adk.agents import Agent
+from google.adk.models.llm_response import LlmResponse
 from google.genai import types
 
 from cloud_orchestrator.models import resolve_model
 from orchestrator_core.devlog import attach
 
 from . import session as sess
+from .replies import MESSAGE_KINDS
 from .tools.planner_tool import build_tool_plan, visualize_tool_plan
 
 _INSTRUCTION = """You plan Google Cloud work and draw a diagram. You do not create resources.
@@ -48,16 +50,23 @@ Do not claim resources already exist unless the session says they were created.
 """
 
 
-def require_planning(callback_context, llm_request) -> None:
+def require_planning(callback_context, llm_request):
     """Make the model call build_tool_plan before it may reply to a new message."""
     if callback_context.state.get(sess.PLAN_TURN_ID) == callback_context.invocation_id:
-        return
+        result = callback_context.state.get(sess.PLAN_TURN_RESULT) or {}
+        if result.get("kind") in MESSAGE_KINDS:
+            # Our reply is final. A second model call could still write the poem.
+            return LlmResponse(
+                content=types.Content(role="model", parts=[types.Part(text=str(result.get("reply") or ""))])
+            )
+        return None
     llm_request.config.tool_config = types.ToolConfig(
         function_calling_config=types.FunctionCallingConfig(
             mode=types.FunctionCallingConfigMode.ANY,
             allowed_function_names=["build_tool_plan"],
         )
     )
+    return None
 
 
 def make_planner_agent() -> Agent:

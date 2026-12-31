@@ -231,8 +231,8 @@ def test_dorm_request_end_to_end_offline(monkeypatch):
         assert first.needs_clarification
         assert first.plan is None
         asked = " ".join(first.questions).lower() + " " + first.reply.lower()
-        assert "region" in asked
-        assert "prefix" in asked
+        assert "region" not in asked
+        assert "prefix" not in asked
         assert "password" in asked
         assert runner.commands == []
 

@@ -205,8 +205,8 @@ def test_dorm_flow_questions_then_yes_creates_eight(monkeypatch):
         first, second, state = _run(go())
     _assert_user_voice(first)
     _assert_user_voice(second)
-    assert "region" in first.lower()
-    assert "prefix" in first.lower()
+    assert "region" not in first.lower()
+    assert "prefix" not in first.lower()
     assert "password" in first.lower()
     assert "### Results" in second
     assert f"{PREFIX}-photos" in second
