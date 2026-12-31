@@ -12,7 +12,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
-from orchestrator_core import runner, validate
+from orchestrator_core import google_errors, runner, validate
 from orchestrator_core.registry import Cost, Maturity, RunContext, action
 from orchestrator_core.results import ActionResult, Status
 from orchestrator_core.services._existing import compare, different, parsed
@@ -22,15 +22,6 @@ _APIS = ("storage.googleapis.com",)
 _OBJECT_NAME_MAX_BYTES = 1024
 _BUCKET_MAX_LEN = 63
 _CONFLICT_MARKERS = ("HTTPError 409", " 409:", "Error 409", "Conflict")
-_NOT_FOUND_MARKERS = (
-    "HTTPError 404",
-    " 404:",
-    "Error 404",
-    "not found",
-    "Not Found",
-    "matched no objects",
-    "matched no URLs",
-)
 
 
 class CreateBucket(BaseModel):
@@ -81,7 +72,7 @@ def _is_conflict(result: runner.RunResult) -> bool:
 
 
 def _is_not_found(result: runner.RunResult) -> bool:
-    return (not result.ok) and _has_marker(_stderr(result), _NOT_FOUND_MARKERS)
+    return google_errors.not_found(result)
 
 
 def _check_project(ctx: RunContext) -> str:

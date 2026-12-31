@@ -562,7 +562,7 @@ def test_delete_subscription_already_absent():
             "subscriptions",
             "delete",
             returncode=1,
-            stderr="ERROR: Resource not found (resource=LostItems-sub).",
+            stderr="ERROR: (gcloud.pubsub.subscriptions.delete) NOT_FOUND: Resource not found (resource=LostItems-sub).",
         )
         result = pubsub.delete_subscription(
             pubsub.DeleteSubscription(subscription=SUB), _ctx()

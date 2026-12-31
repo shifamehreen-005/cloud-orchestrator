@@ -15,7 +15,7 @@ from typing import Any, Optional
 
 from pydantic import BaseModel, Field
 
-from orchestrator_core import runner, validate
+from orchestrator_core import google_errors, runner, validate
 from orchestrator_core.registry import Cost, Maturity, RunContext, action
 from orchestrator_core.results import ActionResult, Status
 from orchestrator_core.services._existing import compare, different
@@ -687,7 +687,7 @@ def delete_dashboard(p: DeleteDashboard, ctx: RunContext) -> ActionResult:
             "monitoring.delete_dashboard", Status.DELETED, dashboard_id
         )
     stderr = deleted.stderr
-    if "NOT_FOUND" in stderr or "was not found" in stderr.lower():
+    if google_errors.not_found(deleted):
         return ActionResult(
             "monitoring.delete_dashboard",
             Status.OK,
@@ -716,6 +716,6 @@ def delete_alert(p: DeleteAlert, ctx: RunContext) -> ActionResult:
     deleted = runner.run_gcloud(["monitoring", "policies", "delete", p.policy, f"--project={project}", "--quiet"])
     if deleted.ok:
         return ActionResult(action_name, Status.DELETED, p.policy)
-    if "NOT_FOUND" in deleted.stderr or "was not found" in deleted.stderr.lower():
+    if google_errors.not_found(deleted):
         return ActionResult(action_name, Status.DELETED, p.policy, "alert already absent")
     return _failed(action_name, p.policy, deleted.stderr)

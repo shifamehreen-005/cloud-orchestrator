@@ -10,14 +10,13 @@ from typing import Any
 
 from pydantic import BaseModel, SecretStr
 
-from orchestrator_core import runner, validate
+from orchestrator_core import google_errors, runner, validate
 from orchestrator_core.registry import Cost, Maturity, RunContext, action
 from orchestrator_core.results import ActionResult, Status
 
 _API = ("secretmanager.googleapis.com",)
 _MAX_SECRET_BYTES = 65536
 _VERSION_RE = re.compile(r"^(latest|[1-9][0-9]{0,18})$")
-_NOT_FOUND_MARKERS = ("NOT_FOUND", "not found", "was not found", "HTTPError 404", "[404]")
 _ALREADY_EXISTS_MARKERS = ("ALREADY_EXISTS", "already exists", "HTTPError 409", "[409]")
 
 _NOT_SAVED = (
@@ -72,7 +71,7 @@ def _contains_marker(text: str, markers: tuple[str, ...]) -> bool:
 
 
 def _is_not_found(result: runner.RunResult) -> bool:
-    return _contains_marker(f"{result.stderr}\n{result.stdout}", _NOT_FOUND_MARKERS)
+    return google_errors.not_found(result)
 
 
 def _is_already_exists(result: runner.RunResult) -> bool:

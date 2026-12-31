@@ -373,7 +373,7 @@ def test_delete_dataset_recursive_flag():
 
 def test_delete_dataset_already_absent_is_deleted():
     with fake_runner() as fr:
-        fr.on("bq", returncode=1, stderr="Not found: Dataset demo-proj1:analytics")
+        fr.on("bq", returncode=1, stderr="BigQuery error in show operation: Not found: Dataset demo-proj1:analytics")
         result = delete_dataset(DeleteDataset(dataset=DATASET), CTX)
     assert result.status == Status.DELETED
     assert len(fr.commands) == 1

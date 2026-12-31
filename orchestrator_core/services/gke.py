@@ -17,7 +17,7 @@ from typing import Any, Iterator, Optional
 import yaml
 from pydantic import BaseModel, Field
 
-from orchestrator_core import runner, validate
+from orchestrator_core import google_errors, runner, validate
 from orchestrator_core.registry import Cost, Maturity, RunContext, action
 from orchestrator_core.results import ActionResult, Status
 from orchestrator_core.services._existing import compare, different, parsed
@@ -130,13 +130,7 @@ def _already_exists(text: str) -> bool:
 
 
 def _not_found(text: str) -> bool:
-    lowered = (text or "").lower()
-    return (
-        "not found" in lowered
-        or "not_found" in lowered
-        or "was not found" in lowered
-        or "(notfound)" in lowered.replace(" ", "")
-    )
+    return google_errors.not_found(text)
 
 
 def _release_missing(text: str) -> bool:

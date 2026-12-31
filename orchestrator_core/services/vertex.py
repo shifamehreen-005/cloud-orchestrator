@@ -14,7 +14,7 @@ from typing import Any, Callable, Optional
 
 from pydantic import BaseModel, Field
 
-from orchestrator_core import runner, validate
+from orchestrator_core import google_errors, runner, validate
 from orchestrator_core.registry import Cost, Maturity, RunContext, action
 from orchestrator_core.results import ActionResult, Status, refused
 from orchestrator_core.services._existing import Check, compare, different
@@ -140,8 +140,7 @@ def _already_exists(text: str) -> bool:
 
 
 def _not_found(text: str) -> bool:
-    lowered = (text or "").lower()
-    return "not found" in lowered or "not_found" in lowered or "was not found" in lowered
+    return google_errors.not_found(text)
 
 
 def _check_project(ctx: RunContext) -> str:

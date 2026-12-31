@@ -12,7 +12,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel
 
-from orchestrator_core import runner, validate
+from orchestrator_core import google_errors, runner, validate
 from orchestrator_core.registry import Cost, Maturity, RunContext, action
 from orchestrator_core.results import ActionResult, Status
 from orchestrator_core.services._existing import compare, different
@@ -207,8 +207,7 @@ def _already_exists_text(result: runner.RunResult) -> bool:
 
 
 def _not_found_text(text: str) -> bool:
-    blob = (text or "").lower()
-    return any(token in blob for token in ("not found", "not_found", "error 404", "was not found"))
+    return google_errors.not_found(text or "")
 
 
 def _sink_details(info: dict[str, Any] | None, extra: dict[str, Any] | None = None) -> dict[str, Any]:

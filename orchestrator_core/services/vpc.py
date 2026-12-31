@@ -12,7 +12,7 @@ from typing import Any, Callable
 
 from pydantic import BaseModel, Field
 
-from orchestrator_core import runner, validate
+from orchestrator_core import google_errors, runner, validate
 from orchestrator_core.registry import Cost, Maturity, RunContext, action
 from orchestrator_core.results import ActionResult, Status
 from orchestrator_core.services._existing import Check, compare, last, parsed
@@ -530,8 +530,7 @@ def _delete_one(action_name: str, resource: str, args: list[str], ctx: RunContex
     deleted = runner.run_gcloud([*args, *_write_flags(ctx)])
     if deleted.ok:
         return ActionResult(action_name, Status.DELETED, resource)
-    text = (deleted.stderr or "").lower()
-    if "not_found" in text or "was not found" in text:
+    if google_errors.not_found(deleted):
         return ActionResult(action_name, Status.DELETED, resource, "already absent")
     return _fail(action_name, resource, _clip(deleted.stderr) or "gcloud delete failed")
 

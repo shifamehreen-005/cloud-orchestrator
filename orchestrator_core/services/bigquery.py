@@ -9,7 +9,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
-from orchestrator_core import runner, validate
+from orchestrator_core import google_errors, runner, validate
 from orchestrator_core.registry import Cost, Maturity, RunContext, action
 from orchestrator_core.results import ActionResult, Status
 from orchestrator_core.services._existing import compare, parsed
@@ -86,7 +86,7 @@ def _already_exists(result: runner.RunResult) -> bool:
 
 
 def _not_found(result: runner.RunResult) -> bool:
-    return "not found" in _text(result).lower()
+    return google_errors.not_found(result)
 
 
 def _project(ctx: RunContext) -> str:

@@ -10,7 +10,7 @@ from typing import Any, Callable, Optional
 
 from pydantic import BaseModel, Field, SecretStr
 
-from orchestrator_core import runner, secret_box, validate
+from orchestrator_core import google_errors, runner, secret_box, validate
 from orchestrator_core.registry import Cost, Maturity, RunContext, action
 from orchestrator_core.results import ActionResult, Status, redact, refused
 from orchestrator_core.services._existing import Check, compare, different, parsed
@@ -32,14 +32,6 @@ _DB_VERSION = re.compile(r"^(MYSQL|POSTGRES|SQLSERVER)_[A-Z0-9_]+$")
 _DB_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,62}")
 _USER_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,62}")
 _GCS_URI = re.compile(r"gs://([^/]+)/(.+)")
-_NOT_FOUND = (
-    "does not exist",
-    "not found",
-    "NOT_FOUND",
-    "HTTPError 404",
-    "was not found",
-    "no instance found",
-)
 _ALREADY = ("already exists", "ALREADY_EXISTS", "HTTPError 409")
 
 # Tests replace this with a fake. None means build the real Admin API client.
@@ -206,8 +198,7 @@ def _read(args: list[str], timeout: float = 600):
 
 
 def _not_found(stderr: str) -> bool:
-    text = stderr or ""
-    return any(token.lower() in text.lower() for token in _NOT_FOUND)
+    return google_errors.not_found(stderr or "")
 
 
 def _already(stderr: str) -> bool:

@@ -8,7 +8,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
-from orchestrator_core import runner, validate
+from orchestrator_core import google_errors, runner, validate
 from orchestrator_core.registry import Cost, Maturity, RunContext, action
 from orchestrator_core.results import ActionResult, Status
 from orchestrator_core.services._existing import different
@@ -29,8 +29,6 @@ _IMAGE_RE = re.compile(
 
 # Env var names Cloud Run accepts, minus reserved PORT / X_GOOGLE_ keys.
 _ENV_KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,127}$")
-
-_NOT_FOUND_MARKERS = ("could not be found", "NOT_FOUND", "Cannot find service")
 
 _RUN_API = ("run.googleapis.com",)
 
@@ -121,8 +119,7 @@ def _approved_public(ctx: RunContext) -> bool:
 
 
 def _not_found(stderr: str, stdout: str = "") -> bool:
-    blob = f"{stderr}\n{stdout}"
-    return any(marker in blob for marker in _NOT_FOUND_MARKERS)
+    return google_errors.not_found(f"{stderr}\n{stdout}")
 
 
 def _describe(service: str, region: str, project: str):

@@ -13,7 +13,7 @@ from typing import Any, Optional
 
 from pydantic import BaseModel, Field
 
-from orchestrator_core import runner, validate
+from orchestrator_core import google_errors, runner, validate
 from orchestrator_core.registry import Cost, Maturity, RunContext, action
 from orchestrator_core.results import ActionResult, Status
 from orchestrator_core.validate import ValidationError
@@ -128,8 +128,7 @@ def _already_exists(text: str) -> bool:
 
 
 def _not_found(text: str) -> bool:
-    lowered = text.lower()
-    return "not found" in lowered or "not_found" in lowered or "was not found" in lowered
+    return google_errors.not_found(text)
 
 
 def _region(raw: str, ctx: RunContext) -> str:
@@ -512,7 +511,8 @@ def cancel_job(p: CancelJob, ctx: RunContext) -> ActionResult:
             {"job_id": job_id},
         )
     err = _err(cancelled)
-    if _not_found(err) or "already" in err.lower():
+    now = _parse_json(runner.run_gcloud(_describe_job_cmd(project, region, job_id)).stdout)
+    if _not_found(err) or (isinstance(now, dict) and _is_terminal(_job_state(now))):
         return ActionResult(
             action_name,
             Status.OK,

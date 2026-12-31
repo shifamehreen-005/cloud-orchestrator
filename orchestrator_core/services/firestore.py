@@ -8,7 +8,7 @@ from typing import Any, Callable, Optional
 
 from pydantic import BaseModel, Field
 
-from orchestrator_core import runner, secrecy, validate
+from orchestrator_core import google_errors, runner, secrecy, validate
 from orchestrator_core.registry import Cost, Maturity, RunContext, action
 from orchestrator_core.results import ActionResult, Status, redact
 from orchestrator_core.services._existing import compare
@@ -80,8 +80,7 @@ def _err_text(result: runner.RunResult) -> str:
 
 
 def _is_not_found(text: str) -> bool:
-    upper = text.upper()
-    return "NOT_FOUND" in upper or "NOT FOUND" in upper or "DOES NOT EXIST" in upper or "404" in text
+    return google_errors.not_found(text)
 
 
 def _is_already_exists(text: str) -> bool:

@@ -10,7 +10,7 @@ import re
 
 from pydantic import BaseModel
 
-from orchestrator_core import runner, validate
+from orchestrator_core import google_errors, runner, validate
 from orchestrator_core.registry import Cost, Maturity, RunContext, action
 from orchestrator_core.results import ActionResult, Status
 from orchestrator_core.services._existing import compare, parsed
@@ -53,8 +53,7 @@ def _err_text(result: runner.RunResult) -> str:
 
 
 def _is_not_found(result: runner.RunResult) -> bool:
-    blob = f"{result.stderr}\n{result.stdout}".lower()
-    return "not_found" in blob or "not found" in blob
+    return google_errors.not_found(result)
 
 
 def _is_already_exists(result: runner.RunResult) -> bool:
