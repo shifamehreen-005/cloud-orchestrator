@@ -31,31 +31,29 @@ def plan_view(state: Any) -> dict[str, Any]:
     plan = waiting or (None if state.get(sess.NEEDS_CLARIFICATION) else consent.session_plan(state))
     if plan is None:
         return no_plan()
-    language = str(state.get(sess.REPLY_LANGUAGE) or "en")
-    whys = (state[consent.WAITING]["whys"] if waiting else state.get(sess.STEP_WHYS)) or {}
     people = plan_facts.people_to_name(plan.steps, plan.project)
     steps = []
     for step in plan.steps:
         found = get(step.action)
         name = resource_from_step(step.model_dump())
-        note = step_note(step.action, language)
+        note = step_note(step.action)
         shortest = secret_box.MIN_LENGTH.get(step.action)
-        why = purpose(step.action, language, whys.get(step.id, ""))
+        why = purpose(step.action)
         steps.append(
             {
                 "id": step.id,
-                "label": type_name(step.action, language),
+                "label": type_name(step.action),
                 "name": "" if name == step.action else name,
                 "why": f"{why}. {note}" if note else why,
                 "cost": costs.tier(step.action),
-                "cost_text": costs.cost_text(step.action, language),
+                "cost_text": costs.cost_text(step.action),
                 "destructive": bool(found and found.destructive),
                 "removes": costs.removes(step.action),
-                "facts": plan_facts.facts(step.action, step.params, language, name),
-                "approval": consent.approval_text(step, language),
-                "grant": {"who": people[step.id], "text": plan_facts.grant_text(step, language)} if step.id in people else None,
+                "facts": plan_facts.facts(step.action, step.params, name),
+                "approval": consent.approval_text(step),
+                "grant": {"who": people[step.id], "text": plan_facts.grant_text(step)} if step.id in people else None,
                 "secrets": [
-                    {"field": field, "label": plan_facts.secret_label(field, language), **({"min_length": shortest} if shortest else {})}
+                    {"field": field, "label": plan_facts.secret_label(field), **({"min_length": shortest} if shortest else {})}
                     for field in secret_fields(step.action)
                 ],
             }
@@ -64,13 +62,13 @@ def plan_view(state: Any) -> dict[str, Any]:
     status = str(state.get(sess.GUARD_STATUS) or "").upper()
     if waiting is None and status not in {"PASS", "WARN"}:
         message = str(state.get(sess.GUARD_MESSAGE) or "")
-        reason, then = blocked_words(status, message, plan.project, language)
+        reason, then = blocked_words(status, message, plan.project)
         blocked = {"code": blocked_code(status, message), "reason": reason, "next": then}
     return {
         "plan_steps": steps,
-        "cost_line": costs.cost_line(plan.steps, language),
-        "warnings": warning_words(waiting_reasons(state), language) if waiting else [],
-        "agree_text": consent.agree_text(plan.steps, language, plan.project) if waiting else "",
+        "cost_line": costs.cost_line(plan.steps),
+        "warnings": warning_words(waiting_reasons(state)) if waiting else [],
+        "agree_text": consent.agree_text(plan.steps, plan.project) if waiting else "",
         "plan_id": state[consent.WAITING]["id"] if waiting else "",
         "plan_hash": state[consent.WAITING]["hash"] if waiting else "",
         "blocked": blocked,

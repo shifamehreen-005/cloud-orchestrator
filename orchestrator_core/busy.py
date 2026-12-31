@@ -20,9 +20,7 @@ def is_busy(text: object) -> bool:
     return bool(_BUSY.search(str(text or "")))
 
 
-def busy_line(language: str = "en") -> str:
-    if language == "es":
-        return "Google está ocupado. Inténtalo de nuevo en un minuto."
+def busy_line() -> str:
     return "Google is busy. Try again in a minute."
 
 

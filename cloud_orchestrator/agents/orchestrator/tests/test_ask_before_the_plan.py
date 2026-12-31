@@ -11,7 +11,6 @@ from cloud_orchestrator.agents.orchestrator.tests.test_consent import VM, Chat, 
 from cloud_orchestrator.agents.planner_agent import session as sess
 
 ASK = "Where will the database user `demo-app` sign in from?"
-ASK_ES = "¿Desde dónde entrará el usuario `demo-app`?"
 SERVER = step("cloud_sql.create_instance", instance="demo-sql", database_version="MYSQL_8_0")
 SAID = "a mysql database with a user. the password is DummyPass-123"
 
@@ -33,12 +32,8 @@ def test_a_mysql_user_is_asked_where_they_sign_in_from(made_up):
     assert not plan_view(chat.state)["agree_text"]
 
 
-def test_the_question_in_spanish():
-    assert ASK_ES in Chat().say("¿puedes crear una base mysql? la contraseña es DummyPass-123", plan(SERVER, user()))
-
-
 @pytest.mark.parametrize(
-    "answer,host", [("from any address", "%"), ("desde cualquier lugar", "%"), ("only 203.0.113.7", "203.0.113.7")]
+    "answer,host", [("from any address", "%"), ("only 203.0.113.7", "203.0.113.7")]
 )
 def test_the_answer_is_used_and_shown(answer, host):
     chat = Chat()
@@ -71,29 +66,18 @@ def test_a_server_we_do_not_know_is_checked_before_the_user_is_made():
 def test_any_address_is_said_in_words():
     params = {"instance": "demo-sql", "username": "demo-app", "host": "%"}
     assert "This user can sign in from any address that can reach the server." in plan_facts.facts("cloud_sql.create_user", params)
-    assert "Este usuario puede entrar desde cualquier dirección que llegue al servidor." in plan_facts.facts(
-        "cloud_sql.create_user", params, "es"
-    )
 
 
-NO_ADDRESS = {
-    "en": "It has no public address, so it can't download packages from the internet without extra setup (Cloud NAT).",
-    "es": "No tiene dirección pública, así que no puede descargar paquetes de internet sin una configuración extra (Cloud NAT).",
-}
-NEEDS_ADDRESS = {
-    "en": "The server needs a public address for this. Turn it on first, on its Connections page in the Google Cloud console.",
-    "es": "Para esto el servidor necesita una dirección pública. Actívala antes, en su página Conexiones de la consola de Google Cloud.",
-}
+NO_ADDRESS = "It has no public address, so it can't download packages from the internet without extra setup (Cloud NAT)."
+NEEDS_ADDRESS = "The server needs a public address for this. Turn it on first, on its Connections page in the Google Cloud console."
 
 
-@pytest.mark.parametrize("language", ["en", "es"])
-def test_a_plan_says_what_the_server_can_not_do(language):
-    ask = "a small server please" if language == "en" else "¿puedes crear un servidor?"
+def test_a_plan_says_what_the_server_can_not_do():
     allow = step("cloud_sql.set_authorized_network", instance="demo-sql", network="203.0.113.7")
     for raw, said in ((VM, NO_ADDRESS), (allow, NEEDS_ADDRESS)):
         chat = Chat()
-        assert said[language] in chat.say(ask, plan(raw))
-        assert said[language] in plan_view(chat.state)["plan_steps"][0]["facts"]
+        assert said in chat.say("a small server please", plan(raw))
+        assert said in plan_view(chat.state)["plan_steps"][0]["facts"]
 
 
 def test_a_public_server_does_not_say_it_has_no_address():

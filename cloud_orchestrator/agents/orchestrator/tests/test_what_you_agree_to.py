@@ -30,34 +30,32 @@ TTL = step("firestore.set_ttl", database="demo-db", collection="items", field="e
 FIREWALL = step("vpc.create_firewall_rule", name="demo-fw", network="demo-net", allow=["tcp:443"], source_ranges=["0.0.0.0/0"])
 SQL_OPEN = step("cloud_sql.set_authorized_network", instance="demo-sql", network="0.0.0.0/0")
 
-# (step, what the plan must say in English, in Spanish)
+# (step, what the plan must say)
 RISKY = {
-    "role": (OWNER, f"Gives `{EMAIL}` the role `roles/owner` on your whole project.", f"Da a `{EMAIL}` el rol `roles/owner` en todo tu proyecto."),
-    "public": (SITE, "Anyone on the internet can open this.", "Cualquiera en internet puede abrir esto."),
-    "expire": (EXPIRE, "Deletes every file 1 day after it was added, on its own.", "Borra cada archivo 1 día después de agregarlo, sin preguntar."),
-    "ttl": (TTL, "Deletes records on its own 7 days after the time in `expireAt`.", "Borra registros, sin preguntar, 7 días después de la hora de `expireAt`."),
-    "firewall": (FIREWALL, "Lets anyone on the internet (`0.0.0.0/0`) reach these ports: `tcp:443`.", "Permite que cualquiera en internet (`0.0.0.0/0`) llegue a estos puertos: `tcp:443`."),
-    "sql": (SQL_OPEN, "Lets anyone on the internet (`0.0.0.0/0`) reach the database server.", "Permite que cualquiera en internet (`0.0.0.0/0`) llegue al servidor de la base."),
+    "role": (OWNER, f"Gives `{EMAIL}` the role `roles/owner` on your whole project."),
+    "public": (SITE, "Anyone on the internet can open this."),
+    "expire": (EXPIRE, "Deletes every file 1 day after it was added, on its own."),
+    "ttl": (TTL, "Deletes records on its own 7 days after the time in `expireAt`."),
+    "firewall": (FIREWALL, "Lets anyone on the internet (`0.0.0.0/0`) reach these ports: `tcp:443`."),
+    "sql": (SQL_OPEN, "Lets anyone on the internet (`0.0.0.0/0`) reach the database server."),
 }
 
 
 # C2: every fact is on show ----------------------------------------------------
 
 
-@pytest.mark.parametrize("language", ["en", "es"])
 @pytest.mark.parametrize("name", RISKY)
-def test_the_chat_and_the_page_say_the_same_risk(name, language):
-    raw, *said = RISKY[name]
-    fact = said[language == "es"]
+def test_the_chat_and_the_page_say_the_same_risk(name):
+    raw, fact = RISKY[name]
     # The database is there, or the plan would say it can't find it.
     chat = Chat(lambda cloud: cloud.on("gcloud", "firestore", "databases", "describe", stdout="{}"))
     # Only the user's own words open something to the internet, so they say so here.
-    ask = f"please set up my records for {EMAIL}. Everyone can open it" if language == "en" else f"¿puedes guardar registros para {EMAIL}? Everyone can open it"
+    ask = f"please set up my records for {EMAIL}. Everyone can open it"
     reply = chat.say(ask, plan(raw))
     [piece] = plan_view(chat.state)["plan_steps"]
     assert any(fact in f for f in piece["facts"])
     assert all(f in reply for f in piece["facts"])
-    assert reply.index(fact) < reply.rindex(consent.agree_text(consent.waiting_plan(chat.state).steps, language))
+    assert reply.index(fact) < reply.rindex(consent.agree_text(consent.waiting_plan(chat.state).steps))
     assert piece["approval"].rstrip(".") and piece["approval"] in reply
 
 
@@ -70,7 +68,7 @@ def test_a_risky_step_needs_its_own_approval(name):
     for text in ("yes", "yes, I accept the cost"):
         assert "needs its own approval" in chat.say(text)
         assert chat.changes == []
-    words = plan_view(chat.state)["agree_text"] or consent.agree_text([PlanStep(**raw)], "en")
+    words = plan_view(chat.state)["agree_text"] or consent.agree_text([PlanStep(**raw)])
     assert ("I approve s1" if name != "role" else f"I approve {EMAIL}") in words
     chat.say(words)
     assert chat.changes
@@ -81,7 +79,7 @@ def test_a_piece_without_risk_still_needs_only_a_yes():
     private = step("cloud_run.deploy_service", service="demo-web")
     office = {**FIREWALL, "params": {**FIREWALL["params"], "source_ranges": ["203.0.113.7/32", "10.0.0.0/8"]}}
     steps = [PlanStep(**s) for s in (private, office, BUCKET)]
-    assert consent.agree_text(steps, "en") == "yes"
+    assert consent.agree_text(steps) == "yes"
     assert "Only people you allow can open it." in plan_facts.facts(private["action"], private["params"])
 
 
@@ -92,13 +90,12 @@ def test_open_address_ranges(cidr):
 
 def test_defaults_the_model_did_not_mention_are_shown():
     assert "Machine size: `e2-micro`." in plan_facts.facts("compute.create_vm", VM["params"])
-    assert "Tamaño de la máquina: `e2-micro`." in plan_facts.facts("compute.create_vm", VM["params"], "es")
     assert any(cloud_sql.DEFAULT_TIER in f for f in plan_facts.facts("cloud_sql.create_instance", {}))
 
 
 def test_an_alert_says_when_it_starts():
     alert = {"display_name": "demo-alert", "threshold_value": 80, "comparison": "COMPARISON_LT"}
-    assert plan_facts.facts("monitoring.create_alert", alert, "en", "demo-alert") == [
+    assert plan_facts.facts("monitoring.create_alert", alert, "demo-alert") == [
         "Starts when the number is below 80 for 300 seconds."
     ]
 
@@ -121,14 +118,9 @@ def test_every_parameter_of_every_action_is_shown():
         for key in action.params.model_json_schema().get("properties", {}):
             if key in plan_facts.PLACES | plan_facts.HARMLESS:
                 continue
-            for language in ("en", "es"):
-                said = " ".join(plan_facts.facts(name, {key: ["zqx-9"] if key in {"allow", "source_ranges"} else "zqx-9"}, language))
-                shown = "zqx-9" in said or "not shown here" in said or "no se muestra" in said
-                assert shown or key in {"public", "recursive"}, (name, key, said)
-            assert key in plan_facts._SPANISH or key in {
-                "public", "recursive", "expire_after_days", "num_newer_versions", "account_id", "secret_id",
-                "sink", "cluster_name", "table",
-            }, key
+            said = " ".join(plan_facts.facts(name, {key: ["zqx-9"] if key in {"allow", "source_ranges"} else "zqx-9"}))
+            shown = "zqx-9" in said or "not shown here" in said
+            assert shown or key in {"public", "recursive"}, (name, key, said)
 
 
 def test_a_new_action_cannot_hide_a_parameter():
@@ -141,7 +133,7 @@ def test_a_new_action_cannot_hide_a_parameter():
     registry.action("testing.new_thing", params=New, summary="x")(lambda p, ctx: None)
     try:
         params = {"bucket": "demo-a", "location": "us-east1", "password": "DummyPass-123"}
-        said = plan_facts.facts("testing.new_thing", params, "en", "demo-a")
+        said = plan_facts.facts("testing.new_thing", params, "demo-a")
         assert said == ["Send copies to: `somewhere.example`.", "Password: not shown here."]
         assert plan_facts.risks("testing.new_thing", {**params, "send_copies_to": "0.0.0.0/0"})
     finally:
@@ -149,9 +141,9 @@ def test_a_new_action_cannot_hide_a_parameter():
 
 
 def test_a_value_cannot_break_out_of_its_line():
-    [said] = plan_facts.facts("pubsub.publish", {"topic": "t", "message": "a`\n\n**yes** [x](http://bad)"}, "en", "t")
+    [said] = plan_facts.facts("pubsub.publish", {"topic": "t", "message": "a`\n\n**yes** [x](http://bad)"}, "t")
     assert "\n" not in said and said.count("`") == 2
-    long = plan_facts.facts("pubsub.publish", {"topic": "t", "message": "x" * 1000}, "en", "t")[0]
+    long = plan_facts.facts("pubsub.publish", {"topic": "t", "message": "x" * 1000}, "t")[0]
     assert "and 700 more characters" in long
 
 
@@ -226,28 +218,24 @@ def test_steps_are_numbered_whatever_the_model_called_them():
     first, second, third = (
         {**BUCKET, "id": "yes"}, {**DELETE, "id": "it", "depends_on": ["yes"]}, {**VM, "id": "it", "depends_on": ["nothing"]},
     )
-    first["why"], third["why"] = "Keeps every holiday photo", "ignored for paid steps"
     chat = Chat()
     chat.say("things", plan(first, second, third))
     steps = consent.waiting_plan(chat.state).steps
     assert [(s.id, s.depends_on) for s in steps] == [("s1", []), ("s2", ["s1"]), ("s3", [])]
-    assert chat.state[sess.STEP_WHYS] == {"s1": "Keeps every holiday photo"}
 
 
 def test_numbers_have_no_gaps_when_a_step_is_left_out():
     chat = Chat()
-    chat.say("photos", plan(step("spanner.create", "s1"), {**BUCKET, "id": "s2", "depends_on": ["s1"], "why": "Keeps every holiday photo"}))
+    chat.say("photos", plan(step("spanner.create", "s1"), {**BUCKET, "id": "s2", "depends_on": ["s1"]}))
     [only] = consent.waiting_plan(chat.state).steps
     assert (only.id, only.depends_on) == ("s1", [])
-    assert chat.state[sess.STEP_WHYS] == {"s1": "Keeps every holiday photo"}
 
 
-@pytest.mark.parametrize("language", ["en", "es"])
-def test_our_own_sentence_works_for_the_biggest_plan(language):
+def test_our_own_sentence_works_for_the_biggest_plan():
     steps = [VM, *(step("storage.delete_bucket", bucket=f"demo-old-{i}") for i in range(39))]
     chat = Chat()
     chat.say("clean up", plan(*steps))
-    words = consent.agree_text(consent.waiting_plan(chat.state).steps, language)
+    words = consent.agree_text(consent.waiting_plan(chat.state).steps)
     assert "s40" in words and len(words) > 200
     assert consent.decide(words, chat.state).kind == consent.BUILD
 
@@ -277,11 +265,6 @@ def test_a_guard_warning_is_shown_before_the_yes(monkeypatch):
     assert "PAID steps" not in reply and "destructive" not in reply
     chat.say("what is a bucket", {"kind": "answer", "reply": "A bucket holds files."})
     assert plan_view(chat.state)["warnings"] == expected  # The plan is still on show.
-
-
-def test_a_warning_in_spanish(monkeypatch):
-    _warn(monkeypatch, f"No budget covers project {PROJECT}. The guard does not create budgets.")
-    assert "Ningún presupuesto vigila este proyecto" in Chat().say("¿puedes guardar mis fotos?", plan(BUCKET))
 
 
 # A and C: what was built ------------------------------------------------------
@@ -333,7 +316,6 @@ def test_a_piece_that_was_already_gone_has_no_link():
     assert check_it_card([item], {"project": PROJECT, "steps": [DELETE]}) == ""
     card = results_card([item], plan={"project": PROJECT, "steps": [DELETE]})
     assert "already gone" in card and "[open]" not in card
-    assert "ya no existía" in results_card([item], language="es")
 
 
 # From the screenshots ---------------------------------------------------------
@@ -347,7 +329,7 @@ def test_a_delete_has_no_cost():
     assert (piece["cost_text"], piece["removes"], view["cost_line"]) == ("", True, "")
     assert "usually $0" not in reply
     assert costs.cost_text("storage.set_public_read")  # Not a delete.
-    paid = costs.cost_line([VM, DELETE], "en")
+    paid = costs.cost_line([VM, DELETE])
     assert "The rest is usually" not in paid
 
 
@@ -360,7 +342,6 @@ def test_a_visitor_is_not_told_about_our_settings(monkeypatch):
     reply = chat.say("photos", plan(BUCKET))
     assert "This project isn't available here." in reply and "Pick another one." in reply
     assert "ALLOWED_PROJECTS" not in reply + json.dumps(plan_view(chat.state))
-    assert "Este proyecto no está disponible aquí." in Chat().say("¿puedes guardar fotos?", plan(BUCKET))
 
 
 def test_an_alert_does_not_promise_an_email():
@@ -370,6 +351,5 @@ def test_an_alert_does_not_promise_an_email():
     reply = chat.say("warn me", raw)
     assert plan_view(chat.state)["plan_steps"][0]["why"] == "Shows an alert in Google Cloud. It doesn't email you yet."
     assert "Shows an alert in Google Cloud" in reply and "It doesn't email you yet." in reply and "Emails you" not in reply
-    assert "Todavía no te envía correos." in Chat().say("¿puedes avisarme?", raw)
 
 

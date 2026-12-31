@@ -49,47 +49,32 @@ class Result:
         return {"removed": "gone", "gone": "gone", "checked": "gone", "by_hand": "by_hand"}.get(self.outcome, "failed")
 
 
-def _t(language: str, english: str, spanish: str) -> str:
-    return spanish if language == "es" else english
-
-
-def _words(key: str, language: str) -> str:
-    return _t(language, *{
-        "removed": ("Removed.", "Quitado."),
-        "gone": ("It was already gone.", "Ya no estaba."),
-        "over": ("It has finished, so nothing is running.", "Ya terminó, así que no queda nada en marcha."),
-        "asked": ("Asked Google to remove it. It isn't finished yet, so check again in a few minutes.",
-                  "Le pedí a Google que lo quite. Aún no termina, así que revisa en unos minutos."),
-        "unsure": ("I couldn't check this one, so I left it alone. Look at it in Google Cloud.",
-                   "No pude revisar esta pieza, así que no la toqué. Mírala en Google Cloud."),
-        "not_yet": ("I can't see it, but Google may still be making it, so I kept it on the list. Look in Google Cloud again in a few minutes.",
-                    "No la veo, pero puede que Google aún la esté creando, así que la dejé en la lista. Mira en Google Cloud otra vez en unos minutos."),
-        "no_mark": ("My mark is not on this one, so I can't tell if I made it, and I left it alone. Look at it in Google Cloud.",
-                    "Esta no tiene mi marca, así que no sé si la hice yo y no la toqué. Mírala en Google Cloud."),
-        "checked": ("You checked it, so it's off the list.", "Tú lo revisaste, así que la quité de la lista."),
-        "still_there": ("I can still see it in Google Cloud, so it stays on the list.", "Todavía la veo en Google Cloud, así que sigue en la lista."),
-        "no_word": ("I know I made this one, so it stays on the list until Google says it is gone. Press Remove everything to check.",
-                    "Sé que esta la hice yo, así que sigue en la lista hasta que Google diga que ya no está. Usa la limpieza para revisar."),
-        "maybe_costs": ("If it was made, it can cost money until you delete it.", "Si se creó, puede costar dinero hasta que la borres."),
-        "not_proven": ("Check this one yourself. I can't prove that I made it, so I left it alone.",
-                       "Revisa esta pieza tú. No puedo probar que la hice yo, así que no la toqué."),
-        "shared": ("It also runs a model I didn't put there, so I left it alone. Look at it in Google Cloud.",
-                   "También ejecuta un modelo que yo no puse, así que no lo toqué. Míralo en Google Cloud."),
-        "partly": ("Partly set up. It's in your cloud all the same.", "Quedó a medias. Aun así está en tu nube."),
-        "not_sure": ("Not sure it was made. Check Google Cloud.", "No sé si se creó. Revisa Google Cloud."),
-        "other": ("This is not the one I made, so I left it alone.", "Esta no es la que yo hice, así que no la toqué."),
-        "project": ("This project is not on the allowed list, so I left it alone.",
-                    "Este proyecto no está en la lista permitida, así que no la toqué."),
-        "practice": ("Practice mode is on, so nothing was removed.", "El modo de práctica está activo, así que no se quitó nada."),
-        "by_hand": ("Check this one yourself. I can't remove it, so delete it in Google Cloud.",
-                    "Revisa esta pieza tú. No puedo quitarla, así que bórrala en Google Cloud."),
-        "costs": ("It can cost money until you delete it.", "Puede costar dinero hasta que la borres."),
-        "files": ("It still has files I didn't put there, so I left it. Delete it in Google Cloud if you don't need them.",
-                  "Todavía tiene archivos que yo no puse, así que no la toqué. Bórrala en Google Cloud si no los necesitas."),
-        "in_use": ("Something else still uses it, so Google kept it. Delete that first, in Google Cloud.",
-                   "Otra cosa todavía la usa, así que Google la dejó. Borra eso primero en Google Cloud."),
-        "crash": ("I couldn't remove this one. Look at it in Google Cloud.", "No pude quitar esta pieza. Mírala en Google Cloud."),
-    }[key])
+def _words(key: str) -> str:
+    return {
+        "removed": "Removed.",
+        "gone": "It was already gone.",
+        "over": "It has finished, so nothing is running.",
+        "asked": "Asked Google to remove it. It isn't finished yet, so check again in a few minutes.",
+        "unsure": "I couldn't check this one, so I left it alone. Look at it in Google Cloud.",
+        "not_yet": "I can't see it, but Google may still be making it, so I kept it on the list. Look in Google Cloud again in a few minutes.",
+        "no_mark": "My mark is not on this one, so I can't tell if I made it, and I left it alone. Look at it in Google Cloud.",
+        "checked": "You checked it, so it's off the list.",
+        "still_there": "I can still see it in Google Cloud, so it stays on the list.",
+        "no_word": "I know I made this one, so it stays on the list until Google says it is gone. Press Remove everything to check.",
+        "maybe_costs": "If it was made, it can cost money until you delete it.",
+        "not_proven": "Check this one yourself. I can't prove that I made it, so I left it alone.",
+        "shared": "It also runs a model I didn't put there, so I left it alone. Look at it in Google Cloud.",
+        "partly": "Partly set up. It's in your cloud all the same.",
+        "not_sure": "Not sure it was made. Check Google Cloud.",
+        "other": "This is not the one I made, so I left it alone.",
+        "project": "This project is not on the allowed list, so I left it alone.",
+        "practice": "Practice mode is on, so nothing was removed.",
+        "by_hand": "Check this one yourself. I can't remove it, so delete it in Google Cloud.",
+        "costs": "It can cost money until you delete it.",
+        "files": "It still has files I didn't put there, so I left it. Delete it in Google Cloud if you don't need them.",
+        "in_use": "Something else still uses it, so Google kept it. Delete that first, in Google Cloud.",
+        "crash": "I couldn't remove this one. Look at it in Google Cloud.",
+    }[key]
 
 
 def _by_place(items: Iterable[Piece]) -> dict[str, Piece]:
@@ -118,14 +103,14 @@ def _why_by_hand(piece: Piece) -> str:
     return "not_proven" if pieces.KINDS.get(piece.action, pieces.Kind()).delete else "by_hand"
 
 
-def _warning(piece: Piece, language: str) -> str:
+def _warning(piece: Piece) -> str:
     """The red line for a piece that is not removed."""
     if piece.cost in ("free", "low"):
         return ""
-    return _words("maybe_costs" if piece.may_appear else "costs", language)
+    return _words("maybe_costs" if piece.may_appear else "costs")
 
 
-def standing(book: Ledger, language: str = "en") -> list[dict[str, Any]]:
+def standing(book: Ledger) -> list[dict[str, Any]]:
     """The pieces this session made that are still there, for the page. One nobody is sure of is on it too."""
     items = book.pieces
     held = _by_place(items)
@@ -134,18 +119,18 @@ def standing(book: Ledger, language: str = "en") -> list[dict[str, Any]]:
         holder, can = _holder(piece, held), _can_remove(piece, held)
         notes = []
         if piece.left:
-            notes.append(_words("partly" if piece.left == "partly" else "not_sure", language))
+            notes.append(_words("partly" if piece.left == "partly" else "not_sure"))
         if holder and can:
-            notes = [*(notes if piece.unsure else []), _t(language, f"Goes away with {holder.name}.", f"Se va junto con {holder.name}.")]
+            notes = [*(notes if piece.unsure else []), f"Goes away with {holder.name}."]
         elif not can:
-            notes.append(_words(_why_by_hand(piece), language))
+            notes.append(_words(_why_by_hand(piece)))
         rows.append({
-            "id": piece.id, "action": piece.action, "label": type_name(piece.action, language), "name": piece.name,
+            "id": piece.id, "action": piece.action, "label": type_name(piece.action), "name": piece.name,
             "cost": piece.cost, "console_url": console_url(piece.action, piece.name, piece.project, piece.region),
             "can_remove": can, "note": " ".join(notes), "left": "unsure" if piece.unsure else piece.left,
             "can_say_gone": piece.unsure,
             # Nothing here will remove it, or it may not be there yet, so this one is said in red.
-            "warning": _warning(piece, language) if not can or piece.may_appear else "",
+            "warning": _warning(piece) if not can or piece.may_appear else "",
         })
     return rows
 
@@ -203,21 +188,21 @@ class _OnlyThisOne(runner.Watcher):
         return [*args, self.flag] if {"delete", "rm"} & set(args[:4]) else args
 
 
-def _why_not(piece: Piece, message: str, language: str) -> str:
+def _why_not(piece: Piece, message: str) -> str:
     if _IN_USE.search(message):
-        return _words("files" if piece.action == "storage.create_bucket" else "in_use", language)
+        return _words("files" if piece.action == "storage.create_bucket" else "in_use")
     first = next((line.strip() for line in str(redact(message)).splitlines() if line.strip()), "")[:200]
-    said = _t(language, "Google said no", "Google dijo que no")
-    return f"{said}: {first}" if first else _words("crash", language)
+    said = "Google said no"
+    return f"{said}: {first}" if first else _words("crash")
 
 
-def _remove(piece: Piece, language: str, mine: Iterable[str] = ()) -> Result:
+def _remove(piece: Piece, mine: Iterable[str] = ()) -> Result:
     """`mine` holds the ids of what we put in this piece ourselves."""
     seen = ""
 
     def result(outcome: str, words: str = "") -> Result:
-        red = _warning(piece, language) if outcome != "gone" and seen in ("no_mark", "not_yet") else ""
-        return Result(piece, outcome, _words(words or outcome, language), red, seen == "ours")
+        red = _warning(piece) if outcome != "gone" and seen in ("no_mark", "not_yet") else ""
+        return Result(piece, outcome, _words(words or outcome), red, seen == "ours")
 
     allowed = {item.strip() for item in os.environ.get("ALLOWED_PROJECTS", "").split(",") if item.strip()}
     if allowed and piece.project not in allowed:
@@ -246,7 +231,7 @@ def _remove(piece: Piece, language: str, mine: Iterable[str] = ()) -> Result:
         with runner.watching(_OnlyThisOne(f"{flag}={only}") if flag else None):
             done = action.handler(params, RunContext(piece.project, piece.region, approved=frozenset({name})))
         if not done.ok:
-            return Result(piece, "failed", _why_not(piece, done.message, language), seen=True)
+            return Result(piece, "failed", _why_not(piece, done.message), seen=True)
         after = look(replace(piece, seen=True))
     except Exception as error:  # noqa: BLE001 - the other pieces still get their turn
         logger.warning("%s broke off: %s", name, type(error).__name__)
@@ -255,7 +240,7 @@ def _remove(piece: Piece, language: str, mine: Iterable[str] = ()) -> Result:
     return result("removed") if after in ("gone", "over", "other") else result("asked")
 
 
-def clean_up(book: Ledger, ids: Iterable[str], language: str = "en") -> list[Result]:
+def clean_up(book: Ledger, ids: Iterable[str]) -> list[Result]:
     """Removes these pieces, newest first. What is gone comes off the list, the rest stays on it."""
     discover()
     wanted, items = set(ids), book.pieces
@@ -265,7 +250,7 @@ def clean_up(book: Ledger, ids: Iterable[str], language: str = "en") -> list[Res
     # What goes away with a piece we remove is reported too.
     doing = [p for p in reversed(items) if p.id in wanted or ((holder := _holder(p, held)) and holder.id in wanted)]
     if os.environ.get("DRY_RUN", "").strip().lower() in {"1", "true", "yes", "on"}:
-        return [Result(piece, "left", _words("practice", language)) for piece in doing]
+        return [Result(piece, "left", _words("practice")) for piece in doing]
 
     done: dict[str, Result] = {}
 
@@ -278,10 +263,10 @@ def clean_up(book: Ledger, ids: Iterable[str], language: str = "en") -> list[Res
 
     def alone(piece: Piece) -> Result:
         if not _provable(piece):
-            return _by_hand(piece, language)
-        emit("info", "worker", _t(language, f"Removing {piece.name}", f"Quitando {piece.name}"))
+            return _by_hand(piece)
+        emit("info", "worker", f"Removing {piece.name}")
         mine = {p.where.get("deployed_model", "") for p in items if parent_place(p) == place(piece)}
-        return _remove(piece, language, mine)
+        return _remove(piece, mine)
 
     later = []
     for piece in doing:
@@ -299,7 +284,7 @@ def clean_up(book: Ledger, ids: Iterable[str], language: str = "en") -> list[Res
     return [done[piece.id] for piece in doing]
 
 
-def _by_hand(piece: Piece, language: str) -> Result:
+def _by_hand(piece: Piece) -> Result:
     """Never deleted here. It comes off the list once Google says it is gone, or finished."""
     try:
         seen = look(piece)
@@ -307,12 +292,12 @@ def _by_hand(piece: Piece, language: str) -> Result:
         logger.warning("could not check %s: %s", piece.action, type(error).__name__)
         seen = "unsure"
     if seen in ("gone", "over"):
-        return Result(piece, "gone", _words(seen, language))
+        return Result(piece, "gone", _words(seen))
     words = "not_yet" if seen == "not_yet" else _why_by_hand(piece)
-    return Result(piece, "by_hand", _words(words, language), _warning(piece, language), seen == "not_proven")
+    return Result(piece, "by_hand", _words(words), _warning(piece), seen == "not_proven")
 
 
-def say_gone(book: Ledger, piece_id: str, language: str = "en") -> list[Result]:
+def say_gone(book: Ledger, piece_id: str) -> list[Result]:
     """The user looked in Google Cloud and says a piece nobody was sure of is not there. Nothing is deleted.
     We look once more, and while Google still shows it, it stays."""
     items = book.pieces
@@ -320,7 +305,7 @@ def say_gone(book: Ledger, piece_id: str, language: str = "en") -> list[Result]:
     if piece is None:
         raise NotOnTheList
     if not piece.unsure:
-        return [Result(piece, "left", _words("no_word", language), _warning(piece, language))]
+        return [Result(piece, "left", _words("no_word"), _warning(piece))]
     try:
         now = look(piece)
     except Exception as error:  # noqa: BLE001 - then the user's own look is all there is
@@ -328,7 +313,7 @@ def say_gone(book: Ledger, piece_id: str, language: str = "en") -> list[Result]:
         now = "unsure"
     if now in ("ours", "not_proven", "no_mark"):
         book.add(replace(piece, seen=True))
-        return [Result(piece, "left", _words("still_there", language), _warning(replace(piece, seen=True), language), True)]
+        return [Result(piece, "left", _words("still_there"), _warning(replace(piece, seen=True)), True)]
     inside = [p for p in items if p is not piece and parent_place(p) == place(piece)]
     book.drop([p.id for p in (piece, *inside)])
-    return [Result(p, "checked", _words("checked", language)) for p in (piece, *inside)]
+    return [Result(p, "checked", _words("checked")) for p in (piece, *inside)]

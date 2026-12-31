@@ -7,7 +7,7 @@ import sys
 import pytest
 
 from cloud_orchestrator.agents.guard_agent.tools.check import check_plan
-from orchestrator_core import ledger, runner, terminal
+from orchestrator_core import ledger, runner
 from orchestrator_core.registry import RunContext, get
 from orchestrator_core.testing import fake_runner
 from scripts import cleanup
@@ -173,7 +173,6 @@ def test_clean_up_by_prefix_is_no_error_only_because_alerts_cannot_be_listed(cap
 
 
 def test_clean_up_says_it_before_the_question(monkeypatch, capsys):
-    monkeypatch.setattr(terminal, "own_language", lambda: "en")
     ledger.saved().add(ledger.Piece("1", "pubsub.create_topic", "demo-found", "demo-project", "us-central1", {"topic": "demo-found"}, "free", 1.0, 2.0, proof={"mark": "a"}))
     monkeypatch.setattr(runner, "tool", lambda name: runner.Tool(name, "", "", 1))
     with fake_runner() as fr:

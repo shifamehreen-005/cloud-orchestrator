@@ -70,7 +70,6 @@ def _plan(**extra: Any) -> dict[str, Any]:
         "questions": [],
         "approved": [],
         "reply": "Plan ready.",
-        "language": "en",
     }
     payload.update(extra)
     return payload
@@ -336,28 +335,6 @@ def test_change_of_mind(monkeypatch):
     assert actions == ["pubsub.create_topic"]
 
 
-def test_spanish_conversation(monkeypatch):
-    topic = {"id": "s1", "action": "pubsub.create_topic", "params": {"topic": "hola"}, "depends_on": []}
-    _prepare(
-        monkeypatch,
-        [
-            _plan(name_prefix="", region="", create_resources=True, steps=[topic], reply="Listo.", language="es"),
-        ],
-    )
-
-    async def go():
-        chat = AdkSession()
-        await chat.start()
-        return await chat.send("Quiero crear un tema de Pub/Sub llamado hola en el proyecto, por favor.")
-
-    with fake_runner(strict=False) as cloud:
-        _happy_cloud(cloud)
-        reply = _run(go())
-    _assert_user_voice(reply)
-    assert "hola" in reply
-    assert "Resultados" in reply or "Progreso" in reply or "hola" in reply
-
-
 def test_vm_approval_declined_and_approved(monkeypatch):
     vm = {"id": "s2", "action": "compute.create_vm", "params": {"instance": "demo-vm", "zone": "us-central1-a"}, "depends_on": []}
     _prepare(
@@ -432,7 +409,6 @@ def test_a_planner_that_sets_the_build_flag_itself_builds_nothing(monkeypatch):
                     "plan_hash": Plan.model_validate(plan).plan_hash(),
                     "approved": ["s2"],
                     "needs_clarification": False,
-                    "reply_language": "en",
                 },
             )
 

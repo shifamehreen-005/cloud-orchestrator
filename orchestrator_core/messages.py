@@ -48,16 +48,12 @@ _AGENT_NAME_RE = re.compile(
 _JSONISH_RE = re.compile(r"(\{\s*\"|\[\s*\{|\"needs_clarification\"|\"tool_calls\")")
 
 _QUESTION_TOPICS: tuple[tuple[str, tuple[str, ...]], ...] = (
-    ("region", ("region", "región", "location", "zona", "zone")),
-    ("prefix", ("prefix", "prefijo", "name prefix")),
-    ("password", ("password", "secret", "contraseña", "secreto")),
-    ("project", ("project", "proyecto")),
-    ("approval", ("approv", "aprueb", "autoriz")),
+    ("region", ("region", "location", "zone")),
+    ("prefix", ("prefix")),
+    ("password", ("password", "secret")),
+    ("project", ("project",)),
+    ("approval", ("approv",)),
 )
-
-def _t(language: str, english: str, spanish: str) -> str:
-    return spanish if language == "es" else english
-
 
 def _project_q(project: str) -> str:
     project = (project or "").strip()
@@ -124,9 +120,7 @@ def console_url(
                 f"&t={_seg(table)}&page=table"
             )
         if dataset:
-            return (
-                f"{CONSOLE}/bigquery?p={quote(project, safe='')}&d={_seg(dataset)}&page=dataset"
-            )
+            return f"{CONSOLE}/bigquery?p={quote(project, safe='')}&d={_seg(dataset)}&page=dataset"
         return f"{CONSOLE}/bigquery{q}"
     if service == "compute":
         instance = str(params.get("instance") or name)
@@ -145,9 +139,7 @@ def console_url(
         service_name = str(params.get("service") or name)
         run_region = location or "us-central1"
         if service_name:
-            return (
-                f"{CONSOLE}/run/detail/{_seg(run_region)}/{_seg(service_name)}/metrics{q}"
-            )
+            return f"{CONSOLE}/run/detail/{_seg(run_region)}/{_seg(service_name)}/metrics{q}"
         return f"{CONSOLE}/run/services{q}"
     if service in {"artifacts", "artifactregistry", "cloudbuild"}:
         repo = str(params.get("repository") or name)
@@ -183,20 +175,18 @@ def console_url(
     return f"{CONSOLE}/home/dashboard{q}"
 
 
-def status_label(status: str, language: str = "en") -> str:
-    mapping = {
-        "created": ("created", "creado"),
-        "exists_owned": ("already yours", "ya es tuyo"),
-        "updated": ("updated", "actualizado"),
-        "deleted": ("deleted", "eliminado"),
-        "ok": ("ok", "ok"),
-        "failed": ("failed", "falló"),
-        "not_supported": ("not supported", "no compatible"),
-        "needs_approval": ("needs approval", "necesita aprobación"),
-        "planned": ("planned", "planificado"),
-    }
-    pair = mapping.get(str(status or "").lower(), (str(status or "unknown"), str(status or "desconocido")))
-    return pair[1] if language == "es" else pair[0]
+def status_label(status: str) -> str:
+    return {
+        "created": "created",
+        "exists_owned": "already yours",
+        "updated": "updated",
+        "deleted": "deleted",
+        "ok": "ok",
+        "failed": "failed",
+        "not_supported": "not supported",
+        "needs_approval": "needs approval",
+        "planned": "planned",
+    }.get(str(status or "").lower(), str(status or "unknown"))
 
 
 def conversation_blob(state: Any) -> str:
@@ -228,7 +218,7 @@ def _already_answered(topic: str, conversation: str) -> bool:
     if topic == "region":
         return bool(re.search(r"\b[a-z]+-[a-z0-9]+[0-9]\b", lowered))
     if topic == "prefix":
-        return bool(re.search(r"\b(prefix|prefijo)\b", lowered))
+        return bool(re.search(r"\bprefix\b", lowered))
     if topic == "password":
         return redact(text) != text
     if topic == "project":
@@ -249,7 +239,7 @@ def select_questions(
         if not question or question in seen:
             continue
         topic = _topic_of(question)
-        corrects = re.search(r"\bnot valid\b|\bno es válid|\bno longer have\b|\bya no tengo\b", question)
+        corrects = re.search(r"\bnot valid\b|\bno longer have\b", question)
         if topic and topic != "approval" and not corrects and _already_answered(topic, conversation):
             continue
         seen.add(question)
@@ -261,28 +251,17 @@ def select_questions(
 
 def question_card(
     questions: Sequence[str],
-    language: str = "en",
     conversation: str = "",
 ) -> str:
     chosen = select_questions(questions, conversation)
     if not chosen:
-        chosen = [
-            _t(
-                language,
-                "What else should I know before I plan this?",
-                "¿Qué más debo saber antes de planificar esto?",
-            )
-        ]
+        chosen = ["What else should I know before I plan this?"]
     if len(chosen) == 1:
         return chosen[0]
     lines = [
-        _t(language, "### A few questions", "### Unas preguntas"),
+        "### A few questions",
         "",
-        _t(
-            language,
-            "Please answer these in one reply:",
-            "Responde esto en un solo mensaje:",
-        ),
+        "Please answer these in one reply:",
         "",
     ]
     for index, question in enumerate(chosen, start=1):
@@ -338,127 +317,72 @@ def resource_from_step(step: Mapping[str, Any]) -> str:
     return str(step.get("action") or "")
 
 
-def location_line(region: str, language: str = "en") -> str:
-    return _t(
-        language,
-        f"Location: {region} (you can change it)",
-        f"Ubicación: {region} (puedes cambiarla)",
-    )
+def location_line(region: str) -> str:
+    return f"Location: {region} (you can change it)"
 
 
 def plan_card(
     plan: Mapping[str, Any] | None,
     *,
-    language: str = "en",
-    mermaid: str = "",
-    user_text: str = "",
     agree: str = "",
     offers: Sequence[str] | None = None,
-    whys: Mapping[str, str] | None = None,
     notes: Sequence[str] | None = None,
     warnings: Sequence[str] | None = None,
 ) -> str:
     plan = plan or {}
-    whys = whys or {}
     project = str(plan.get("project") or "")
     region = str(plan.get("region") or "")
     steps = _step_rows(plan)
     lines = [
-        _t(language, "### Plan", "### Plan"),
+        "### Plan",
         "",
-        _t(
-            language,
-            f"Project: `{project}`",
-            f"Proyecto: `{project}`",
-        ),
+        f"Project: `{project}`",
     ]
     if region:
-        lines += ["", location_line(region, language)]
+        lines += ["", location_line(region)]
     lines += [
         "",
-        _t(
-            language,
-            "| Piece | Name | What it is for | Cost |",
-            "| Pieza | Nombre | Para qué sirve | Costo |",
-        ),
+        "| Piece | Name | What it is for | Cost |",
         "| --- | --- | --- | --- |",
     ]
     details = []
     for step in steps:
         action = str(step.get("action") or "")
         resource = resource_from_step(step)
-        said = facts(action, step.get("params"), language, resource)
+        said = facts(action, step.get("params"), resource)
         if said:
-            details.append(f"- {step.get('id')}, {type_name(action, language)}: {' '.join(said)}")
-        what = purpose(action, language, whys.get(str(step.get("id") or ""), ""))
-        label = resource or type_name(action, language)
-        lines.append(f"| {type_name(action, language)} | `{label}` | {what} | {_cost_cell(action, language)} |")
+            details.append(f"- {step.get('id')}, {type_name(action)}: {' '.join(said)}")
+        label = resource or type_name(action)
+        lines.append(f"| {type_name(action)} | `{label}` | {purpose(action)} | {_cost_cell(action)} |")
     lines.append("")
     if details:
-        lines += [_t(language, "**Check these details**", "**Revisa estos detalles**"), "", *details, ""]
+        lines += ["**Check these details**", "", *details, ""]
     for warning in warnings or []:
-        lines += [_t(language, "**Warning:** ", "**Aviso:** ") + str(warning), ""]
-    for note in [cost_line(steps, language), message_note([s.get("action") for s in steps], language), *(notes or [])]:
+        lines += ["**Warning:** " + str(warning), ""]
+    for note in [cost_line(steps), message_note([s.get("action") for s in steps]), *(notes or [])]:
         if not note:
             continue
         lines += [str(note), ""]
-    if mermaid:
-        lines.append("```mermaid")
-        lines.append(mermaid.strip())
-        lines.append("```")
-        lines.append("")
     for offer in offers or []:
         lines.append(str(offer))
     if offers:
         lines.append("")
-    status = _t(
-        language,
-        "This is a plan only. Nothing has been created yet.",
-        "Esto es solo un plan. Todavía no se ha creado nada.",
-    )
+    status = "This is a plan only. Nothing has been created yet."
     lines.append(f"{status} {agree}".strip())
     return "\n".join(lines)
 
 
-def _cost_cell(action: str, language: str) -> str:
-    return "–" if removes(action) else tier_label(tier(action), language)
+def _cost_cell(action: str) -> str:
+    return "–" if removes(action) else tier_label(tier(action))
 
 
-def progress_lines(
-    *,
-    language: str = "en",
-    planning: str = "done",
-    checking: str = "pending",
-    building: str = "pending",
-    built: int = 0,
-    total: int = 0,
-) -> str:
-    def mark(state: str) -> str:
-        if state == "done":
-            return "✓"
-        if state == "running":
-            return "…"
-        if state == "skipped":
-            return "–"
-        return ""
-
-    build_label = _t(language, "Building", "Construyendo")
-    if building == "running" and total:
-        build_label = _t(
-            language,
-            f"Building ({built}/{total})",
-            f"Construyendo ({built}/{total})",
-        )
-    elif building == "done":
-        build_label = _t(language, "Done", "Listo")
-    elif building == "not_saved":
-        build_label = password_not_saved(language)
-    parts = [
-        f"{_t(language, 'Planning', 'Planificando')} {mark(planning)}".strip(),
-        f"{_t(language, 'Checking', 'Revisando')} {mark(checking)}".strip(),
-        f"{build_label} {mark(building)}".strip(),
-    ]
-    return _t(language, "Progress: ", "Progreso: ") + " → ".join(parts)
+def progress_line(building: str, built: int = 0, total: int = 0) -> str:
+    """How a build went. `building` is running, not_saved or done. A plan that waits for a yes has no such line."""
+    last = {
+        "running": f"Building ({built}/{total}) …" if total else "Building …",
+        "not_saved": password_not_saved(),
+    }.get(building, "Done ✓")
+    return f"Progress: Planning ✓ → Checking ✓ → {last}"
 
 
 _ON_A_BUCKET = {"storage.create_bucket", "storage.set_lifecycle_rule", "storage.set_public_read"}
@@ -466,7 +390,6 @@ _ON_A_BUCKET = {"storage.create_bucket", "storage.set_lifecycle_rule", "storage.
 
 def next_steps(
     results: Sequence[Mapping[str, Any]],
-    language: str = "en",
 ) -> list[str]:
     steps: list[str] = []
     # Only what is there now, and finished, can be tried out.
@@ -484,45 +407,15 @@ def next_steps(
         if action == "monitoring.create_dashboard" and resource:
             dashboard = resource
     if bucket:
-        steps.append(
-            _t(
-                language,
-                f"Upload a test photo with: `gcloud storage cp ./photo.jpg gs://{bucket}/`",
-                f"Sube una foto de prueba con: `gcloud storage cp ./photo.jpg gs://{bucket}/`",
-            )
-        )
+        steps.append(f"Upload a test photo with: `gcloud storage cp ./photo.jpg gs://{bucket}/`")
     if topic:
-        steps.append(
-            _t(
-                language,
-                f"Send a test message with: `gcloud pubsub topics publish {topic} --message=hello`",
-                f"Envía un mensaje de prueba con: `gcloud pubsub topics publish {topic} --message=hola`",
-            )
-        )
+        steps.append(f"Send a test message with: `gcloud pubsub topics publish {topic} --message=hello`")
     if dashboard:
-        steps.append(
-            _t(
-                language,
-                f"Open the `{dashboard}` status page from the console link above.",
-                f"Abre la página de estado `{dashboard}` con el enlace de la consola.",
-            )
-        )
+        steps.append(f"Open the `{dashboard}` status page from the console link above.")
     if not steps:
         if results:
-            steps.append(
-                _t(
-                    language,
-                    "Open each console link and confirm the resource is there.",
-                    "Abre cada enlace de la consola y confirma que el recurso está ahí.",
-                )
-            )
-        steps.append(
-            _t(
-                language,
-                "Tell me if you want to add or remove anything.",
-                "Dime si quieres agregar o quitar algo.",
-            )
-        )
+            steps.append("Open each console link and confirm the resource is there.")
+        steps.append("Tell me if you want to add or remove anything.")
     return steps[:3]
 
 
@@ -540,7 +433,6 @@ def _step_of(item: Mapping[str, Any], plan: Mapping[str, Any] | None) -> dict[st
 def check_it_card(
     results: Sequence[Mapping[str, Any]],
     plan: Mapping[str, Any] | None = None,
-    language: str = "en",
 ) -> str:
     """Console links for pieces that really exist now, or "" when there are none."""
     plan = plan or {}
@@ -562,43 +454,35 @@ def check_it_card(
             params if isinstance(params, Mapping) else {},
             str(plan.get("region") or ""),
         )
-        lines.append(f"- {type_name(action, language)} `{resource or action}`: [{_t(language, 'open', 'abrir')}]({url})")
+        lines.append(f"- {type_name(action)} `{resource or action}`: [open]({url})")
     if not lines:
         return ""
-    return "\n".join([_t(language, "Check it in your Google Cloud:", "Revísalo en tu Google Cloud:"), "", *lines])
+    return "\n".join(["Check it in your Google Cloud:", "", *lines])
 
 
-def password_not_saved(language: str) -> str:
-    return _t(language, "Your new password was not saved", "Tu contraseña nueva no se guardó")
+def password_not_saved() -> str:
+    return "Your new password was not saved"
 
 
 def results_card(
     results: Sequence[Mapping[str, Any]],
     *,
     plan: Mapping[str, Any] | None = None,
-    language: str = "en",
-    user_text: str = "",
     success: bool = True,
-    whys: Mapping[str, str] | None = None,
 ) -> str:
     plan = plan or {}
-    whys = whys or {}
     project = str(plan.get("project") or "")
     region = str(plan.get("region") or "")
-    title = _t(language, "### Results", "### Resultados")
+    title = "### Results"
     if not success:
-        title = _t(language, "### Results (not finished)", "### Resultados (sin terminar)")
+        title = "### Results (not finished)"
     unsaved = any(built.outcome(item) == "not_saved" for item in results or [])
     lines = [
         title,
         "",
-        *([f"**{password_not_saved(language)}.**", ""] if unsaved else []),
-        *([_t(language, f"Location: {region}", f"Ubicación: {region}"), ""] if region else []),
-        _t(
-            language,
-            "| Resource | What it is for | Console | Cost | Status |",
-            "| Recurso | Para qué sirve | Consola | Costo | Estado |",
-        ),
+        *([f"**{password_not_saved()}.**", ""] if unsaved else []),
+        *([f"Location: {region}", ""] if region else []),
+        "| Resource | What it is for | Console | Cost | Status |",
         "| --- | --- | --- | --- | --- |",
     ]
     for item in results or []:
@@ -607,27 +491,24 @@ def results_card(
         step = _step_of(item, plan)
         params = step.get("params")
         url = console_url(action, resource, project, params if isinstance(params, Mapping) else {}, region)
-        what = purpose(action, language, whys.get(str(step.get("id") or ""), ""))
-        label = resource or type_name(action, language)
-        link = f"[open]({url})" if language != "es" else f"[abrir]({url})"
+        label = resource or type_name(action)
+        link = f"[open]({url})"
         became = built.outcome(item)
         gone = became in {"removed", "gone"}
         status = {
-            "gone": _t(language, "already gone", "ya no existía"),
-            "asked": _t(language, "asked for, not finished", "pedido, sin terminar"),
-            "not_saved": _t(language, "already there", "ya estaba ahí"),
-            "partly": _t(language, "partly set up, and it can cost money", "quedó a medias, y puede costar dinero"),
-            "unsure": _t(language, "not sure it was made, check Google Cloud", "no sé si se creó, revisa Google Cloud"),
-        }.get(became) or status_label(str(item.get("status") or ""), language)
-        if said := result_notes.note(item, language):
+            "gone": "already gone",
+            "asked": "asked for, not finished",
+            "not_saved": "already there",
+            "partly": "partly set up, and it can cost money",
+            "unsure": "not sure it was made, check Google Cloud",
+        }.get(became) or status_label(str(item.get("status") or ""))
+        if said := result_notes.note(item):
             status += ". " + said.replace("|", "/")  # A bar would start a new cell.
-        lines.append(
-            f"| `{label}` | {what} | {'–' if gone else link} | {_cost_cell(action, language)} | {status} |"
-        )
+        lines.append(f"| `{label}` | {purpose(action)} | {'–' if gone else link} | {_cost_cell(action)} | {status} |")
     lines.append("")
-    lines.append(_t(language, "**Next steps**", "**Siguientes pasos**"))
+    lines.append("**Next steps**")
     lines.append("")
-    for index, step in enumerate(next_steps(results, language), start=1):
+    for index, step in enumerate(next_steps(results), start=1):
         lines.append(f"{index}. {step}")
     return "\n".join(lines)
 
@@ -635,24 +516,17 @@ def results_card(
 def error_card(
     problem: str,
     suggestion: str = "",
-    language: str = "en",
 ) -> str:
-    problem = str(redact(problem or "")).strip() or _t(
-        language, "Something went wrong.", "Algo salió mal."
-    )
+    problem = str(redact(problem or "")).strip() or "Something went wrong."
     if not suggestion:
-        suggestion = _t(
-            language,
-            "Rephrase the request or answer the missing detail, then send it again.",
-            "Reformula la petición o responde el dato que falta, y envíala de nuevo.",
-        )
+        suggestion = "Rephrase the request or answer the missing detail, then send it again."
     return "\n".join(
         [
-            _t(language, "### Could not finish", "### No se pudo terminar"),
+            "### Could not finish",
             "",
             problem,
             "",
-            _t(language, f"**Try this:** {suggestion}", f"**Prueba esto:** {suggestion}"),
+            f"**Try this:** {suggestion}",
         ]
     )
 

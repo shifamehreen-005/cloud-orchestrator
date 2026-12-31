@@ -17,17 +17,11 @@ _PAGE = "https://cloud.google.com/"
 _SQL_PAGE = f"{_PAGE}sql/docs/mysql/pricing"
 _GKE_PAGE = f"{_PAGE}kubernetes-engine/pricing"
 
-# action: (starts at, in English, in Spanish)
-PRICES: dict[str, tuple[str, str]] = {
+# action: starts at
+PRICES: dict[str, str] = {
     # For db-f1-micro, the only size cloud_sql.create_instance makes.
-    "cloud_sql.create_instance": (
-        "about $8 a month ($0.0105 an hour), storage extra",
-        "unos $8 al mes ($0.0105 por hora), más el almacenamiento",
-    ),
-    "gke.create_autopilot_cluster": (
-        "$0.10 an hour for each cluster, computing extra",
-        "$0.10 por hora por cada clúster, más el cómputo",
-    ),
+    "cloud_sql.create_instance": "about $8 a month ($0.0105 an hour), storage extra",
+    "gke.create_autopilot_cluster": "$0.10 an hour for each cluster, computing extra",
 }
 
 _PRICE_PAGES = {
@@ -54,28 +48,21 @@ _RUNS_ONCE = {
 }
 
 
-# paid action: (the action that does the job for less, in English, in Spanish)
-CHEAPER: dict[str, tuple[str, str, str]] = {
+# paid action: (the action that does the job for less, the words)
+CHEAPER: dict[str, tuple[str, str]] = {
     "cloud_sql.create_instance": (
         "firestore.create_db",
         "For a simple list, a Firestore database usually costs nothing instead.",
-        "Para una lista sencilla, una base Firestore normalmente no cuesta nada.",
     ),
     "compute.create_vm": (
         "cloud_run.deploy_service",
         "For a website or an app, a small test on Cloud Run usually costs nothing instead.",
-        "Para una web o una app, una prueba pequeña en Cloud Run normalmente no cuesta nada.",
     ),
     "gke.create_autopilot_cluster": (
         "cloud_run.deploy_service",
         "For a website or an app, a small test on Cloud Run usually costs nothing instead.",
-        "Para una web o una app, una prueba pequeña en Cloud Run normalmente no cuesta nada.",
     ),
 }
-
-
-def _t(language: str, english: str, spanish: str) -> str:
-    return spanish if language == "es" else english
 
 
 # Pieces that one step makes on the way. They are on the list, and are no action of their own.
@@ -98,46 +85,46 @@ def removes(action: str) -> bool:
     return bool(found and found.destructive and re.search(r"\.(?:delete|cancel|undeploy)_", action))
 
 
-def tier_label(name: str, language: str = "en") -> str:
+def tier_label(name: str) -> str:
     """A few words for a table cell."""
     return {
-        "free": _t(language, "usually $0", "normalmente $0"),
-        "low": _t(language, "usually $0, more with heavy use", "normalmente $0, más con mucho uso"),
-        "paid": _t(language, "can cost money", "puede costar dinero"),
-    }.get(name, _t(language, "not known", "no se sabe"))
+        "free": "usually $0",
+        "low": "usually $0, more with heavy use",
+        "paid": "can cost money",
+    }.get(name, "not known")
 
 
-def cost_text(action: str, language: str = "en") -> str:
+def cost_text(action: str) -> str:
     """The cost of one piece, for the website's plan. A delete has none."""
     if removes(action):
         return ""
     name = tier(action)
     if action in PRICES:
-        return _t(language, "starts at ", "desde ") + PRICES[action][1 if language == "es" else 0]
+        return "starts at " + PRICES[action]
     if name == "free":
-        return _t(language, "usually $0 for a small test", "normalmente $0 para una prueba pequeña")
+        return "usually $0 for a small test"
     if name == "paid":
-        return _when(action, language)
-    return tier_label(name, language)
+        return _when(action)
+    return tier_label(name)
 
 
-def _when(action: str, language: str) -> str:
+def _when(action: str) -> str:
     if action in _RUNS_ONCE:
-        return _t(language, "can cost money while it runs", "puede costar dinero mientras se ejecuta")
-    return _t(language, "can cost money even when nobody uses it", "puede costar dinero aunque nadie la use")
+        return "can cost money while it runs"
+    return "can cost money even when nobody uses it"
 
 
-def _paid_sentence(action: str, language: str) -> str:
-    said = f"{type_name(action, language)} {_when(action, language)}."
+def _paid_sentence(action: str) -> str:
+    said = f"{type_name(action)} {_when(action)}."
     page = _PRICE_PAGES.get(action.split(".", 1)[0], f"{_PAGE}pricing/list")
     if action in PRICES:
-        see = _t(language, "see the price", "ver el precio")
-        start = _t(language, "It starts at", "Cuesta desde")
-        return f"{said} {start} {PRICES[action][1 if language == 'es' else 0]} ([{see}]({page}))."
-    return f"{said} [{_t(language, 'Check the price first', 'Mira el precio primero')}]({page})."
+        see = "see the price"
+        start = "It starts at"
+        return f"{said} {start} {PRICES[action]} ([{see}]({page}))."
+    return f"{said} [Check the price first]({page})."
 
 
-def cost_line(steps: Iterable[Any], language: str = "en") -> str:
+def cost_line(steps: Iterable[Any]) -> str:
     """The cost of the whole plan, and the reminder to clean up. "" when it only removes things."""
     actions = [str(s.get("action") if isinstance(s, dict) else s.action) for s in steps]
     actions = [action for action in actions if not removes(action)]
@@ -151,26 +138,14 @@ def cost_line(steps: Iterable[Any], language: str = "en") -> str:
         elif action in PRICES or action.split(".", 1)[0] not in paid:
             paid[action.split(".", 1)[0]] = action
     if paid:
-        parts = [_paid_sentence(action, language) for action in paid.values()]
+        parts = [_paid_sentence(action) for action in paid.values()]
         better = [CHEAPER[a] for a in paid.values() if a in CHEAPER and CHEAPER[a][0] not in actions]
-        parts += dict.fromkeys(_t(language, english, spanish) for _action, english, spanish in better)
+        parts += dict.fromkeys(words for _action, words in better)
         if small:
-            parts.append(
-                _t(language, "The rest is usually $0 for a small test.",
-                   "Lo demás normalmente cuesta $0 para una prueba pequeña.")
-            )
+            parts.append("The rest is usually $0 for a small test.")
     else:
-        parts = [
-            _t(language, "usually $0 for a small test, within Google's monthly free limits.",
-               "normalmente $0 para una prueba pequeña, dentro de los límites gratuitos mensuales de Google.")
-        ]
+        parts = ["usually $0 for a small test, within Google's monthly free limits."]
     if "firestore.create_db" in actions:
-        parts.append(
-            _t(language, "If this project already has a database, a second one can cost money.",
-               "Si este proyecto ya tiene una base de datos, una segunda puede costar dinero.")
-        )
-    parts.append(
-        _t(language, "When you're done, remove everything so you don't keep paying.",
-           "Cuando termines, borra todo para no seguir pagando.")
-    )
-    return _t(language, "Cost: ", "Costo: ") + " ".join(parts)
+        parts.append("If this project already has a database, a second one can cost money.")
+    parts.append("When you're done, remove everything so you don't keep paying.")
+    return "Cost: " + " ".join(parts)

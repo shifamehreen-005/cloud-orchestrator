@@ -83,7 +83,7 @@ def asked_for(action: str, messages: Iterable[str]) -> bool:
                 continue
             if _CLOSED.search(clause) or (said and _NOT.search(clause)):
                 allowed = False
-            elif said and asked_about(clause)[0] != ACCESS:  # "Is it public?" is a question.
+            elif said and asked_about(clause) != ACCESS:  # "Is it public?" is a question.
                 allowed = True
     return allowed
 

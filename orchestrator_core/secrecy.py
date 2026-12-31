@@ -26,7 +26,7 @@ GOOGLE_KEY = "{{google_key}}"  # Stands where a Google key was. The key itself i
 
 # --- Names ------------------------------------------------------------------
 
-_WORDS = {"pass", "pwd", "jwt", "bearer", "authorization", "cookie", "clave", "llave", "passwords", "credentials"}
+_WORDS = {"pass", "pwd", "jwt", "bearer", "authorization", "cookie", "clave", "passwords", "credentials"}
 _ENDINGS = (
     "password", "passwd", "passphrase", "passcode", "secret", "token", "credential", "contrasena", "contrasenas",
     "apikey", "secretkey", "accesskey", "privatekey", "pwd", "dbpass", "userpass", "adminpass", "rootpass",
@@ -101,28 +101,27 @@ _LOGIN_PAIR = re.compile(r"[\w.+'-]+@[\w-]+(?:\.[\w-]+)+[:|](?P<v>[^\s/]\S*)")  
 _VALUE = r"""(?:"(?P<dq>(?:[^"\\]|\\.)*)"|'(?P<sq>[^'\n]*)'|`(?P<bq>[^`\n]*)`|“(?P<cq>[^”\n]*)”|(?P<raw>\S+))"""
 _PASS = r"(?:pass[ -]?words?|pass[ -]?phrase|pass[ -]?code|passwd|pwd|contrase[ñn]as?)"
 _NOUN = (
-    rf"(?:{_PASS}|pass|pin|secreto?|token|credentials?|credencial(?:es)?|log[ -]?in|llave|(?<!palabra )clave(?! de orden| primaria)|"
-    r"(?:api|access|secret|private|auth|client|signing|encryption|admin|account)[ -](?:key|secret|token|login)|"
-    r"clave (?:de )?(?:api|acceso|privada))"
+    rf"(?:{_PASS}|pass|pin|secret|token|credentials?|log[ -]?in|clave|"
+    r"(?:api|access|secret|private|auth|client|signing|encryption|admin|account)[ -](?:key|secret|token|login))"
 )
-_WHOSE = r"(?:\s+(?:for|of|to|on|in|from|de|del|para|en)(?:\s+[\w.'-]+){1,5}?)?"
-_IS = r"(?:is|es|are|son|was|will be|should be|must be|debe ser|sea|será|sera|equals)"
+_WHOSE = r"(?:\s+(?:for|of|to|on|in|from)(?:\s+[\w.'-]+){1,5}?)?"
+_IS = r"(?:is|are|was|will be|should be|must be|equals)"
 _IDENTIFIER = re.compile(
     rf"(?<![\w.-])-{{0,2}}(?P<id>[^\W\d](?:[\w.\-]|\\u00f1){{1,60}})\\?[\"'`]?[ \t]*(?P<sep>=>|:|=)[ \t]*\n?[ \t]*{_VALUE}"
 )
 _FLAG = re.compile(rf"(?<![\w.-])--?(?P<id>[a-z][\w-]+)[ \t]+{_VALUE}", re.I)
-_CHANGED = re.compile(rf"\b(?:set|change|reset|make|cambia|pon)\b[^.\n]{{0,60}}?\b{_NOUN}{_WHOSE}\s+(?:to|a)\s+{_VALUE}", re.I)
+_CHANGED = re.compile(rf"\b(?:set|change|reset|make)\b[^.\n]{{0,60}}?\b{_NOUN}{_WHOSE}\s+to\s+{_VALUE}", re.I)
 _BARE_KEY = re.compile(rf"\bkey(?:\s+is|\s*[:=])\s*{_VALUE}", re.I)
 _SAID = re.compile(
-    rf"(?<![\w-]){_NOUN}(?![\w-])(?:\s+(?:value|valor|(?:i|we)\s+\w+(?:\s+to\s+\w+)?))?{_WHOSE}"
+    rf"(?<![\w-]){_NOUN}(?![\w-])(?:\s+(?:value|(?:i|we)\s+\w+(?:\s+to\s+\w+)?))?{_WHOSE}"
     rf"\s*(?:(?P<sep>[:=]+>?|->|→)|['’]s\b|\s(?P<verb>{_IS})(?:\s*[:=])?)\s*{_VALUE}", re.I
 )
 _NEXT_TO = re.compile(
-    rf"(?<![\w-])(?P<noun>{_NOUN})(?![\w-])(?:\s+(?:to|of|as|with|a|con|value|valor)){{0,2}}[\s(–—-]+{_VALUE}", re.I
+    rf"(?<![\w-])(?P<noun>{_NOUN})(?![\w-])(?:\s+(?:to|of|as|with|value)){{0,2}}[\s(–—-]+{_VALUE}", re.I
 )
 _BEFORE = re.compile(
-    rf"(?<!\S)(?P<raw>\S+)\s+(?:is|as|es|como)(?:\s+(?:my|the|our|a|mi|la|el|tu))?(?:\s+\w+){{0,2}}?\s+{_NOUN}"
-    r"(?=\W*(?:$|[.,;!?\n])|\s+(?:and|y|for|para|please|in|on|to|por|of|de)\b)",
+    rf"(?<!\S)(?P<raw>\S+)\s+(?:is|as)(?:\s+(?:my|the|our|a))?(?:\s+\w+){{0,2}}?\s+{_NOUN}"
+    r"(?=\W*(?:$|[.,;!?\n])|\s+(?:and|for|please|in|on|to|of)\b)",
     re.I,
 )
 _BLOCK = re.compile(
@@ -132,8 +131,8 @@ _BLOCK = re.compile(
 # A password that is an ordinary word: "photos is my password", "password: my photos 22".
 _WHOLE = r"(?=\s*(?:$|[.,;!\n]))"
 _ORDINARY_VALUE = tuple(re.compile(p, re.I) for p in (
-    rf"(?:^|[.!?;\n]\s*)(?P<v>\w[\w-]*)\s+(?:is|es)\s+(?:my|the|our|mi|la|nuestra)\s+{_PASS}{_WHOLE}",
-    rf"\b(?:make|use|pon|usa)\s+(?P<v>[\w-]+)\s+(?:the|my|as the|as my|de|como)\s+{_PASS}{_WHOLE}",
+    rf"(?:^|[.!?;\n]\s*)(?P<v>\w[\w-]*)\s+is\s+(?:my|the|our)\s+{_PASS}{_WHOLE}",
+    rf"\b(?:make|use)\s+(?P<v>[\w-]+)\s+(?:the|my|as the|as my)\s+{_PASS}{_WHOLE}",
     rf"\b{_PASS}\s*[:=—–-]+\s*(?P<v>\w+(?:[ \t]+\w+){{0,3}}[ \t]+\d\w*){_WHOLE}",
     rf"\b{_PASS}\s+[—–-]+\s*(?P<v>\w+)(?=\s*$)",
     rf"\b{_PASS}\s+[“\"'‘](?P<v>[^”\"'’\n]+)[”\"'’]",
@@ -147,15 +146,12 @@ _SMALL = set(
     "only just already important ready done set working broken slow weak strong enough long short here there below above "
     "same different lost gone expired optional unknown ignored being going about used exposed leaked visible encrypted "
     "managed generated created changed reset rotated something anything somewhere up down out i you we they he she one "
-    "sent changed like as but than then because be been have has don't can can't will won't must should "
-    "el la los las un una mi tu su es está esta en de del para por con que lo y o no guardada segura seguro necesaria "
-    "correcta incorrecta oculta obligatoria opcional importante igual guardado mala buena débil fuerte larga corta".split()
+    "sent changed like as but than then because be been have has don't can can't will won't must should".split()
 )
 _STOP = _SMALL | set(
     "please thanks thank create make build add put use store save keep give let delete remove show want need plus region "
-    "project prefix name bucket database topic vm server site app website cloud crea haz guarda usa pon quiero necesito "
-    "gracias favor proyecto región base datos yes yep yeah ok okay sure sí si cancel stop help skip random later why "
-    "vale dale claro nope idea question photos files list".split()
+    "project prefix name bucket database topic vm server site app website cloud "
+    "yes yep yeah ok okay sure cancel stop help skip random later why nope idea question photos files list".split()
 )
 _MIXED = re.compile(r"(?=.*[a-z])(?=.*[A-Z])(?=.*\d)[^\s/.@:=]+")
 _STRIP = "\"'`“”‘’([{<"
@@ -232,7 +228,7 @@ def _phrase_end(text: str, start: int, end: int) -> int:
     """The end of a pass phrase such as `correct horse battery staple`, or `end`."""
     line = re.match(r"[^\n.,;!?]*", text[start:]).group(0)
     words = line.split()
-    if len(words) > 1 and all(re.fullmatch(r"[a-zñáéíóú]+", w) and w not in _STOP for w in words):
+    if len(words) > 1 and all(re.fullmatch(r"[a-z]+", w) and w not in _STOP for w in words):
         return start + len(line.rstrip())
     return end
 
@@ -283,8 +279,6 @@ def _spans(text: str, asked: str = "", typed: bool = False) -> list[tuple[int, i
 
     for m in _IDENTIFIER.finditer(text):
         name = m["id"]
-        if name.lower() == "clave" and text[: m.start("id")].lower().endswith("palabra "):
-            continue  # A keyword.
         if name.lower() == "value" or in_url(m.start("id")) or not is_secret_name(name, sure=m["sep"] == ":"):
             continue
         if span := _raw_span(m, text):
@@ -353,11 +347,11 @@ def _add_answer(text: str, add: Any, *, only: bool) -> None:
         # The whole word: here a full stop at the end may be part of it.
         add(words[0][0], words[0][0] + len(words[0][1]))
         return
-    if only and (m := re.fullmatch(r"\s*(?:it'?s|it is|es|use|usa)\s+(?P<raw>\S+)\s*", text, re.I)):
+    if only and (m := re.fullmatch(r"\s*(?:it'?s|it is|use)\s+(?P<raw>\S+)\s*", text, re.I)):
         if _bare(m["raw"]).lower() not in _STOP:
             add(m.start("raw"), m.start("raw") + len(m["raw"]))
         return
-    if only and len(words) > 2 and all(re.fullmatch(r"[a-zñáéíóú]+", w) and w not in _STOP for w in plain):
+    if only and len(words) > 2 and all(re.fullmatch(r"[a-z]+", w) and w not in _STOP for w in plain):
         add(words[0][0], len(text.rstrip()))
         return
     for (start, word), value in zip(words, plain):
@@ -509,7 +503,7 @@ def collect(obj: Any) -> tuple[str, ...]:
 
 
 _MENTION = re.compile(
-    r"(?<![\w-])(?:pass(?:word|wd|phrase|code)s?|pwd|secreto?|token|credentials?|contraseñas?|clave|api[ _-]?key)(?![\w-])",
+    r"(?<![\w-])(?:pass(?:word|wd|phrase|code)s?|pwd|secret|token|credentials?|contraseñas?|clave|api[ _-]?key)(?![\w-])",
     re.I,
 )
 _BLOB = re.compile(r"(?<![\w-])(?=[\w+-]*[a-z])(?=[\w+-]*[A-Z])(?=[\w+-]*\d)[\w+-]{24,}")
@@ -571,23 +565,21 @@ def _structure_is_clean(value: str, text: str) -> bool:
 # A message that mentions a password is read word by word: only ordinary words and names stay.
 _PASSWORD = re.compile(
     r"(?<![\w-])(?:pass[ _-]?(?:words?|phrases?|codes?|wds?|keys?)|pass\s+w\w{1,4}|passw|psswd|paswd|pwords?|pas(?=\s*[:=])|"
-    r"p/?wd?s?|p\.\s?w\.?|pswd|psw|pins?|p a s s ?w o r d|(?:access|security|secret|door|entry) codes?|codigos? de (?:acceso|seguridad)|"
-    r"creds?|credentials?|contrasen(?:i?as?)|(?<!palabra )claves?|clabe|calve|clve|clvae|llaves?|credencial(?:es)?|palabras? de paso)(?![\w-])"
-    # "Pass" is also a verb, and "en contra" means against.
+    r"p/?wd?s?|p\.\s?w\.?|pswd|psw|pins?|p a s s ?w o r d|(?:access|security|secret|door|entry) codes?|"
+    r"creds?|credentials?|contrasenas?|claves?)(?![\w-])"
+    # "Pass" is also a verb.
     r"|(?<!boarding )(?<!hall )(?<!bus )(?<!to )(?<!can )(?<!will )(?<!and )(?<![\w-])pass(?![\w-])"
     r"(?!\s+(?:the|an?|it|this|that|these|them|on|along|me|my|your|our|all|each|every|any|data|messages?|values?|through|by|to|over|back|between|from|in|into)\b)"
     r"(?!\s+\w+['’]s\b)"
-    r"|(?<!en )(?<![\w-])(?:la|mi|tu|su|una|de) contra(?![\w-])|(?:^|[,.;:]\s*)contra(?![\w-])|(?<![\w-])contra(?=\s*(?:[:=]|es\b))"
 )
 # These are also the names of pages and pieces. Only a word that stands where a value stands is hidden.
 _LOGIN_OR_KEY = re.compile(
-    r"(?<![\w-])(?:(?:log|sign)(?:s|ged|ging|ed|ing)?[ -]?(?:in|on)(?:s|to)?|user ?names?|(?:api[ _-]?)?keys?|secrets?|tokens?|"
-    r"secretos?|inici\w* (?:de )?sesion)(?![\w-])"
+    r"(?<![\w-])(?:(?:log|sign)(?:s|ged|ging|ed|ing)?[ -]?(?:in|on)(?:s|to)?|user ?names?|(?:api[ _-]?)?keys?|secrets?|tokens?)(?![\w-])"
 )
-_NEAR = ("password", "passphrase", "passcode", "contrasena")
-_NOT_NEAR = re.compile(r"passports?|postcodes?|paraphrases?d?|contrast\w*|contrat\w*|passages?|passengers?|passable")
-_CALLED = re.compile(r"(?:called|named|llamad[oa]s?|llama)")
-_ITSELF = re.compile(r"(?:pass\w*|p/?wd?|pword|pin|contra|contrasena\w*|claves?)(?:'s)?")  # "My password is called ..." is not a name.
+_NEAR = ("password", "passphrase", "passcode")
+_NOT_NEAR = re.compile(r"passports?|postcodes?|paraphrases?d?|passages?|passengers?|passable")
+_CALLED = re.compile(r"(?:called|named)")
+_ITSELF = re.compile(r"(?:pass\w*|p/?wd?|pword|pin|contrasenas?|claves?)(?:'s)?")  # "My password is called ..." is not a name.
 _EMAIL = re.compile(r"[\w.+'-]+@[\w-]+(?:\.[\w-]+)+")
 _REGION = re.compile(
     r"(?:us|europe|asia|australia|northamerica|southamerica|me|africa)-"
@@ -595,7 +587,7 @@ _REGION = re.compile(
 )
 _PLAIN_VALUE = re.compile(r"s?\d{1,2}|\d{1,3}(?:gb|mb|tb)|(?:\d{1,3}\.){3}\d{1,3}(?:/\d{1,2})?|[\W_]*")
 _DOMAIN = re.compile(r"@(?:[a-z0-9-]+\.)+[a-z]{2,}")  # "their @uni.edu email"
-_EDGES = _STRIP + "\"'`”’»)]}>.,;:!?¿¡…*«"
+_EDGES = _STRIP + "\"'`”’»)]}>.,;:!?…*«"
 
 
 def _folded(text: str) -> str:
@@ -622,7 +614,7 @@ def _apart(word: str, target: str, most: int = 2) -> bool:
 
 
 def _is_near(word: str) -> bool:
-    """A misspelled "password" or "contraseña"."""
+    """A misspelled "password"."""
     if not 6 <= len(word) <= 13 or word in WORDS:
         return False
     word = word.translate(str.maketrans("@4$50", "aasso"))  # p@ssw0rd
@@ -638,11 +630,11 @@ def _mentions_password(text: str) -> bool:
     return any(is_secret_name(name, sure=True) and _folded(name) not in _LONE for name in set(re.findall(r"[^\W\d]\w{2,60}", text)))
 
 
-_LONE = {"secret", "secreto", "token", "tokens", "secrets", "pass", "llave", "clave", "value"}  # Judged by the patterns above.
+_LONE = {"secret", "token", "tokens", "secrets", "pass", "clave", "value"}  # Judged by the patterns above.
 
 
 def talks_of_a_password(text: str) -> bool:
-    """True when a message mentions a password, PIN, login or key, in English or Spanish, also misspelled."""
+    """True when a message mentions a password, PIN, login or key, also misspelled."""
     return bool(_LOGIN_OR_KEY.search(_folded(text))) or _mentions_password(text)
 
 
@@ -678,20 +670,20 @@ def _hide_chunk(chunk: str, hide: Callable[[str], bool]) -> str:
             return label[0] + HIDDEN
     if len(parts := re.split(r"[,;/()]+", core)) > 1 and not any(part and hide(part) for part in parts):
         return chunk
-    return chunk[:len(chunk) - len(chunk.lstrip("¿¡"))] + HIDDEN + chunk[len(chunk.rstrip(".,;:?")):]
+    return HIDDEN + chunk[len(chunk.rstrip(".,;:?")):]
 
 
 # "Delete the secret demo-login": the word after it is a name.
-_DROPS = set("delete deleting remove drop destroy borra borrar elimina eliminar quita".split())
-_HANDLES = _DROPS | set("create use open read rotate crea crear usa usar abre abrir lee leer".split())
-_NAMED_KIND = set("secret secrets key keys login logins user users secreto secretos usuario usuarios".split())
+_DROPS = set("delete deleting remove drop destroy".split())
+_HANDLES = _DROPS | set("create use open read rotate".split())
+_NAMED_KIND = set("secret secrets key keys login logins user users".split())
 _KEY_VALUE = {"api", "access", "private", "auth"}  # "Use the API key ...": that is the key itself.
-_BETWEEN = set("the a an my our this that new old primary el la un una mi nuestro nuevo este ese".split())
+_BETWEEN = set("the a an my our this that new old primary".split())
 # A value stands after one of these. "for", "in" and the like start something else.
-_LINKS = set("is are be was es son ser sea era fue with using con usando as como use usa pon ponle make set equals to a".split())
-_PUTS = set("make use uses put store save keep pon usa guarda".split())
-_AFTER_IT = set("is are as es son como should sea for de".split())
-_ENDS_IT = set("for in on at from that so because para en de desde porque when cuando".split())
+_LINKS = set("is are be was with using as use make set equals to a".split())
+_PUTS = set("make use uses put store save keep".split())
+_AFTER_IT = set("is are as should for".split())
+_ENDS_IT = set("for in on at from that so because when".split())
 
 
 class _Word:
@@ -721,7 +713,7 @@ def _names_in(words: list[_Word]) -> set[int]:
         last = before[-1]
         if _CALLED.fullmatch(last):
             named = not any(map(_ITSELF.fullmatch, before[-4:-1]))
-        elif last in {"is", "es"} and before[-2:-1] and before[-2] in {"name", "nombre"}:
+        elif last == "is" and before[-2:-1] == ["name"]:
             named = not itself
         elif before[-2:] == ["name", "it"] or ("call" in before[-3:-1] and (last == "it" or before[-2] in _BETWEEN)):
             named = not itself and last in WORDS  # "call the bucket demo-receipts"
@@ -730,7 +722,7 @@ def _names_in(words: list[_Word]) -> set[int]:
             while rest and rest[-1] in _BETWEEN:
                 rest.pop()
             verb = rest[-1] if rest else ""
-            named = verb in _DROPS or _is_name(word.core) or (verb in _HANDLES and (last[:3] == "use" or last[:3] == "usu" or not looks_secret(word.core)))
+            named = verb in _DROPS or _is_name(word.core) or (verb in _HANDLES and (last[:3] == "use" or not looks_secret(word.core)))
         else:
             named = i - 1 in names and word.core[:1].isupper() and word.core.isalpha() and words[i - 1].core[:1].isupper()  # Sweet Crumbs
         if named:
@@ -760,8 +752,8 @@ def _where_a_value_stands(words: list[_Word]) -> set[int]:
         elif i in about:
             said = is_open = True
         elif word.plain in _LINKS or word.sign:
-            is_open = said and (word.plain not in {"to", "a"} or any(w.plain in {"set", "change", "cambia"} for w in words[max(0, i - 6):i]))
-        elif (not word.core and HIDDEN not in word.raw) or word.plain == "and" or word.plain == "y":
+            is_open = said and (word.plain not in {"to", "a"} or any(w.plain in {"set", "change"} for w in words[max(0, i - 6):i]))
+        elif (not word.core and HIDDEN not in word.raw) or word.plain == "and":
             pass
         elif word.plain in _ENDS_IT:
             is_open = False
@@ -770,7 +762,7 @@ def _where_a_value_stands(words: list[_Word]) -> set[int]:
                 found.add(i)
             elif i and words[i - 1].plain in _PUTS and about & set(nearby[:3]):
                 found.add(i)  # "make ... the password", "store ... in secret manager"
-            elif said and i and words[i - 1].plain in _PUTS and after in {"in", "inside", "en"}:
+            elif said and i and words[i - 1].plain in _PUTS and after in {"in", "inside"}:
                 found.add(i)  # "make a secret and put ... in it"
             if is_open and (word.plain in WORDS and word.plain not in _STAYS_OPEN):
                 is_open = False
@@ -780,7 +772,7 @@ def _where_a_value_stands(words: list[_Word]) -> set[int]:
     return found
 
 
-_STAYS_OPEN = set("needs need going gonna will would should can must shall value valor debe va my mi the la el i we picked".split())
+_STAYS_OPEN = set("needs need going gonna will would should can must shall value my the i we picked".split())
 
 
 def _hide_words(text: str, hide: Callable[[str], bool], names: set[int]) -> str:
@@ -799,7 +791,7 @@ def asked_for(state: Any) -> str:
     about = [
         q for q in questions
         if (_MENTION.search(q) or re.search(r"\blog ?in\b", q, re.I))
-        and not re.search(r"\b(?:named?|called|nombre|llam\w+)\b", q, re.I)
+        and not re.search(r"\b(?:named?|called)\b", q, re.I)
     ]
     return ("only" if len(questions) == 1 else "also") if about else ""
 
@@ -842,7 +834,7 @@ def hide_typed(text: str, state: Any = None) -> str:
         keep = names | {
             i for i, w in enumerate(words)
             if (i not in value and (_is_name(w.core) or not any(map(looks_secret, re.split(r"[,;/()]+", w.core)))))
-            or (i and words[i - 1].plain in {"as", "como"} and _is_name(w.core))
+            or (i and words[i - 1].plain == "as" and _is_name(w.core))
         }
         text = _hide_words(text, unusual, keep)
     if _waits_for_a_box(state):
@@ -864,7 +856,7 @@ def why_hidden(hidden: str, state: Any = None) -> str:
         return "given"
     for i in gone:
         before = words[i - 1] if i else None
-        if re.search(r"[:=]", words[i].raw) or (before and before.sign) or (before and before.plain in {"is", "es"} and i - 2 in gone):
+        if re.search(r"[:=]", words[i].raw) or (before and before.sign) or (before and before.plain == "is" and i - 2 in gone):
             return "given"  # "here: ***", "my *** is ***" with a misspelled word
     if talks_of_a_password(hidden) or _waits_for_a_box(state or {}):
         return "word"

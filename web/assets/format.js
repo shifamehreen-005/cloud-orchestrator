@@ -53,7 +53,7 @@ export function parseReply(text) {
       if (!/^```mermaid/i.test(line)) blocks.push({ type: "code", text: body.join("\n") });
       continue;
     }
-    if (!line || /^(Progress|Progreso): /.test(line) || /^\|[\s|:-]+\|$/.test(line)) continue;
+    if (!line || /^Progress: /.test(line) || /^\|[\s|:-]+\|$/.test(line)) continue;
     const heading = line.match(/^(?:#\s+|#{2,6}\s*)(.*)$/);
     const numbered = line.match(/^\d+[.)]\s+(.*)$/);
     const bullet = line.match(/^[-*•]\s+(.*)$/);

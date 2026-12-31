@@ -104,7 +104,6 @@ def test_a_paid_server_that_exists_is_listed_said_and_only_removed_when_it_is_ou
         line = built.line(built.after([], [result]))
         assert "nothing yet" not in line and "demo-sql" in line and "cost money" in line
         assert ("partly set up" if left == "partly" else "not sure") in line
-        assert "nada todavía" not in (es := built.line(built.after([], [result]), "es")) and "costar dinero" in es
         assert ("Check this one yourself" in row["note"] and "cost money" in row["warning"]) is not ours
         assert [r.outcome for r in clean_up.clean_up(book, [row["id"]])] == ["removed" if ours else "by_hand"]
         assert len(deletes(fr)) == int(ours) and len(book.pieces) == int(not ours)

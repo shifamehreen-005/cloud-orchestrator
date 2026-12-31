@@ -11,8 +11,9 @@ _DOMAIN = re.compile(r"[a-z0-9-]+(?:\.[a-z0-9-]+)+")
 _NEAR = 200  # How far around an address we look for what the user says about it.
 
 # A new sentence, or a new request after a comma or "and".
-_ASK = r"(?:please\s+)?(?:let|give|allow|add|share|grant|invite|deja|dale|da|permite|agrega|comparte|invita)\b"
-_CLAUSE = re.compile(rf"[.;!?](?=\s|$)|\n|,\s*(?={_ASK})|\s(?:and|y)\s+(?={_ASK})|,?\s(?:but|pero|sino)\s", re.I)
+_ASK = r"(?:please\s+)?(?:let|give|allow|add|share|grant|invite)\b"
+_CLAUSE = re.compile(rf"[.;!?](?=\s|$)|\n|,\s*(?={_ASK})|\sand\s+(?={_ASK})|,?\sbut\s", re.I)
+# These words only refuse, so the foreign ones stay: leaving them out could let someone in.
 _NOT = re.compile(
     r"\b(?:not|never|no|nobody|cannot|without|except|excluding|exclude|excluded|remove|removed|revoke|delete|block|ban|"
     r"deny|kick|stop|instead of|other than|take away|nunca|nadie|excepto|salvo|menos|sin|quit\w+|elimin\w+|borr\w+|"
@@ -26,24 +27,21 @@ _NOT_AFTER = re.compile(
 )
 _LET_IN = re.compile(
     rf"\b(?:{_ASK}|access|can|could|should|may|needs?|permission|permit|role|admin|owner|editor|viewer|view|see|read|open|"
-    r"upload|edit|use|manage|for|to|with|acceso|dar|dej\w+|permi\w+|compart\w+|agreg\w+|añad\w+|invit\w+|pued\w+|"
-    r"necesita|rol|ver|leer|para|a|con)\b",
+    r"upload|edit|use|manage|for|to|with)\b",
     re.I,
 )
 _SMALL_TALK = {
     "it", "is", "it's", "its", "his", "her", "their", "my", "the", "email", "mail", "address", "yes", "ok", "sure",
-    "es", "su", "mi", "el", "correo", "dirección", "sí", "si",
 }
 _EVERYONE_AT = re.compile(
-    r"\b(?:everyone|everybody|anyone|anybody|all|whole|todos|todas|cualquiera|toda)"
+    r"\b(?:everyone|everybody|anyone|anybody|all|whole)"
     r"(?:\s+(?:the|of|who|is|has|works?|people|users|staff|employees|company|team|in|at|from|on|with|an?|our|domain|email|"
-    r"address(?:es)?|los|las|la|el|que|tiene[n]?|trabaja[n]?|personas|gente|usuarios|empleados|empresa|equipo|en|de|del|"
-    r"con|una?|correo|dirección|dominio)){1,7}\s+@?$",
+    r"address(?:es)?)){1,7}\s+@?$",
     re.I,
 )
-_GROUP_BEFORE = re.compile(r"\b(?:group|grupo|mailing list|lista de correo)(?:\s+[^\s@]+){0,3}\W*$", re.I)
-_GROUP_AFTER = re.compile(r"\W{0,3}(?:(?:is|es)\s+)?(?:(?:a|an|the|my|our|un|el|mi)\s+)?(?:\w+\s+)?(?:group|grupo)\b", re.I)
-_ROBOT_BEFORE = re.compile(r"\b(?:service account|cuenta de servicio)(?:\s+[^\s@]+){0,3}\W*$", re.I)
+_GROUP_BEFORE = re.compile(r"\b(?:group|mailing list)(?:\s+[^\s@]+){0,3}\W*$", re.I)
+_GROUP_AFTER = re.compile(r"\W{0,3}(?:is\s+)?(?:(?:a|an|the|my|our)\s+)?(?:\w+\s+)?group\b", re.I)
+_ROBOT_BEFORE = re.compile(r"\bservice account(?:\s+[^\s@]+){0,3}\W*$", re.I)
 
 
 def _words(clause: str) -> Iterable[tuple[str, int, int]]:

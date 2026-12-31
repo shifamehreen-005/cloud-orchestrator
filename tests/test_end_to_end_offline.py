@@ -204,7 +204,6 @@ def test_dorm_request_end_to_end_offline(monkeypatch):
                 ],
                 "approved": [],
                 "reply": "I need the region, prefix, and password.",
-                "language": "en",
             },
             {
                 "project": PROJECT,
@@ -215,7 +214,6 @@ def test_dorm_request_end_to_end_offline(monkeypatch):
                 "questions": [],
                 "approved": [],
                 "reply": "Plan ready.",
-                "language": "en",
             },
         ]
     )

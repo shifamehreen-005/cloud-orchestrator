@@ -31,7 +31,6 @@ test("the paused-billing message is the owner's text", () => {
   assert.equal(isBillingBlock({ guard_status: "BLOCK", blocked: { code: "" } }), false);
   // After a yes the plan is gone, so only the reply says it.
   assert.equal(isBillingBlock({ guard_status: "BLOCK" }, "Google has paused billing on this project."), true);
-  assert.equal(isBillingBlock({ guard_status: "BLOCK" }, "Google pausó la facturación de este proyecto."), true);
   assert.equal(isBillingBlock({ guard_status: "BLOCK" }, "No permission to read billing for project demo."), false);
   assert.equal(isBillingBlock({ guard_status: "PASS" }, "Billing is not enabled"), false);
 });

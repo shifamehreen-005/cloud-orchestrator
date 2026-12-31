@@ -27,33 +27,33 @@ _typed: ContextVar[Optional[Typed]] = ContextVar("typed_secrets", default=None)
 MIN_LENGTH = {"cloud_sql.create_instance": 8, "cloud_sql.create_user": 8}
 
 
-def problem(action: str, value: str, language: str = "en") -> str:
+def problem(action: str, value: str) -> str:
     """Why this password would fail, or "". Never repeats it."""
     shortest = MIN_LENGTH.get(action)
     if not shortest:
         return ""
     if any(unicodedata.category(letter) == "Cc" for letter in value):
-        return "It has a character that can't be used in a password." if language != "es" else "Tiene un carácter que no se puede usar en una contraseña."
+        return "It has a character that can't be used in a password."
     if len(value) < shortest:
-        return f"Use at least {shortest} characters." if language != "es" else f"Usa al menos {shortest} caracteres."
+        return f"Use at least {shortest} characters."
     return ""
 
 
-def _too_plain(step: Any, value: str, language: str) -> str:
+def _too_plain(step: Any, value: str) -> str:
     """A password that is also a name in its step, or a status word. Hiding it would hide that word and point at it."""
     word = value.strip().lower()
     names = {str(setting).lower() for setting in step.params.values() if isinstance(setting, str)}
     if word in names or word in {status.value for status in Status}:
-        return "It's too easy to guess." if language != "es" else "Es demasiado fácil de adivinar."
+        return "It's too easy to guess."
     return ""
 
 
-def first_problem(steps: Iterable[Any], sent: Optional[Typed], language: str = "en") -> str:
+def first_problem(steps: Iterable[Any], sent: Optional[Typed]) -> str:
     """The first typed password of this plan that would fail, or "". An empty box is not checked here."""
     for step in steps:
         for value in ((sent or {}).get(step.id) or {}).values():
-            if wrong := problem(step.action, value, language) or _too_plain(step, value, language):
-                start = "A password won't work." if language != "es" else "Una contraseña no va a funcionar."
+            if wrong := problem(step.action, value) or _too_plain(step, value):
+                start = "A password won't work."
                 return f"{start} {wrong}"
     return ""
 
@@ -103,14 +103,13 @@ def ask_in_terminal(message: str, state: Any, read: Optional[Callable[[str], str
     plan = consent.waiting_plan(state)
     if plan is None or not wanted(plan.steps) or not consent.reads_as_yes(message, state):
         return None
-    language = str(state.get("reply_language") or "en")
     by_id = {step.id: step for step in plan.steps}
     sent: dict[str, dict[str, str]] = {}
     for step_id, field in wanted(plan.steps):
-        label = f"{secret_label(field, language)} ({resource_from_step(by_id[step_id].model_dump())}): "
+        label = f"{secret_label(field)} ({resource_from_step(by_id[step_id].model_dump())}): "
         for _try in range(3):
             value = (read or getpass)(label)
-            wrong = problem(by_id[step_id].action, value, language)
+            wrong = problem(by_id[step_id].action, value)
             if not value or not wrong:
                 break
             print(wrong, file=sys.stderr)

@@ -26,7 +26,7 @@ def ask(typed: str, member: str, **kw) -> Chat:
 
 
 def is_asked(chat: Chat) -> bool:
-    asked = any(q in chat.reply for q in ("Who should get access?", "What is their email address?", "¿Quién debe tener acceso?", "¿Cuál es su dirección de correo?"))
+    asked = any(q in chat.reply for q in ("Who should get access?", "What is their email address?"))
     assert asked == (consent.waiting_plan(chat.state) is None), chat.reply
     return asked
 
@@ -118,7 +118,6 @@ def test_the_last_word_counts():
         (f"let {SAM} in but not eve@x.com", f"user:{SAM}"),
         (f"it is {SAM}", f"user:{SAM}"),
         (SAM, f"user:{SAM}"),
-        (f"¿puedes dar acceso a {SAM}?", f"user:{SAM}"),
         (f"I can't log in, give {SAM} access", f"user:{SAM}"),
     ],
 )
@@ -146,21 +145,17 @@ TAKE_AWAY = [
 @pytest.mark.parametrize("text", TAKE_AWAY)
 def test_a_plain_yes_never_lets_anyone_in(text):
     chat = ask(text, f"{'group' if 'group' in text else 'user'}:eve@x.com")
-    for word in ("yes", "sí", "yes, I approve everything", "ok go ahead", "yes, I approve s1"):
+    for word in ("yes", "yes, I approve everything", "ok go ahead", "yes, I approve s1"):
         chat.say(word, plan(grant("user:eve@x.com")))
         assert chat.changes == []
 
 
-def test_the_approval_names_them_in_both_languages():
+def test_the_approval_names_them():
     chat = ask(f"let {SAM} in", f"user:{SAM}")
     view = plan_view(chat.state)
     assert view["agree_text"] == f"yes, I approve {SAM}" and f"**yes, I approve {SAM}**" in chat.reply
     assert view["plan_steps"][0]["grant"] == {"who": SAM, "text": f"Give `{SAM}` permission to see and download the files in the bucket `demo-photos`"}
-    chat = ask(f"¿puedes dar acceso a {SAM}?", f"user:{SAM}")
-    view = plan_view(chat.state)
-    assert view["agree_text"] == f"sí, apruebo {SAM}"
-    assert view["plan_steps"][0]["grant"]["text"] == f"Dar a `{SAM}` permiso para ver y descargar los archivos de el depósito `demo-photos`".replace("de el", "del")
-    chat.say("sí")
+    chat.say("yes")
     assert chat.changes == []
     chat.say(view["agree_text"])
     assert any(f"--member=user:{SAM}" in c for c in chat.changes)
@@ -258,10 +253,8 @@ def test_naming_someone_with_no_plan_builds_nothing():
     "typed, member",
     [
         ("let the group devs@example.com in", "group:devs@example.com"),
-        ("el grupo devs@example.com puede verlo", "group:devs@example.com"),
         ("let everyone at acme.com in", "domain:acme.com"),
         ("let anyone with an acme.com address in", "domain:acme.com"),
-        ("deja entrar a todos en acme.com", "domain:acme.com"),
     ],
 )
 def test_many_people_always_need_their_own_approval(typed, member):
@@ -278,7 +271,6 @@ def test_many_people_always_need_their_own_approval(typed, member):
 def test_a_service_account_the_user_names():
     robot = f"robot@{PROJECT}.iam.gserviceaccount.com"
     assert not is_asked(ask(f"let the service account {robot} in", f"serviceAccount:{robot}"))
-    assert not is_asked(ask(f"dale acceso a la cuenta de servicio {robot}", f"serviceAccount:{robot}"))
     assert is_asked(ask(f"let the service account {robot} in", f"user:{robot}"))
 
 
@@ -297,4 +289,3 @@ def test_a_vm_shows_its_zone():
     chat = Chat()
     chat.say("a vm", plan(step("compute.create_vm", instance="demo-vm", zone="europe-west1-b")))
     assert "Zone: `europe-west1-b`." in plan_view(chat.state)["plan_steps"][0]["facts"]
-    assert "Zona: `europe-west1-b`." in plan_facts.facts("compute.create_vm", {"instance": "a", "zone": "europe-west1-b"}, "es")

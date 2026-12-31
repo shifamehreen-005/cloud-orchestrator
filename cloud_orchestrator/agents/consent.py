@@ -10,6 +10,7 @@ import re
 import threading
 import unicodedata
 import uuid
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -30,7 +31,6 @@ BUILD, CANCEL, NO_PLAN, NOT_COVERED, ASK_MODEL = "build", "cancel", "no_plan", "
 class Decision:
     kind: str
     approved: list[str] = field(default_factory=list)  # Ids of the steps that need more than a plain yes.
-    spanish: bool = False
 
 
 def decide(message: str, state: Any) -> Decision:
@@ -45,33 +45,31 @@ def decide(message: str, state: Any) -> Decision:
     plan = waiting_plan(state)
     steps = plan.steps if plan else []
     if plan and _only(_plain(message), _NO, _NO_POLITE):
-        return Decision(CANCEL, spanish=_is_spanish(message))
+        return Decision(CANCEL)
     people = plan_facts.people_to_name(steps, plan.project) if plan else {}
     covered = _yes(message, steps, people)
     if covered is None:
         return Decision(ASK_MODEL)
-    spanish = _is_spanish(message)
     if plan is None:
         asked = state.get("needs_clarification") and state.get("clarification_questions")
-        return Decision(ASK_MODEL if asked else NO_PLAN, spanish=spanish)  # "yes" may answer a question.
+        return Decision(ASK_MODEL if asked else NO_PLAN)  # "yes" may answer a question.
     if not _covers(covered, steps, people):
-        return Decision(NOT_COVERED, spanish=spanish)
+        return Decision(NOT_COVERED)
     if not _claim(state.get(WAITING)["id"]):
-        return Decision(NO_PLAN, spanish=spanish)  # A second click got here first.
+        return Decision(NO_PLAN)  # A second click got here first.
     gated = {*people, *(step.id for step in [*paid_steps(steps), *own_approval_steps(steps)])}
-    return Decision(BUILD, sorted(gated), spanish)
+    return Decision(BUILD, sorted(gated))
 
 
-def offer(state: Any) -> None:
-    """Remember that the plan on the session was just shown in full, with a way to say yes."""
+def offer(state: Any, warnings: Iterable[str] = ()) -> None:
+    """Remember that the plan on the session was just shown in full, with these warnings and a way to say yes."""
     plan = session_plan(state)
     if plan is not None and guard_cleared(state) and state.get("plan_hash") == plan.plan_hash():
         state[WAITING] = {
             "id": uuid.uuid4().hex,
             "hash": plan.plan_hash(),
             "notes": list(state.get("plan_notes") or []),
-            "whys": dict(state.get("step_whys") or {}),
-            "warnings": list(state.get("guard_reasons") or []),
+            "warnings": list(warnings),
         }
 
 
@@ -121,13 +119,13 @@ def needs_own_approval(step: PlanStep) -> bool:
     return bool((action and action.destructive) or plan_facts.risks(step.action, step.params))
 
 
-def approval_text(step: PlanStep, language: str) -> str:
+def approval_text(step: PlanStep) -> str:
     """What approving this step allows, or "" when a plain yes is enough."""
     if not needs_own_approval(step):
         return ""
     name = next((v for k, v in step.params.items() if v and naming.is_name_param(step.action, k)), "")
-    risks = [text.rstrip(".") for text in plan_facts.risks(step.action, step.params, language)]
-    return (". ".join(risks) or purpose(step.action, language)) + (f" (`{name}`)" if name else "")
+    risks = [text.rstrip(".") for text in plan_facts.risks(step.action, step.params)]
+    return (". ".join(risks) or purpose(step.action)) + (f" (`{name}`)" if name else "")
 
 
 def _to_name(steps: list[PlanStep], people: dict[str, str]) -> tuple[list[str], list[str]]:
@@ -137,60 +135,50 @@ def _to_name(steps: list[PlanStep], people: dict[str, str]) -> tuple[list[str], 
     return ids, list(dict.fromkeys(given))
 
 
-def agree_text(steps: list[PlanStep], language: str, project: str = "") -> str:
+def agree_text(steps: list[PlanStep], project: str = "") -> str:
     """The exact sentence that builds this plan. `decide` accepts it."""
-    es = language == "es"
     people = plan_facts.people_to_name(steps, project)
     ids, names = _to_name(steps, people)
-    both = " y " if es else " and "
 
     def sentence(ids: list[str]) -> str:
-        named = both.join([*ids, *names])
-        parts = ([("acepto el costo" if es else "I accept the cost")] if paid_steps(steps) else []) + (
-            [f"apruebo {named}" if es else f"I approve {named}"] if named else []
-        )
-        return ", ".join(["sí" if es else "yes", *([both.join(parts)] if parts else [])])
+        named = " and ".join([*ids, *names])
+        parts = (["I accept the cost"] if paid_steps(steps) else []) + ([f"I approve {named}"] if named else [])
+        return ", ".join(["yes", *([" and ".join(parts)] if parts else [])])
 
     text = sentence(ids)
     # Too long, or ids that are not read as names: approve them together.
-    return text if _covers(_yes(text, steps, people), steps, people) else sentence(["todo" if es else "all"])
+    return text if _covers(_yes(text, steps, people), steps, people) else sentence(["all"])
 
 
-def how_to_agree(steps: list[PlanStep], language: str, project: str = "") -> str:
+def how_to_agree(steps: list[PlanStep], project: str = "") -> str:
     """The exact words that build this plan."""
-    es = language == "es"
     people = plan_facts.people_to_name(steps, project)
     paid, gated = paid_steps(steps), [s for s in steps if s.id in people or needs_own_approval(s)]
     if not paid and not gated:
-        return "Responde **sí** para construirlo." if es else "Reply **yes** to build it."
+        return "Reply **yes** to build it."
     # The approval names a step id or a person, so say what that step does.
-    own = "El paso {} necesita su propia aprobación: {}." if es else "Step {} needs its own approval: {}."
+    own = "Step {} needs its own approval: {}."
     what = " ".join(
-        own.format(s.id, plan_facts.grant_text(s, language) if s.id in people else approval_text(s, language)) for s in gated
+        own.format(s.id, plan_facts.grant_text(s) if s.id in people else approval_text(s)) for s in gated
     )
-    why = ("Este plan puede costar dinero." if es else "This plan can cost money.") if paid else ""
-    ask = "Para aceptar, escribe" if es else "To agree, type"
-    return f"{f'{why} {what}'.strip()} {ask}: **{agree_text(steps, language, project)}**"
+    why = "This plan can cost money." if paid else ""
+    ask = "To agree, type"
+    return f"{f'{why} {what}'.strip()} {ask}: **{agree_text(steps, project)}**"
 
 
 # --- Reading the message. Every word must be on a list; one other word means it is not a yes. ---
 
 _YES = (
     "yes|yep|yeah|yup|ok|okay|sure|go ahead|do it|proceed|confirm|confirmed|agreed|i agree|approved?|i approve|"
-    "(?:build|create|make|set up) (?:it|them|this|that|this plan|the plan)|set (?:it|them) up|"
-    "si|vale|dale|claro|adelante|hazlo|crealo|crealos|construyelo|construyelos|de acuerdo|procede|confirmo|acepto|apruebo"
+    "(?:build|create|make|set up) (?:it|them|this|that|this plan|the plan)|set (?:it|them) up"
 )
-_POLITE = "please|now|and|then|por favor|ahora|ya|y"
+_POLITE = "please|now|and|then"
 _NO = (
     "no|nope|stop|cancel|cancel it|cancel that|never mind|nevermind|forget it|dont|do not|dont build it|"
-    "do not build it|not now|cancela|cancelar|cancelalo|para|detente|olvidalo|dejalo|no lo hagas|ahora no"
+    "do not build it|not now"
 )
-_NO_POLITE = "please|thanks|thank you|por favor|gracias"
-_COST = r"(?:(?:i|we) accept the costs?|acepto (?:el|los) cost(?:o|e|os|es))"
-_SPANISH = re.compile(
-    r"\b(?:si|vale|dale|claro|adelante|hazlo|crealos?|construyelos?|de acuerdo|procede|confirmo|acepto|apruebo|"
-    r"autorizo|por favor|cancela|cancelar|cancelalo|para|detente|olvidalo|dejalo|no lo hagas|ahora no|gracias)\b"
-)
+_NO_POLITE = "please|thanks|thank you"
+_COST = r"(?:i|we) accept the costs?"
 _MAX_LENGTH = 400  # Room for our own sentence with 40 step ids, the most a plan can have.
 
 
@@ -199,7 +187,7 @@ def _plain(text: str) -> str:
     letters = unicodedata.normalize("NFKD", (text or "").lower())
     letters = "".join(c for c in letters if not unicodedata.combining(c))
     letters = re.sub(r"['’`*\"“”]", "", letters)
-    return " ".join(re.sub(r"[,!¡;:]|\.+(?=\s|$)", " ", letters).split())
+    return " ".join(re.sub(r"[,!;:]|\.+(?=\s|$)", " ", letters).split())
 
 
 def _only(text: str, words: str, polite: str) -> bool:
@@ -209,10 +197,6 @@ def _only(text: str, words: str, polite: str) -> bool:
         and bool(re.fullmatch(rf"(?:(?:{words}|{polite})(?: |$))+", text))
         and bool(re.search(rf"(?<!\S)(?:{words})(?!\S)", text))
     )
-
-
-def _is_spanish(message: str) -> bool:
-    return bool(_SPANISH.search(_plain(message)))
 
 
 @dataclass
@@ -246,7 +230,7 @@ def _yes(message: str, steps: list[PlanStep], people: dict[str, str] | None = No
         return None
     covered = _Covered()
     # Compared as typed: a letter that only looks the same is someone else.
-    typed = {word.strip("*`\"“”.!¡;:()<>") for word in re.split(r"[\s,]+", (message or "").lower())}
+    typed = {word.strip("*`\"“”.!;:()<>") for word in re.split(r"[\s,]+", (message or "").lower())}
 
     def cost(_match: re.Match) -> str:
         covered.cost = True
@@ -258,7 +242,7 @@ def _yes(message: str, steps: list[PlanStep], people: dict[str, str] | None = No
             named = any(f" {_plain(name)} " in said for name in (step.id, step.action) if _plain(name))
             if named:
                 covered.ids.add(step.id)
-            if named or re.search(r" (?:all|everything|todo|todos|todas) ", said):
+            if named or re.search(r" (?:all|everything) ", said):
                 covered.named.add(step.id)
         covered.people.update(a for a in addresses if a in typed and f" {_plain(a)} " in said)
         return "yes"
@@ -266,10 +250,10 @@ def _yes(message: str, steps: list[PlanStep], people: dict[str, str] | None = No
     names = {_plain(n) for s in steps for n in (s.id, s.action)} - {""}
     known = sorted(map(re.escape, names), key=len, reverse=True) if steps else [r"s\d+", r"[a-z_]+\.[a-z_]+"]
     known += sorted((re.escape(_plain(a)) for a in addresses), key=len, reverse=True)
-    name = "|".join([*known, "all|everything|todo|todos|todas", _ADDRESS])
+    name = "|".join([*known, "all|everything", _ADDRESS])
     text = re.sub(rf"(?<!\S){_COST}(?!\S)", cost, text)
     text = re.sub(
-        rf"(?<!\S)(?:(?:i|we) )?(?:approved?|autorizo|apruebo) (?P<names>(?:{name})(?: (?:(?:and|y) )?(?:{name}))*)(?!\S)",
+        rf"(?<!\S)(?:(?:i|we) )?approved? (?P<names>(?:{name})(?: (?:and )?(?:{name}))*)(?!\S)",
         approval,
         text,
     )

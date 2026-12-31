@@ -139,21 +139,21 @@ def _opened(item: Mapping[str, Any]) -> Optional[bool]:
     return public if isinstance(public, bool) else None
 
 
-def access(pieces: Iterable[Mapping[str, Any]], language: str = "en") -> str:
+def access(pieces: Iterable[Mapping[str, Any]]) -> str:
     """Who was given access in this chat, or "" when nobody was."""
     from orchestrator_core.plan_facts import granted_text
 
-    es, said = language == "es", []
+    said = []
     for piece in pieces:
         action, resource, status = (str(piece.get(key) or "") for key in ("action", "resource", "status"))
         if piece.get("public") and status in _KEPT:
-            said.append(f"cualquier persona en internet puede abrir `{resource}`" if es else f"anyone on the internet can open `{resource}`")
+            said.append(f"anyone on the internet can open `{resource}`")
         elif action in _GRANTS and status == "updated" and (given := _GRANTED.match(str(piece.get("message") or ""))):
             kind, _, name = resource.partition(":") if action == "iam.grant_resource_role" else ("", "", "")
-            said.append(granted_text(given[2], given[1], kind, name, language))
+            said.append(granted_text(given[2], given[1], kind, name))
     if not said:
         return ""
-    return f"{'Acceso dado en este chat' if es else 'Access given in this chat'}: {'; '.join(dict.fromkeys(said))}."
+    return f"Access given in this chat: {'; '.join(dict.fromkeys(said))}."
 
 
 def _inside(action: str, resource: str, steps: Iterable[Mapping[str, Any]]) -> str:
@@ -178,34 +178,33 @@ def was_built(item: Mapping[str, Any]) -> bool:
     return item.get("status") == "created" and not outcome(item) and bool(action is None or action.creates)
 
 
-def line(pieces: Iterable[Mapping[str, Any]], language: str = "en") -> str:
+def line(pieces: Iterable[Mapping[str, Any]]) -> str:
     """The one line that ends an answer."""
     pieces = list(pieces)
-    es = language == "es"
     asked = [p for p in pieces if outcome(p) == "asked"]
     left = [p for p in pieces if outcome(p) in _LEFT]
-    said = {"partly": "quedó a medias" if es else "partly set up", "unsure": "sin confirmar, revisa Google Cloud" if es else "not sure, check Google Cloud"}
+    said = {"partly": "partly set up", "unsure": "not sure, check Google Cloud"}
     made = ", ".join(filter(None, [
-        _names([p for p in pieces if was_built(p)], language),
-        *(f"{_names([p], language)} ({said[outcome(p)]})" for p in left),
+        _names([p for p in pieces if was_built(p)]),
+        *(f"{_names([p])} ({said[outcome(p)]})" for p in left),
     ]))
-    removed = _names([p for p in pieces if p.get("status") == "deleted"], language)
-    started = _names([p for p in asked if not removes(str(p.get("action")))], language)
-    leaving = _names([p for p in asked if removes(str(p.get("action")))], language)
+    removed = _names([p for p in pieces if p.get("status") == "deleted"])
+    started = _names([p for p in asked if not removes(str(p.get("action")))])
+    leaving = _names([p for p in asked if removes(str(p.get("action")))])
     if not made:
-        made = ("nada que siga ahí" if es else "nothing that is still there") if removed else ("nada todavía" if es else "nothing yet")
-    parts = [f"{'Construido en este chat' if es else 'Built in this chat'}: {made}."]
+        made = "nothing that is still there" if removed else ("nothing yet")
+    parts = [f"Built in this chat: {made}."]
     if any(tier(str(p.get("action"))) == "paid" for p in left):
-        parts.append("Lo que quedó a medias también puede costar dinero." if es else "What isn't finished can still cost money.")
+        parts.append("What isn't finished can still cost money.")
     if started:
-        parts.append(f"{'Pedido, sin terminar la última vez que miré' if es else 'Asked for, not finished when I last looked'}: {started}.")
+        parts.append(f"Asked for, not finished when I last looked: {started}.")
     if leaving:
-        parts.append(f"{'Borrado pedido, sin terminar la última vez que miré' if es else 'Removal asked for, not finished when I last looked'}: {leaving}.")
+        parts.append(f"Removal asked for, not finished when I last looked: {leaving}.")
     if removed:
-        parts.append(f"{'Quitado' if es else 'Removed'}: {removed}.")
+        parts.append(f"Removed: {removed}.")
     return " ".join(parts)
 
 
-def _names(pieces: list[Mapping[str, Any]], language: str) -> str:
-    names = [str(p.get("resource") or "") or type_name(str(p.get("action") or ""), language) for p in pieces]
+def _names(pieces: list[Mapping[str, Any]]) -> str:
+    names = [str(p.get("resource") or "") or type_name(str(p.get("action") or "")) for p in pieces]
     return ", ".join(f"`{name}`" for name in dict.fromkeys(names))

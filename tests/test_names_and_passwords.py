@@ -9,17 +9,17 @@ import pytest
 from orchestrator_core.secrecy import hide_typed, talks_of_a_password, why_hidden
 
 SPELLINGS = [
-    "the pword is {}", "paswrod {}", "the p.w. is {}", "my p.w is {}", "passw {}", "psswd {}", "pasvord {}", "pas: {}", "la contra es {}", "mi contra {}",
-    "mi contra: {}", "contra: {}", "passwrod is {}", "pssword {}", "passwor {}", "pasword {}", "passowrd {}", "apssword {}", "psasword {}", "passwords {}",
-    "pass wrd {}", "contaseña {}", "contrsaeña {}", "la cotraseña es {}", "mi contrseña es {}", "la contrasna es {}", "contrasenya {}", "passwort: {}",
-    "clabe {}", "la calve es {}", "the pass is {}", "with pass {}", "pass {}", "the pin is {}", "pword={}", "set up a postgres database, the pword is {}",
-    "necesito una base postgres, la contra es {}", "make a postgres database, paswrod {}", "paswd {}", "pasahrase {}", "passcdoe {}", "la clvae es {}",
+    "the pword is {}", "paswrod {}", "the p.w. is {}", "my p.w is {}", "passw {}", "psswd {}", "pasvord {}", "pas: {}",
+    "passwrod is {}", "pssword {}", "passwor {}", "pasword {}", "passowrd {}", "apssword {}", "psasword {}", "passwords {}",
+    "pass wrd {}", "passwort: {}",
+    "the pass is {}", "with pass {}", "pass {}", "the pin is {}", "pword={}", "set up a postgres database, the pword is {}",
+    "make a postgres database, paswrod {}", "paswd {}", "pasahrase {}", "passcdoe {}",
 ]
 NOT_ONE = [
-    "in the past Kitty paid", "scan the passport of Kitty", "a list of each passenger Kitty has", "more contrast for Kitty", "estoy en contra de Kitty",
-    "todo está en mi contra, dice Kitty", "lucha contra Kitty", "pass the message to Kitty", "pass it on to Kitty", "pass Kitty's photos along", "I want to pass Kitty a note",
-    "un contraste para Kitty", "un contrato con Kitty", "la clase de Kitty", "the postcode of Kitty", "a crossword for Kitty", "paraphrase what Kitty said",
-    "el pasaporte de Kitty", "the passage Kitty read", "a passing note from Kitty", "a boarding pass for Kitty", "la palabra clave es Kitty", "a compass for Kitty",
+    "in the past Kitty paid", "scan the passport of Kitty", "a list of each passenger Kitty has", "more contrast for Kitty",
+    "lucha contra Kitty", "pass the message to Kitty", "pass it on to Kitty", "pass Kitty's photos along", "I want to pass Kitty a note",
+    "the postcode of Kitty", "a crossword for Kitty", "paraphrase what Kitty said",
+    "the passage Kitty read", "a passing note from Kitty", "a boarding pass for Kitty", "a compass for Kitty",
 ]
 
 
@@ -44,11 +44,9 @@ ORDINARY = [
     "put the OpenAI key in Secret Manager as demo-openai", "students log in with their @uni.edu email", "what's the difference between a token and a key?",
     "add a pub/sub topic for new sign-ups", "let ana@example.com read the secret demo-login", "rotate the password every 90 days",
     "make the primary key user_id in the BigQuery table orders", "Set up Cloud SQL MySQL 8 for a Laravel login system, budget 20 dollars",
-    "quiero guardar la clave de Stripe en un secreto", "crea una base Postgres con un usuario llamado tienda y contraseña",
-    "necesito un login para mi panadería", "borra el secreto demo-login", "la palabra clave es rapidez, quiero algo barato", "keep a log on every order from Shopify",
+    "keep a log on every order from Shopify",
     "delete the secret demo-login", "delete the secret rosebud", "delete the key prod2key", "create a secret rosebud", "create a user sam99 with a password", "use the login rosebud",
-    "open the secret demo-login", "a secret called rosebud", "a bucket named Rosebud and a password", "the name is rosebud", "the name is prod2key", "el nombre es rosebud",
-    "borra el secreto rosebud", "crea el usuario tienda99 con contraseña", "se llama rosebud y tiene contraseña",
+    "open the secret demo-login", "a secret called rosebud", "a bucket named Rosebud and a password", "the name is rosebud", "the name is prod2key",
 ]
 
 
@@ -69,8 +67,8 @@ def test_a_password_next_to_a_name_is_still_hidden(text):
 
 
 @pytest.mark.parametrize("text", [
-    "photos is my password", "make photos the password", "password: my photos 22", "password — photos", "password “photos”", "fotos es mi contraseña",
-    "store photos99 in secret manager", "store rosebud in secret manager", "guarda rosebud en secret manager",
+    "photos is my password", "make photos the password", "password: my photos 22", "password — photos", "password “photos”",
+    "store photos99 in secret manager", "store rosebud in secret manager",
 ])
 def test_a_password_made_of_ordinary_words_is_hidden(text):
     hidden = hide_typed(text)
@@ -84,7 +82,7 @@ def test_sentences_about_a_password_stay(text):
 
 GIVEN = [
     "my password is {}", "password: {}", "the password needs to be {}", "I'll use {} for the password", "make {} the password", "{} should be the password",
-    "mi contraseña es {}", "ponle {} de contraseña", "quiero que {} sea la contraseña", "log in with sam and {}", "api key {}", "the pword is {}", "pass={}",
+    "log in with sam and {}", "api key {}", "the pword is {}", "pass={}",
 ]
 
 
@@ -99,7 +97,7 @@ def test_a_key_with_no_words_around_it_is_called_one():
 
 
 @pytest.mark.parametrize("text", [
-    "I need a password for my bakery Rosebud Buns", "store the database password for Rosebud", "una contraseña para mi panadería Rosebud",
+    "I need a password for my bakery Rosebud Buns", "store the database password for Rosebud",
 ])
 def test_a_word_hidden_for_safety_is_only_asked_about(text):
     hidden = hide_typed(text)

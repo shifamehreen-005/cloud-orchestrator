@@ -77,7 +77,6 @@ def damaged():
 
 
 def test_a_list_that_was_set_aside_is_still_mentioned(damaged, capsys, monkeypatch, screen):  # noqa: F811
-    monkeypatch.setattr(terminal, "own_language", lambda: "en")
     [aside] = ledger.set_aside(damaged)
     assert cleanup.run_cleanup(["--list-only"], prompt=lambda _m: "") == 1
     out = capsys.readouterr().out
@@ -144,7 +143,6 @@ def test_a_bad_entry_that_cannot_be_moved_still_does_not_hide_the_others(tmp_pat
 
 
 def test_a_name_cannot_play_tricks_on_the_terminal(capsys, monkeypatch):
-    monkeypatch.setattr(terminal, "own_language", lambda: "en")
     ledger.saved().add(upload("a\x1b[2Jb\u202fc\u202ed.png"))
     cleanup.run_cleanup(["--list-only"], prompt=lambda _m: "")
     out = capsys.readouterr().out

@@ -18,8 +18,6 @@ from cloud_orchestrator.agents.orchestrator.tests.test_consent import (  # noqa:
 
 SMALL = "Cost: usually $0 for a small test, within Google's monthly free limits."
 DONE = "When you're done, remove everything so you don't keep paying."
-SMALL_ES = "Costo: normalmente $0 para una prueba pequeña, dentro de los límites gratuitos mensuales de Google."
-DONE_ES = "Cuando termines, borra todo para no seguir pagando."
 
 SQL = step("cloud_sql.create_instance", "s4", instance="demo-sql", root_password="DummyPass-123")
 GKE = step("gke.create_autopilot_cluster", "s5", cluster_name="demo-gke")
@@ -41,24 +39,21 @@ def steps_of(*raw):
 # --- agree_text ---------------------------------------------------------------
 
 
-@pytest.mark.parametrize("language", ["en", "es"])
 @pytest.mark.parametrize("name", PLANS)
-def test_the_offered_words_build_the_plan(name, language):
+def test_the_offered_words_build_the_plan(name):
     chat = Chat()
     chat.say("a place for photos", plan(*PLANS[name]))
     steps = consent.waiting_plan(chat.state).steps
-    words = consent.agree_text(steps, language)
+    words = consent.agree_text(steps)
     decision = consent.decide(words, chat.state)
     assert decision.kind == consent.BUILD
-    assert decision.spanish is (language == "es")
-    assert f"**{words}**" in consent.how_to_agree(steps, language)
+    assert f"**{words}**" in consent.how_to_agree(steps)
 
 
 def test_the_exact_words():
-    assert consent.agree_text(steps_of(BUCKET), "en") == "yes"
-    assert consent.agree_text(steps_of(BUCKET), "es") == "sí"
-    assert consent.agree_text(steps_of(VM), "en") == "yes, I accept the cost"
-    assert consent.agree_text(steps_of(VM, DELETE), "en") == "yes, I accept the cost and I approve s3"
+    assert consent.agree_text(steps_of(BUCKET)) == "yes"
+    assert consent.agree_text(steps_of(VM)) == "yes, I accept the cost"
+    assert consent.agree_text(steps_of(VM, DELETE)) == "yes, I accept the cost and I approve s3"
 
 
 # --- the snapshot part --------------------------------------------------------
@@ -125,18 +120,17 @@ def test_a_blocked_plan_says_why_and_offers_no_yes():
 
 
 def test_a_small_plan_is_usually_zero():
-    line = costs.cost_line(steps_of(BUCKET), "en")
+    line = costs.cost_line(steps_of(BUCKET))
     assert line == f"{SMALL} {DONE}"
-    assert costs.cost_line(steps_of(BUCKET), "es") == f"{SMALL_ES} {DONE_ES}"
 
 
 def test_known_prices_come_with_their_source():
-    line = costs.cost_line(steps_of(SQL, BUCKET), "en")
+    line = costs.cost_line(steps_of(SQL, BUCKET))
     assert line.startswith("Cost: SQL database server can cost money even when nobody uses it.")
     assert "starts at about $8 a month ($0.0105 an hour), storage extra" in line
     assert "https://cloud.google.com/sql/docs/mysql/pricing" in line
     assert line.endswith(DONE)
-    gke = costs.cost_line(steps_of(GKE), "en")
+    gke = costs.cost_line(steps_of(GKE))
     assert "$0.10 an hour for each cluster, computing extra" in gke
     assert "https://cloud.google.com/kubernetes-engine/pricing" in gke
     assert costs.PRICES_CHECKED == "2026-12-30"
@@ -144,10 +138,9 @@ def test_known_prices_come_with_their_source():
     assert cloud_sql.DEFAULT_TIER == "db-f1-micro"
 
 
-@pytest.mark.parametrize("language,words", [("en", "Check the price first"), ("es", "Mira el precio primero")])
-def test_an_unknown_price_is_never_invented(language, words):
-    line = costs.cost_line(steps_of(VM), language)
-    assert f"[{words}](https://cloud.google.com/" in line
+def test_an_unknown_price_is_never_invented():
+    line = costs.cost_line(steps_of(VM))
+    assert "[Check the price first](https://cloud.google.com/" in line
     assert "$" not in line
 
 
@@ -155,7 +148,7 @@ def test_every_paid_action_has_a_line_without_a_made_up_price():
     from orchestrator_core.registry import all_actions
 
     for name, action in all_actions().items():
-        line = costs.cost_line([{"id": "s1", "action": name, "params": {}}], "en")
+        line = costs.cost_line([{"id": "s1", "action": name, "params": {}}])
         if costs.removes(name):
             assert line == ""  # Taking something away has no cost.
             continue
@@ -167,19 +160,18 @@ def test_every_paid_action_has_a_line_without_a_made_up_price():
 
 @pytest.mark.parametrize("piece, cheaper", [(SQL, "Firestore"), (VM, "Cloud Run"), (GKE, "Cloud Run")])
 def test_a_paid_piece_names_the_cheaper_one_we_can_make(piece, cheaper):
-    assert cheaper in costs.cost_line(steps_of(piece), "en") and cheaper in costs.cost_line(steps_of(piece), "es")
-    assert cheaper not in costs.cost_line(steps_of(BUCKET), "en")
+    assert cheaper in costs.cost_line(steps_of(piece))
+    assert cheaper not in costs.cost_line(steps_of(BUCKET))
 
 
 def test_the_cheaper_piece_is_not_offered_when_it_is_in_the_plan():
-    assert "instead" not in costs.cost_line(steps_of(SQL, DB), "en")
+    assert "instead" not in costs.cost_line(steps_of(SQL, DB))
 
 
 def test_a_second_database_can_cost_money():
     extra = "If this project already has a database, a second one can cost money."
-    assert extra in costs.cost_line(steps_of(DB), "en")
-    assert extra not in costs.cost_line(steps_of(BUCKET), "en")
-    assert "una segunda puede costar dinero" in costs.cost_line(steps_of(DB), "es")
+    assert extra in costs.cost_line(steps_of(DB))
+    assert extra not in costs.cost_line(steps_of(BUCKET))
 
 
 @pytest.mark.parametrize(
@@ -187,15 +179,13 @@ def test_a_second_database_can_cost_money():
     [
         ("a place for photos", BUCKET, f"{SMALL} {DONE}"),
         ("a small computer", VM, "Virtual machine can cost money even when nobody uses it."),
-        ("¿puedes crear un lugar para fotos?", BUCKET, f"{SMALL_ES} {DONE_ES}"),
-        ("¿puedes crear una máquina?", VM, "Máquina virtual puede costar dinero aunque nadie la use."),
     ],
 )
 def test_the_chat_says_the_cost_before_the_yes(text, raw, expected):
     reply = Chat().say(text, plan(raw))
-    agree = max(reply.find("**yes"), reply.find("**sí"))
+    agree = reply.find("**yes")
     assert 0 < reply.index(expected) < agree
-    assert not re.search(r"\| (free|gratis|paid|de pago) \|", reply)
+    assert not re.search(r"\| (free|paid) \|", reply)
 
 
 # --- honest words about messages ----------------------------------------------

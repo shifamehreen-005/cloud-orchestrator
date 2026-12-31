@@ -1,7 +1,7 @@
 """Words that stay readable in a message about a password. Every other word in it is hidden.
 
 Only words people need to describe an app belong here. Leave out anything that makes a likely
-password: pets, colours, seasons, names, places, teams. Lower case, without accents.
+password: pets, colours, seasons, names, places, teams. Lower case.
 """
 
 ENGLISH = """
@@ -85,43 +85,6 @@ compute monitoring artifact registry autopilot helm terminal debian linux window
 europe usa america asia australia spanish english
 """
 
-SPANISH = """
-el la los las lo un una unos unas al del de y e o u ni que quien quienes cual cuales cuando donde como cuanto cuanta cuantos porque pues
-si no nunca siempre tambien tampoco ya aun todavia muy mas menos mucho mucha muchos muchas poco poca pocos algo alguien algun alguna
-algunos nada nadie ningun ninguno ninguna todo toda todos todas otro otra otros otras mismo misma cada solo sola
-yo tu tus el ella nosotros ellos ellas usted ustedes me te se nos les le mi mis su sus nuestro nuestra mio mia
-a ante bajo con contra desde durante en entre hacia hasta para por segun sin sobre tras aqui ahi alli asi antes despues luego ahora hoy
-ayer manana primero primera segundo segunda ultimo ultima siguiente
-es son soy eres somos era eran fue fueron ser sea sean sera seran seria esta estan estoy estaba estar este esto estos estas ese esa eso esos esas
-ha han he hay haber habia va van voy vamos ir a tiene tienen tengo tenemos tener tenia tenga puede pueden puedes puedo podemos poder pueda podria
-debe deben deberia quiero quiere quieren querer quisiera necesito necesita necesitan necesitamos necesitar hace hacen hago hacer haz haga
-da dan dar dame dale deja dejar dejes deje pon ponle poner pone ponlo quita quitar quitale saca sacar di dime decir dice
-agrega agregar anade anadir añadir abre abrir acepta aceptar acepto apruebo aprobar avisa avisar avisame aviso avisos ayuda ayudar borra borrar
-busca buscar cambia cambiar cambio cancela cancelar cierra cerrar comparte compartir comprueba conecta conectar construir construye copia copiar
-copias crea crear creo cuesta costo costos coste elimina eliminar entra entrar entran entrara enviar envia envie escribe escribir escribio escribi
-espera esperar explica funciona funcionar guarda guardar guardado guardada guardo guardas guardes hacerlo incluye iniciar inicia inicio
-instala lee leer lista listas llama llamada llamadas llamado llamados llamar llamalo manda mandar mira mostrar muestra mueve necesaria
-necesario olvida olvidar olvido olvidan paga pagar permite permitir pide pedir pega pegar probar prueba publica publicar publico puse recibe recibir recuerda
-recuerde recordar registra registrar registro registros reinicia restablecer rota sabe saber se sube subir suben tomar usa usar uso usan ver vea vean ve
-vende vender vuelve
-acceso aplicacion aplicaciones app archivo archivos base bases boton caja cambios carpeta casilla cita citas clave claves cliente clientes
-codigo comentario comentarios contrasena contrasenas correo correos cosa cosas cubo cubos cuenta cuentas datos deposito depositos dia dias
-direccion direcciones documento documentos ejemplo empleados empresa equipo error estado evento eventos foto fotos fecha forma formulario
-grupo hora horas imagen imagenes informacion inscripciones inventario invitados llave llaves lugar maquina maquinas mensaje mensajes mes
-meses minutos nombre nombres nota notas notificaciones nube numero pagina paginas pago pagos panel parte pedido pedidos permiso permisos persona personas
-pieza piezas plan planes pregunta problema producto productos proyecto recordatorio red redes regalo region reservas respuesta
-secreto secretos seguridad semana servicio servicios servidor servidores sesion sistema sitio subscripcion suscripcion suscripciones tabla tablas tarea
-tareas telefono tema temas texto tiempo tienda token tokens usuario usuarios valor valores version videos virtual web zona
-almacenamiento cualquier cualquiera quieres tienes puedas trabajo trabajos modelo cola colas entorno sistemas instancia instancias recurso recursos
-actualiza actualizar actualizaciones activa activar analizar empezar comenzar comprobar configurar configuracion descargar entregas facturacion facturas
-internet consola columna columnas fila filas linea lineas limite maximo minimo nivel orden paso pasos paquete precio precios puerto puertos tipo tamano
-amigos familia profesores padres alumnos estudiantes socios vecinos restaurante panaderia peluqueria clinica biblioteca gimnasio
-mientras fuera dentro arriba abajo casi bien mal solamente automaticamente
-abierto barato bueno buena corta corto diferente facil fuerte gratis grande importante larga largo lista listo mejor nuevo nueva nuevos nuevas
-pequeno pequena privado privada publica rapido segura seguro sencillo simple vieja viejo
-favor gracias hola vale claro dale adelante hazlo de acuerdo credencial credenciales
-"""
-
 # Products and tools people name next to a key or a login.
 PRODUCTS = """
 stripe openai anthropic shopify django laravel rails flask fastapi express nextjs node nodejs react vue angular svelte flutter android ios
@@ -130,4 +93,4 @@ supabase firebase mongodb redis mysql postgres postgresql sqlite prisma aws azur
 facebook instagram whatsapp telegram twitter linkedin tiktok youtube spotify microsoft oauth ssh sftp smtp saml jwt
 """
 
-WORDS = frozenset((ENGLISH + SPANISH + PRODUCTS).split())
+WORDS = frozenset((ENGLISH + PRODUCTS).split())

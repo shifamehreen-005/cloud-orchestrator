@@ -80,7 +80,6 @@ def _plan(**kwargs) -> dict[str, Any]:
         "questions": [],
         "approved": [],
         "reply": "Plan ready.",
-        "language": "en",
     }
     base.update(kwargs)
     return base
@@ -133,7 +132,6 @@ def test_dorm_flow_asks_then_plans_without_creating_buckets():
                 ],
                 "approved": [],
                 "reply": "I need the region, prefix, and password.",
-                "language": "en",
             },
             _plan(steps=DORM_STEPS, create_resources=False),
         ]
@@ -165,7 +163,7 @@ def test_dorm_flow_asks_then_plans_without_creating_buckets():
         assert "firestore.create_db" in actions
         assert "secret_manager.create_secret" in actions
         assert "DummyPass-123" not in second.reply
-        assert "```mermaid" in second.reply
+        assert "```" not in second.reply
         assert runner.commands == []
         diagram = visualize_plan(state=state)
         assert "flowchart LR" in diagram["mermaid"] or "flowchart TD" in diagram["mermaid"]
@@ -222,9 +220,9 @@ def test_four_message_answers_accumulate():
     state: dict[str, Any] = {}
     model = Scripted(
         [
-            {"questions": ["Who will use it?"], "steps": [], "project": "demo-project", "reply": "who?", "language": "en"},
-            {"questions": ["How many items?"], "steps": [], "project": "demo-project", "reply": "how many?", "language": "en"},
-            {"questions": ["What password?", "Where is it?"], "steps": [], "project": "demo-project", "reply": "password?", "language": "en"},
+            {"questions": ["Who will use it?"], "steps": [], "project": "demo-project", "reply": "who?"},
+            {"questions": ["How many items?"], "steps": [], "project": "demo-project", "reply": "how many?"},
+            {"questions": ["What password?", "Where is it?"], "steps": [], "project": "demo-project", "reply": "password?"},
             _plan(steps=DORM_STEPS),
         ]
     )
@@ -274,29 +272,6 @@ def test_change_of_mind_renames_and_offers_delete_if_created():
     assert changed.plan.steps[0].params["topic"] == "topic-two"
     assert "topic-one" in changed.reply
     assert "delete" in changed.reply.lower()
-
-
-def test_spanish_reply_stays_in_spanish():
-    state: dict[str, Any] = {}
-    model = Scripted(
-        [
-            {
-                "questions": ["¿Quién usará la lista?"],
-                "steps": [],
-                "project": "demo-project",
-                "reply": "Necesito saber quién usará la lista.",
-                "language": "es",
-            }
-        ]
-    )
-    result = plan_turn(
-        "Quiero crear un depósito para fotos y una lista de registros, por favor.",
-        state=state,
-        complete_fn=model,
-    )
-    assert result.language == "es"
-    assert result.needs_clarification
-    assert "Necesito" in result.reply
 
 
 def test_make_it_public_asks_for_approval():
@@ -362,7 +337,7 @@ def test_clarification_does_not_return_old_plan():
                 region="",
                 steps=[{"id": "s1", "action": "pubsub.create_topic", "params": {"topic": "events"}, "depends_on": []}],
             ),
-            {"questions": ["What should the new topic be called?"], "steps": [], "project": "demo-project", "reply": "Need a name.", "language": "en"},
+            {"questions": ["What should the new topic be called?"], "steps": [], "project": "demo-project", "reply": "Need a name."},
         ]
     )
     first = plan_turn("Plan a Pub/Sub topic called events. Diagram only.", state=state, complete_fn=model)

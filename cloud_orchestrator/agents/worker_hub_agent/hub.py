@@ -40,7 +40,7 @@ def execute_session_plan(tool_context: Optional[ToolContext] = None) -> dict[str
     state["worker_results"] = list(summary.get("results") or [])
     state["worker_summary"] = summary
     if not summary.get("dry_run"):
-        terminal.after_build(ledger.current(), str(state.get("reply_language") or "en"))
+        terminal.after_build(ledger.current())
         state["created_resources"] = built.after(
             state.get("created_resources") or [], summary.get("results") or [], plan.get("steps") or []
         )

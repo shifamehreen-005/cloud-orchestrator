@@ -72,7 +72,7 @@ def test_scripts_never_store_or_log_or_inject(script):
         assert source.startswith("./"), source
 
 
-@pytest.mark.parametrize("text", ["yes", "build it", "Create a bucket now", "yes, I accept the cost", "sí"])
+@pytest.mark.parametrize("text", ["yes", "build it", "Create a bucket now", "yes, I accept the cost"])
 def test_the_first_message_never_builds(monkeypatch, text):
     chat = scripted_server(monkeypatch, [BUCKET_PLAN])
     with fake_runner() as cloud, TestClient(chat) as client:
@@ -100,7 +100,7 @@ def test_only_the_yes_button_sends_an_approval():
     known = set(re.search(r'YES_WORDS = new Set\("([^"]+)"', steps).group(1).split())
     said = re.findall(r"[a-z]+", re.sub(r"\(\?:|\?", " ", f"{consent._YES} {consent._POLITE}"))
     # "approved?" and "costs?" have an optional last letter.
-    said += "approve approved i we accept the cost costs acepto el los coste autorizo apruebo all everything todo todos todas".split()
+    said += "approve approved i we accept the cost costs all everything".split()
     assert set(said) <= known
 
 
