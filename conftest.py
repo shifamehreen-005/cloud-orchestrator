@@ -34,10 +34,12 @@ os.environ["PUBLIC_HOST"] = "testserver,localhost,127.0.0.1"
 # Offline tests must not call Gemini. Agents constructed after this see the fake LLM.
 os.environ["FAKE_LLM"] = "1"
 
+from orchestrator_core import google_http
 from orchestrator_core.registry import discover
 from scripts.check_commands import Watch
 
 _watch = Watch()
+google_http._sender = None  # No test reaches Google. tests/test_google_http.py puts a pretend one here.
 
 
 @pytest.fixture(autouse=True)

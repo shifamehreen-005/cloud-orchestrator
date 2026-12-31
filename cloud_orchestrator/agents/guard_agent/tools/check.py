@@ -533,14 +533,19 @@ def _check_plan(plan: Plan | dict[str, Any] | str, questions: checks.Questions) 
     who = _command(project, "auth", "list", "--filter=status:ACTIVE")
     if parsed.create_resources:
         checks.forget()  # A build never relies on an earlier answer.
-    elif google_code.visitors_own():
-        questions.remember(google_code.login_mark(), project)
+    # Google gives a token only to a login that works, so then gcloud's list is not needed.
+    login = "" if google_code.visitors_own() else questions.login(project)
+    signed_in = bool(login) or google_code.visitors_own()
+    if parsed.create_resources:
+        pass  # Nothing is remembered for it either.
+    elif signed_in:
+        questions.remember(login or google_code.login_mark(), project)
     elif checks.anything_kept():
         questions.remember(_account(questions.ask(who)), project)
-    if not google_code.visitors_own():
+    if not signed_in:
         questions.start(who)
     _start_all(parsed, project, questions)
-    auth = runner.RunResult([], 0, '["code"]', "") if google_code.visitors_own() else questions.ask(who)
+    auth = runner.RunResult([], 0, '["code"]', "") if signed_in else questions.ask(who)
     if not auth.ok:
         kind = _stderr_kind(auth.stderr)
         statuses.append(BLOCK)
@@ -570,7 +575,7 @@ def _check_plan(plan: Plan | dict[str, Any] | str, questions: checks.Questions) 
             ).to_dict()
         )
 
-    if not parsed.create_resources and not google_code.visitors_own():
+    if not parsed.create_resources and not signed_in:
         questions.remember(_account(auth), project)
     described = questions.ask(_command(project, "projects", "describe", project), keep=True)
     if not described.ok:

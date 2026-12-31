@@ -135,7 +135,7 @@ def _pick(name: str, installs: tuple[str, ...]) -> Tool:
 
 def tool(name: str) -> Optional[Tool]:
     """The newest gcloud or bq on this computer that starts. None while a fake one is used."""
-    return _pick(name, _installs(name)) if _backend is _subprocess_backend else None
+    return _pick(name, _installs(name)) if is_real() else None
 
 
 def tool_problem(name: str) -> str:
@@ -196,6 +196,11 @@ def set_backend(backend: Optional[Backend]) -> None:
     """Tests swap in a fake. None restores the real subprocess backend."""
     global _backend
     _backend = backend or _subprocess_backend
+
+
+def is_real() -> bool:
+    """False while tests use a fake gcloud."""
+    return _backend is _subprocess_backend
 
 
 class Watcher:

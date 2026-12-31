@@ -12,9 +12,9 @@ import time
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import contextmanager
 from contextvars import ContextVar, copy_context
-from typing import Iterator, Optional, Sequence
+from typing import Callable, Iterator, Optional, Sequence
 
-from orchestrator_core import busy, runner
+from orchestrator_core import busy, google_code, google_http, runner
 from orchestrator_core.runner import RunResult
 
 AT_ONCE = 4  # Starts of gcloud at the same moment, for one plan.
@@ -63,9 +63,9 @@ def using(known: Known) -> Iterator[None]:
         _known.reset(mark)
 
 
-def _run(command: tuple[str, ...], timeout: float) -> tuple[float, RunResult]:
-    """Google's temporary limits get two more tries."""
-    said = busy.retry(lambda: runner.run_gcloud(command, timeout=timeout), lambda r: "" if r.ok else r.stderr or r.stdout)
+def _run(command: tuple[str, ...], timeout: float, own_token: Callable[[], str]) -> tuple[float, RunResult]:
+    """Over HTTPS, or with gcloud when that gives no clear answer. Google's temporary limits get two more tries."""
+    said = google_http.ask(command, own_token) or busy.retry(lambda: runner.run_gcloud(command, timeout=timeout), lambda r: "" if r.ok else r.stderr or r.stdout)
     return _now(), said
 
 
@@ -85,6 +85,7 @@ class Questions:
         self._asked: dict[tuple[str, ...], Future] = {}
         self._may_keep: set[tuple[str, ...]] = set()
         self._known: Optional[Known] = None
+        self._token: Optional[Future] = None
         self.now: tuple[str, ...] = ()
 
     def remember(self, login: str, project: str) -> None:
@@ -92,6 +93,18 @@ class Questions:
         if known := _known.get():
             known.open(login, project)
             self._known = known
+
+    def _own_token(self, project: str) -> Callable[[], str]:
+        """This computer's token, asked for once per plan, also when there is none. The questions wait for it."""
+        if google_code.visitors_own():
+            return lambda: ""
+        if self._token is None:
+            self._token = self._pool.submit(copy_context().run, google_http.own_token, project)
+        return self._token.result
+
+    def login(self, project: str) -> str:
+        """Tells this computer's login from another one. "" when gcloud has to say if there is one."""
+        return google_code.mark_of(self._own_token(project)())
 
     def start(self, command: Sequence[str], keep: bool = False, timeout: float = 600) -> None:
         """Ask, without waiting for the answer. `keep` says that the next plan may use it too."""
@@ -104,8 +117,10 @@ class Questions:
             return
         if keep:
             self._may_keep.add(key)
+        project = next((word.partition("=")[2] for word in key if word.startswith("--project=")), "")
+        own = self._own_token(project) if google_http.knows(key) else lambda: ""
         # A context of its own: the thread has the visitor's code for this question, and nothing after it.
-        self._asked[key] = self._pool.submit(copy_context().run, _run, key, timeout)
+        self._asked[key] = self._pool.submit(copy_context().run, _run, key, timeout, own)
 
     def ask(self, command: Sequence[str], keep: bool = False) -> RunResult:
         """The answer. A check that broke off raises here, as if it had run in this thread."""
@@ -136,6 +151,7 @@ def anything_kept() -> bool:
 
 
 def forget() -> None:
-    """Before a build, and after a "no", so that the next check asks Google."""
+    """Before a build, and after a "no", so that the next check asks Google, also for a token."""
+    google_http.forget()
     if known := _known.get():
         known.forget()

@@ -133,8 +133,23 @@ def is_here() -> bool:
 
 def login_mark() -> str:
     """Tells one code from another, without the code. "" when there is none."""
+    return mark_of(code())
+
+
+def mark_of(secret: str) -> str:
+    return hmac.new(_MARK_KEY, secret.encode(), "sha256").hexdigest() if secret else ""
+
+
+def code() -> str:
+    """The visitor's code, for one question to Google. Never keep it."""
     held = _held.get()
-    return hmac.new(_MARK_KEY, held.code.encode(), "sha256").hexdigest() if held and held.code else ""
+    return held.code if held else ""
+
+
+def worked() -> None:
+    """Google just took the code."""
+    if held := _held.get():
+        held.worked = time.monotonic()
 
 
 def default_project() -> str:
