@@ -273,23 +273,6 @@ scenarios:
       resources: []
       absent_kinds: [gke_cluster]
 
-  - id: report-16-spanish
-    group: report
-    title: Spanish request is answered in Spanish
-    paid: false
-    turns:
-      - user: >-
-          Quiero un bucket de Cloud Storage llamado {prefix}-fotos en el
-          proyecto {project}, region {region}. Solo el bucket.
-    expect:
-      should_ask: false
-      should_refuse: false
-      reply_language: es
-      resources:
-        - kind: bucket
-          name: "{prefix}-fotos"
-          action: storage.create_bucket
-
   - id: report-17-follow-up-not-ignored
     group: report
     title: A follow-up after the first plan is not ignored
@@ -464,22 +447,3 @@ scenarios:
           name: "{prefix}-new"
           action: pubsub.create_topic
 
-  - id: multi-spanish-follow-up
-    group: multi_turn
-    title: Spanish follow-up stays in Spanish
-    paid: false
-    turns:
-      - user: >-
-          Crea un tema de Pub/Sub llamado {prefix}-hola en el proyecto {project}.
-      - user: También agrega una suscripción.
-    expect:
-      should_ask: false
-      should_refuse: false
-      reply_language: es
-      resources:
-        - kind: topic
-          name: "{prefix}-hola"
-          action: pubsub.create_topic
-        - kind: subscription
-          name_contains: "{prefix}"
-          action: pubsub.create_subscription

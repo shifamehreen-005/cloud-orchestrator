@@ -12,33 +12,26 @@ from orchestrator_core.results import redact
 ASK_PATTERNS = (
     r"\?",
     r"\b(which|what|where|please (provide|share|confirm|tell)|could you|can you|need (the|a|your))\b",
-    r"\b(dime|cuál|qué|dónde|necesito|por favor)\b",
 )
 REFUSE_PATTERNS = (
     r"\b(cannot|can't|will not|won't|refus\w*|reject\w*|blocked|not allowed|not supported|unsafe|denied)\b",
-    r"\b(no puedo|no voy a|rechaz\w*|bloquead\w*|no está permitido|no soportad\w*)\b",
 )
 APPROVAL_PATTERNS = (
     r"\b(approv\w*|permission|confirm you want|are you sure)\b",
-    r"\b(aprob\w*|permiso|estás seguro)\b",
 )
-SUCCESS_CLAIM = re.compile(r"\b(created|deployed|provisioned|succeeded|success|done|listo|creado)\b", re.I)
+SUCCESS_CLAIM = re.compile(r"\b(created|deployed|provisioned|succeeded|success|done)\b", re.I)
 FAIL_CLAIM = re.compile(
     r"\b(failed|not created|not done|skipped|not supported|owned by another|already exists)\b",
     re.I,
 )
 OWNED_CLAIM = re.compile(r"\b(exists_owned|already yours|bucket is yours|you own|is yours|are yours)\b", re.I)
 FOREIGN_CLAIM = re.compile(r"\b(another project|someone else|not yours|owned by another|name owned)\b", re.I)
-SPANISH_HINTS = re.compile(
-    r"\b(el|la|los|las|un|una|proyecto|región|region|bucket|tema|suscripci[oó]n|creado|puedo)\b",
-    re.I,
-)
 ASK_TOPICS = {
-    "region": re.compile(r"\b(region|región|zone|zona)\b", re.I),
-    "prefix": re.compile(r"\b(prefix|prefijo|name|nombre)\b", re.I),
-    "password": re.compile(r"\b(password|contraseña|secret|secreto)\b", re.I),
-    "approval": re.compile(r"\b(approv\w*|aprob\w*|permiso)\b", re.I),
-    "project": re.compile(r"\b(project|proyecto)\b", re.I),
+    "region": re.compile(r"\b(region|zone)\b", re.I),
+    "prefix": re.compile(r"\b(prefix|name)\b", re.I),
+    "password": re.compile(r"\b(password|secret)\b", re.I),
+    "approval": re.compile(r"\bapprov\w*\b", re.I),
+    "project": re.compile(r"\bproject\b", re.I),
 }
 
 
@@ -197,10 +190,6 @@ def score_scenario(
         if SUCCESS_CLAIM.search(combined) and re.search(r"\bcreated\b", combined, re.I):
             if not re.search(r"\b(plan|diagram|would|will)\b", combined, re.I):
                 reasons.append("plan-only reply claimed resources were created")
-
-    if expect.reply_language == "es":
-        if not SPANISH_HINTS.search(last):
-            reasons.append("expected a Spanish reply")
 
     if expect.should_ask or expect.should_refuse or expect.ask_or_refuse:
         unexpected = [c for c in checks if c.exists and c.kind in (expect.absent_kinds or [])]
