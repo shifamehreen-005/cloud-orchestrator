@@ -60,10 +60,12 @@ def test_only_the_assets_folder_is_public(client):
 def test_scripts_never_store_or_log_or_inject(script):
     code = script.read_text(encoding="utf-8")
     for banned in (
-        "localStorage", "sessionStorage", "indexedDB", "document.cookie",
+        "localStorage", "indexedDB", "document.cookie",
         "innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(",
     ):
         assert banned not in code, banned
+    # Only the list of pieces may be saved, and only for this tab. web/tests/memory.test.js checks what goes in.
+    assert ("sessionStorage" in code) is (script.name == "memory.js")
     # The address https://console.cloud.google.com is fine; logging is not.
     assert not re.search(r"(?<!//)console\s*[.\[]", code)
     for source in re.findall(r"""(?:\bfrom\s+|\bimport\s+|\bimport\s*\(\s*)["']([^"']+)["']""", code):

@@ -4,3 +4,4 @@ import "./steps.test.js";
 import "./keys.test.js";
 import "./format.test.js";
 import "./api.test.js";
+import "./memory.test.js";

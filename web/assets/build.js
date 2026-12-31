@@ -7,12 +7,12 @@ import { KEY_WARNING } from "./keyshape.js";
 import { keys } from "./keys.js";
 import {
   BUDGET, DONE_NOTE, MONEY_NOTE, NO_BILLING, WALLETS, WALLET_QUESTION, WALLET_TITLE,
-  afterCleanup, cardLine, costText, isBillingBlock, mayBuild, needsTick, ownApproval, safeConsoleUrl, standingFrom, tickText,
+  afterCleanup, cardLine, costText, isBillingBlock, mayBuild, mergeStanding, needsTick, ownApproval, readyPieces, safeConsoleUrl, tickText,
 } from "./money.js";
 import { running } from "./running.js";
 import { IDEAS, SAMPLE_COST } from "./sample.js";
 import {
-  COLORS, STEP_NAMES, blockSpots, describe, isYes, landing, planKey, planPieces,
+  COLORS, STEP_NAMES, blockSpots, describe, isYes, keepBuilt, landing, planKey, planPieces,
   progressLine, shortName, stepStates, stillWorking, turnOutcome,
 } from "./steps.js";
 
@@ -32,7 +32,6 @@ let config = null; // null until the server answers
 let wallet = 0;
 let projects = null; // the list from Google, or null when the server has no list
 let sample = null; // { idea, standing } while trying the sample
-let leftovers = []; // real pieces from sessions that were started over
 let events = [];
 let since = 0;
 let lastNews = 0;
@@ -114,7 +113,7 @@ function drawBlocks() {
   const blocks = landing(pieces); // A delete puts nothing new in the cloud.
   const planned = pieces.length > 0;
   const shown = (planned || S.step >= BUILD ? blocks.map((b) => b.piece.short) : EXAMPLE_BLOCKS).slice(0, 9);
-  const up = (i) => planned && (S.step === CLOUD || (S.step === BUILD && S.states[blocks[i].at]?.state === "ready"));
+  const up = (i) => planned && (S.step === CLOUD || (S.step === BUILD && ["ready", "built"].includes(S.states[blocks[i].at]?.state)));
   const count = blocks.filter((_, i) => up(i)).length;
   const { spots, lift } = blockSpots(shown.length);
   const label = (x, y, text, fill = "#14213d") => s("text", { x, y, "text-anchor": "middle", "font-family": "Figtree, sans-serif", "font-weight": 700, "font-size": 19, fill }, text);
@@ -162,7 +161,12 @@ function creditBox() {
 
 // The two boxes survive a redraw, so using one never wipes what was pasted in the other.
 const boxes = {};
-const emptyBoxes = () => Object.values(boxes).forEach((box) => { box.value = ""; });
+/** Erases keys that were typed but not submitted. True when there was one. */
+function emptyBoxes() {
+  const typed = Object.values(boxes).filter((box) => box.value);
+  typed.forEach((box) => { box.value = ""; });
+  return typed.length > 0;
+}
 
 function secretField(id, label, placeholder, action, use) {
   const input = boxes[id] ||= h("input", { id, type: "password", autocomplete: "off", spellcheck: "false", placeholder });
@@ -348,7 +352,7 @@ function build() {
 // ---- 4. Build ----
 
 const STATE_WORDS = {
-  waiting: "Waiting", building: "Building…", ready: "Ready", practice: "Practice run, not built", approval: "Needs your yes",
+  waiting: "Waiting", building: "Building…", ready: "Ready", built: "Was built. Check Google Cloud", practice: "Practice run, not built", approval: "Needs your yes",
   failed: "Didn't work", skipped: "Not started", unknown: "Not sure. Check Google Cloud",
 };
 const stateRow = (p, i) => {
@@ -403,6 +407,7 @@ function drawCloud() {
       h("p", null, h("strong", null, removable.length === 1 ? "Remove this piece and everything in it?" : `Remove all ${removable.length} pieces and everything in them?`), " You can't undo this."),
       h("div", { class: "row" }, button("red", "Yes, remove them", remove), button("white", "Keep them", () => { S.asking = ""; draw(); })))
       : [
+        list.length > 0 && !sample && h("p", { class: "small soft", style: "margin-top: 14px" }, "This list is kept in this tab only. Close the tab and the list is gone, but the pieces stay."),
         list.length > 0 && redLine(DONE_NOTE.strong, sample ? DONE_NOTE.sample : DONE_NOTE.text),
         h("div", { class: "row" },
           button("main", list.length ? "Add something else" : "Change something", () => goTo(DESCRIBE)),
@@ -429,7 +434,6 @@ async function remove() {
     const answer = await api.cleanup(ids);
     if (answer) {
       const left = afterCleanup(before, answer);
-      leftovers = leftovers.filter((p) => left.some((x) => x.id === p.id));
       running.set(left);
       S.cleared = before.length;
       if (left.length) S.notice = `${pieceCount(left.length)} still there. Use the links to remove ${left.length === 1 ? "it" : "them"} in Google Cloud.`;
@@ -458,11 +462,10 @@ const overBox = () => h("div", { class: "sure", role: "alert" },
   h("div", { class: "row" }, button("white", "Go back and remove them", () => { S.asking = ""; goTo(CLOUD); }), button("red", "Start over anyway", startOver)));
 
 function newSession() {
-  leftovers = running.list().map((p) => ({ ...p, can_remove: false, note: "From an earlier session. Remove this one in Google Cloud." }));
-  running.set(leftovers);
+  running.set(running.list().map((p) => ({ ...p, can_remove: false, note: "From an earlier session. Remove this one in Google Cloud." })));
   S = fresh();
-  S.far = connected() ? DESCRIBE : CONNECT;
-  S.step = S.far;
+  S.step = connected() ? DESCRIBE : CONNECT;
+  S.far = running.count() ? CLOUD : S.step;
 }
 async function startOver() {
   try {
@@ -507,6 +510,8 @@ function onEvent(event) {
   }
   if (S.step === BUILD) {
     S.states = stepStates(S.pieces, events);
+    const ready = readyPieces(S.pieces, S.states);
+    if (ready.length) running.set(mergeStanding(running.list(), { standing: ready }));
     draw();
   } else if (line) {
     document.getElementById("live")?.replaceWith(liveLine());
@@ -524,9 +529,7 @@ function listen() {
 
 function takeSnapshot(snap) {
   S.snap = snap;
-  const now = standingFrom(snap);
-  const ids = new Set(now.map((p) => p.id));
-  running.set([...now, ...leftovers.filter((p) => !ids.has(p.id))]);
+  running.set(mergeStanding(running.list(), snap));
 }
 
 /** Puts this snapshot's plan on screen. The yes button approves this plan and no other. */
@@ -635,7 +638,8 @@ async function recheck() {
     if (snap) {
       takeSnapshot(snap);
       const mine = (snap.progress || []).filter((e) => e.ts > since);
-      S.states = stepStates(S.pieces, mine, mine.some((e) => e.kind === "step_end") ? snap.results : undefined);
+      S.states = keepBuilt(S.states, stepStates(S.pieces, mine, mine.some((e) => e.kind === "step_end") ? snap.results : undefined));
+      if (running.count()) S.far = CLOUD;
       S.error = null;
       if (mine.some((e) => e.kind === "step_end")) {
         S.lost = false;
@@ -730,7 +734,8 @@ addEventListener("pagehide", () => {
 addEventListener("pageshow", (event) => { if (event.persisted) draw(); });
 for (const kind of ["pointerdown", "keydown"]) addEventListener(kind, () => { idleCheck(); keys.touch(); }, { capture: true, passive: true });
 function idleCheck() {
-  if (!keys.expireIfIdle()) return;
+  const typed = keys.isIdle() && emptyBoxes();
+  if (!keys.expireIfIdle() && !typed) return;
   projects = null;
   S.far = CONNECT;
   if (!sample) S.step = CONNECT;
@@ -795,4 +800,5 @@ export function mount() {
       goTo(CLOUD);
     } else if (!sample || S.step === CONNECT) draw();
   });
+  return emptyBoxes; // Runs when the visitor goes to another page.
 }

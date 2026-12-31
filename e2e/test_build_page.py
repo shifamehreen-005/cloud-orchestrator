@@ -1,0 +1,370 @@
+"""The build page, used the way a visitor uses it."""
+
+from __future__ import annotations
+
+import json
+
+from playwright.sync_api import expect
+
+
+def step(sid, action, **params):
+    return {"id": sid, "action": action, "params": params, "depends_on": []}
+
+
+def plan(*steps):
+    return {"kind": "plan", "steps": list(steps)}
+
+
+PHOTOS = step("s1", "storage.create_bucket", bucket="demo-photos")
+FOUND = step("s2", "pubsub.create_topic", topic="demo-found")
+OLD = plan(step("s1", "storage.delete_bucket", bucket="demo-old"))
+WEDDING = plan(step("s1", "storage.delete_bucket", bucket="demo-wedding-photos"))
+CHANGED = "The plan changed. Please check it again."
+KEY_WARNING = "That looks like a key. Keys go on the Connect step."
+
+
+def button(page, name):
+    return page.get_by_role("button", name=name, exact=True)
+
+
+def title(page, words):
+    expect(page.locator("h1")).to_have_text(words)
+
+
+def open_describe(page):
+    page.goto("/build")
+    button(page, "Next: describe it").click()
+    title(page, "What are you making?")
+
+
+def send(page, words):
+    page.locator("#ask").fill(words)
+    page.locator("#card .btn.main").click()
+
+
+def get_plan(page, words):
+    open_describe(page)
+    send(page, words)
+    title(page, "Here's the plan")
+
+
+# --- the yes belongs to the plan on screen ---
+
+
+def test_one_tab_reload_while_it_plans_then_yes(site, page):
+    site.answers = [OLD, WEDDING]
+    get_plan(page, "delete the bucket demo-old")
+    expect(page.locator("#card")).to_contain_text("demo-old")
+    button(page, "Change something").click()
+    site.hold.clear()
+    send(page, "no, delete the bucket demo-wedding-photos instead")
+    expect(page.locator("#live")).to_be_visible()
+    page.reload()
+    # No plan can be opened while the server is still working one out.
+    expect(page.locator("#live")).to_contain_text("Still working on your last request")
+    expect(page.get_by_role("button", name="Check")).to_be_disabled()
+    site.hold.set()
+    page.get_by_role("button", name="Check").click()
+    expect(page.locator("#card")).to_contain_text("demo-wedding-photos")
+    expect(page.locator(".pieces")).not_to_contain_text("demo-old")
+    expect(button(page, "Yes, go ahead")).to_be_disabled()
+    page.locator(".tick input").check()
+    button(page, "Yes, go ahead").click()
+    title(page, "Nothing new was built")
+    ran = json.dumps(site.changes())
+    assert "demo-wedding-photos" in ran and "demo-old" not in ran
+
+
+def test_two_tabs_the_old_one_cannot_approve_the_new_plan(site, page, context):
+    site.answers = [OLD, WEDDING]
+    get_plan(page, "delete the bucket demo-old")
+    page.locator(".tick input").check()
+    other = context.new_page()
+    other.goto("/build")
+    button(other, "Next: describe it").click()
+    send(other, "no, delete the bucket demo-wedding-photos instead")
+    title(other, "Here's the plan")
+    button(page, "Yes, go ahead").click()
+    expect(page.locator("#card")).to_contain_text(CHANGED)
+    title(page, "Here's the plan")
+    expect(page.locator(".pieces")).to_contain_text("demo-wedding-photos")
+    expect(page.locator(".tick input")).not_to_be_checked()
+    assert site.changes() == []
+
+
+# --- keys in a message ---
+
+
+def test_a_key_in_a_message_stays_in_the_page(site, page):
+    sent = []
+    page.on("request", lambda request: sent.append(request.post_data or ""))
+    open_describe(page)
+    key = "AI" + "zaSy" + "Dummy0" * 5
+    send(page, f"photos please, my key is {key}")
+    expect(page.locator("#card")).to_contain_text(KEY_WARNING)
+    assert not any(key in body for body in sent)
+
+
+# --- journeys ---
+
+
+def yes(page, name):
+    button(page, name).click()
+
+
+def standing(page):
+    return page.locator("#card .lines").first
+
+
+def build_two(site, page):
+    site.answers = [plan(PHOTOS, FOUND)]
+    get_plan(page, "photos and an alert")
+    yes(page, "Yes, build these 2")
+
+
+def bar(page):
+    return page.locator("#bar")
+
+
+def saved(page):
+    return page.evaluate("JSON.stringify({...sessionStorage})")
+
+
+def test_the_sample_needs_nothing_and_sends_nothing(site, page):
+    posts = []
+    page.on("request", lambda r: posts.append(r.url) if r.method == "POST" else None)
+    page.goto("/")
+    page.get_by_role("link", name="Try a sample, no keys needed").click()
+    button(page, "Make a plan").click()
+    title(page, "Here's the plan")
+    yes(page, "Yes, build these 3")
+    title(page, "It's in your cloud")
+    expect(standing(page).locator("li")).to_have_count(3)
+    expect(bar(page)).to_have_count(0)
+    button(page, "Remove everything").click()
+    button(page, "Yes, remove them").click()
+    title(page, "All cleared away")
+    assert posts == [] and site.changes() == [] and saved(page) == "{}"
+
+
+def test_from_words_to_the_cloud(site, page):
+    build_two(site, page)
+    title(page, "It's in your cloud")
+    expect(standing(page)).to_contain_text("demo-photos")
+    expect(standing(page)).to_contain_text("demo-found")
+    expect(page.locator("#card")).to_contain_text("This list is kept in this tab only")
+    expect(bar(page)).to_contain_text("2 pieces are still running")
+    assert len(site.changes()) == 2
+
+
+def test_a_plan_with_a_delete_waits_for_the_tick(site, page):
+    site.answers = [OLD]
+    get_plan(page, "delete the bucket demo-old")
+    expect(button(page, "Yes, go ahead")).to_be_disabled()
+    page.evaluate("[...document.querySelectorAll('#card button')].find(b => b.textContent === 'Yes, go ahead').disabled = false")
+    button(page, "Yes, go ahead").click()  # Even when the button is forced open.
+    title(page, "Here's the plan")
+    assert site.changes() == []
+
+
+def test_a_typed_yes_does_not_build(site, page):
+    site.answers = [plan(PHOTOS)]
+    get_plan(page, "a place for photos")
+    button(page, "Change something").click()
+    posts = []
+    page.on("request", lambda r: posts.append(r.url) if r.method == "POST" else None)
+    send(page, "yes, go ahead")
+    expect(page.locator("#card")).to_contain_text("use the yes button on the plan")
+    assert posts == [] and site.changes() == []
+
+
+def test_a_double_click_builds_once(site, page):
+    site.answers = [plan(PHOTOS)]
+    get_plan(page, "a place for photos")
+    posts = []
+    page.on("request", lambda r: posts.append(r.url) if r.method == "POST" else None)
+    page.evaluate("""() => {
+        const yes = [...document.querySelectorAll('#card button')].find(b => b.textContent === 'Yes, build it');
+        yes.click(); yes.click();
+    }""")
+    title(page, "It's in your cloud")
+    assert len(posts) == 1 and len(site.changes()) == 1
+
+
+def test_one_piece_that_fails_is_named(site, page):
+    site.fails = {"demo-found"}
+    build_two(site, page)
+    title(page, "Some of it is in your cloud")
+    expect(standing(page)).to_contain_text("demo-photos")
+    expect(standing(page)).not_to_contain_text("demo-found")
+    expect(page.locator("#card .lines .failed")).to_have_count(1)
+    expect(bar(page)).to_contain_text("1 piece is still running")
+
+
+# --- the page never forgets ---
+
+
+def test_a_server_restart_forgets_nothing_on_the_page(site, page):
+    site.answers = [plan(PHOTOS, FOUND)]
+    get_plan(page, "photos and an alert")
+    first_done = page.locator("#card .lines li.ready")
+    site.block_on = "topics"
+    site.cloud_ok.clear()
+    yes(page, "Yes, build these 2")
+    expect(first_done).to_have_count(1)
+    assert site.waiting.wait(8)
+    site.stop()
+    title(page, "We lost touch with the server")
+    site.cloud_ok.set()
+    site.start()
+    button(page, "Check again").click()
+    rows = page.locator("#card .lines li")
+    expect(rows.nth(0)).to_contain_text("Was built. Check Google Cloud")
+    expect(rows.nth(1)).to_contain_text("Not sure. Check Google Cloud")
+    expect(page.locator("#card .lines")).not_to_contain_text("Waiting")
+    expect(bar(page)).to_contain_text("1 piece is still running")
+    # Also after a reload, when only the tab still knows.
+    page.once("dialog", lambda dialog: dialog.accept())
+    page.reload()
+    expect(bar(page)).to_contain_text("1 piece is still running")
+    page.get_by_role("link", name="See or remove them").click()
+    expect(standing(page)).to_contain_text("demo-photos")
+    expect(standing(page)).to_contain_text("Was built. Check Google Cloud")
+
+
+def test_starting_over_keeps_the_list(site, page):
+    build_two(site, page)
+    title(page, "It's in your cloud")
+    button(page, "Start over").click()
+    button(page, "Start over anyway").click()
+    title(page, "What are you making?")
+    expect(bar(page)).to_contain_text("2 pieces are still running")
+    page.get_by_role("button", name="Your cloud").click()
+    expect(standing(page).locator("li")).to_have_count(2)
+    kept = json.loads(json.loads(saved(page))["pieces"])
+    assert [set(piece) for piece in kept] == [{"id", "action", "label", "name", "console_url"}] * 2
+    assert "photos and an alert" not in saved(page)
+    page.once("dialog", lambda dialog: dialog.accept())
+    page.reload()
+    expect(bar(page)).to_contain_text("2 pieces are still running")
+
+
+def test_remove_everything_clears_the_saved_list(site, page):
+    page.route("**/api/cleanup", lambda route: route.fulfill(
+        json={"results": [{"id": i, "status": "gone"} for i in route.request.post_data_json["ids"]], "standing": []}))
+    build_two(site, page)
+    title(page, "It's in your cloud")
+    assert saved(page) != "{}"
+    button(page, "Remove everything").click()
+    button(page, "Yes, remove them").click()
+    title(page, "All cleared away")
+    expect(bar(page)).to_have_count(0)
+    assert saved(page) == "{}"
+
+
+def test_leaving_with_pieces_running_asks_first(site, page):
+    build_two(site, page)
+    title(page, "It's in your cloud")
+    asked = []
+
+    def stay(dialog):
+        asked.append(dialog.type)
+        dialog.dismiss()
+
+    page.on("dialog", stay)
+    page.close(run_before_unload=True)
+    page.wait_for_timeout(300)
+    assert asked == ["beforeunload"] and not page.is_closed()
+
+
+# --- keys ---
+
+GEMINI = "PLANTED-gemini-value-1"
+CODE = "PLANTED-cloud-code-2"
+
+
+def ask_for_keys(page):
+    """A server that wants keys, until the real one does."""
+    page.route("**/api/config", lambda route: route.fulfill(json={"public": True, "needs_key": True, "needs_gcp": True, "limits": {}}))
+    page.route("**/api/key/check", lambda route: route.fulfill(json={"ok": True, "message": ""}))
+    page.route("**/api/gcp/check", lambda route: route.fulfill(json={"ok": True, "message": "", "projects": [{"id": "demo-project", "name": "Demo"}]}))
+    page.route("**/api/session/end", lambda route: route.fulfill(json={"ok": True}))
+
+
+def connect(page):
+    page.goto("/build")
+    page.locator("#gemini-key").fill(GEMINI)
+    button(page, "Use this key").click()
+    page.locator("#gcp-code").fill(CODE)
+    page.locator("#card").get_by_role("button", name="Connect").click()
+    expect(button(page, "Next: describe it")).to_be_enabled()
+
+
+def test_a_key_is_only_ever_in_a_header(site, page):
+    ask_for_keys(page)
+    seen, headers = [], []
+
+    def note(request):
+        seen.append(request.url + (request.post_data or ""))
+        headers.append(json.dumps(request.headers))
+
+    page.on("request", note)
+    site.answers = [plan(PHOTOS)]
+    connect(page)
+    button(page, "Next: describe it").click()
+    send(page, "a place for photos")
+    title(page, "Here's the plan")
+    send_back = page.evaluate("""() => JSON.stringify([
+        document.documentElement.outerHTML, location.href, document.cookie, {...localStorage}, {...sessionStorage},
+        [...document.querySelectorAll('input, textarea')].map((box) => box.value)])""")
+    for secret in (GEMINI, CODE):
+        assert any(secret in line for line in headers)  # So this test would notice a key.
+        assert secret not in send_back
+        assert not any(secret in line for line in seen)
+        assert not any(secret in str(cookie) for cookie in page.context.cookies())
+
+
+def test_idle_keys_are_erased_also_when_never_submitted(site, page):
+    ask_for_keys(page)
+    page.clock.install()
+    page.goto("/build")
+    page.locator("#gemini-key").fill(GEMINI)
+    button(page, "Use this key").click()
+    expect(page.locator("#card")).to_contain_text("Key added")
+    page.locator("#gcp-code").fill(CODE)
+    page.clock.fast_forward("31:00")
+    expect(page.locator("#card")).to_contain_text("erased after 30 minutes")
+    expect(page.locator("#gemini-key")).to_have_value("")
+    expect(page.locator("#gcp-code")).to_have_value("")
+    # Typed, and nothing submitted at all.
+    page.locator("#gcp-code").fill(CODE)
+    page.clock.fast_forward("31:00")
+    expect(page.locator("#gcp-code")).to_have_value("")
+
+
+def test_leaving_connect_forgets_what_was_typed(site, page):
+    ask_for_keys(page)
+    page.goto("/build")
+    page.locator("#gemini-key").fill(GEMINI)
+    page.get_by_role("link", name="Tech").click()
+    title(page, "AI plans. Code checks and builds.")
+    page.get_by_role("link", name="Build", exact=True).click()
+    expect(page.locator("#gemini-key")).to_have_value("")
+    page.locator("#gemini-key").fill(GEMINI)
+    button(page, "Try a sample instead").click()
+    page.get_by_role("button", name="Connect").click()
+    expect(page.locator("#gemini-key")).to_have_value("")
+
+
+def test_closing_the_page_erases_the_keys(site, page):
+    """pagehide runs when a tab closes. The back button can bring the same page back, keys and all."""
+    ask_for_keys(page)
+    ended = []
+    page.on("request", lambda r: ended.append(r.headers) if r.url.endswith("/api/session/end") else None)
+    connect(page)
+    page.evaluate("dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }))")
+    page.evaluate("dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }))")
+    expect(page.locator("#gemini-key")).to_have_value("")
+    expect(page.locator("#card")).not_to_contain_text("Key added")
+    expect(button(page, "Next: describe it")).to_be_disabled()
+    assert len(ended) == 1

@@ -124,11 +124,38 @@ export function standingFrom(snap) {
     .map((r) => ({
       id: `${r.action}:${r.resource}`,
       action: r.action,
+      label: r.label,
       name: r.resource,
       cost: r.cost,
       console_url: r.console_url,
       can_remove: true,
     }));
+}
+
+export const WAS_BUILT = "Was built. Check Google Cloud.";
+export const sameName = (a, b) => a === b || a.endsWith(`/${b}`) || b.endsWith(`/${a}`);
+const same = (a, b) => a.id === b.id || (Boolean(a.name && b.name) && sameName(a.name, b.name) && (!a.action || !b.action || a.action === b.action));
+
+/**
+ * The server's list, plus every piece this page knew and the server no longer mentions. After a
+ * restart the server has forgotten, but Google hasn't. Only a delete takes a piece off the list.
+ */
+export function mergeStanding(known, snap) {
+  const now = standingFrom(snap);
+  const service = (action) => String(action).split(".")[0];
+  const deleted = (Array.isArray(snap?.results) ? snap.results : []).filter((r) => r.status === "deleted" && r.resource);
+  const kept = known
+    .filter((p) => !now.some((x) => same(x, p)))
+    .filter((p) => !deleted.some((r) => service(r.action) === service(p.action) && sameName(r.resource, p.name)))
+    .map((p) => ({ ...p, can_remove: false, note: p.note || WAS_BUILT }));
+  return [...now, ...kept];
+}
+
+/** Pieces the live events call ready. They count from that moment, whatever happens to the server. */
+export function readyPieces(pieces, states) {
+  return pieces
+    .filter((p, i) => ["ready", "built"].includes(states[i]?.state) && p.name && !p.removes && !NOT_A_PIECE.test(p.action))
+    .map((p) => ({ id: `${p.action}:${p.name}`, action: p.action, label: p.label, name: p.name, cost: p.cost, console_url: CONSOLE, can_remove: true }));
 }
 
 /** What is left after a clean-up. A piece leaves the list only when it is confirmed gone. */

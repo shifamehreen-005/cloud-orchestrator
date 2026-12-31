@@ -78,3 +78,13 @@ test("a key is spotted in a message, whoever it belongs to", () => {
   assert.equal(keys.isIn(`my ${TOKEN.slice(0, 8)} \n ${TOKEN.slice(8)}`), true);
   assert.equal(keys.isIn("a place for photos"), false);
 });
+
+test("being idle is known even when no key was submitted", () => {
+  let now = 0;
+  const keys = createKeys(() => now);
+  assert.equal(keys.isIdle(), false);
+  now = IDLE_MS;
+  assert.equal(keys.isIdle(), true);
+  keys.touch();
+  assert.equal(keys.isIdle(), false);
+});

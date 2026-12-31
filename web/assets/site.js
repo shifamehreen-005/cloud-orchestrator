@@ -4,7 +4,7 @@ import { createApi } from "./api.js";
 import { placeBlobs } from "./blobs.js";
 import { h } from "./dom.js";
 import { keys } from "./keys.js";
-import { barText, standingFrom } from "./money.js";
+import { barText, mergeStanding } from "./money.js";
 import { running } from "./running.js";
 
 const PAGES = { "/": "about", "/build": "build", "/tech": "tech", "/tests": "tests", "/sources": "sources" };
@@ -75,5 +75,5 @@ addEventListener("beforeunload", (event) => {
 
 running.watch(drawBar);
 start();
-// A reload forgets the tab's memory, so ask the server what is still there.
-createApi(keys).snapshot().then((snap) => { if (snap && !running.count()) running.set(standingFrom(snap)); }).catch(() => {});
+// The tab remembers names only, so ask the server what it knows about them.
+createApi(keys).snapshot().then((snap) => { if (snap) running.set(mergeStanding(running.list(), snap)); }).catch(() => {});

@@ -1,5 +1,7 @@
 // What the build page works out from the server's snapshot and live events.
 
+import { sameName } from "./money.js";
+
 export const STEP_NAMES = ["Connect", "Describe", "Check", "Build", "Your cloud"];
 export const COLORS = ["#46b78c", "#ffd166", "#ff8a5b", "#7fa8ff"];
 
@@ -105,8 +107,6 @@ export function planPieces(snap) {
   return steps.map((s) => ({ id: s.id, action: s.action, name: nameOf(s), ...describe(s.action), cost: costs.get(s.id) || "", cost_text: "", removes: REMOVES.test(s.action), facts: [], approval: "" }));
 }
 
-const sameName = (a, b) => a === b || a.endsWith(`/${b}`) || b.endsWith(`/${a}`);
-
 function stateOf(status, message) {
   if (["created", "exists_owned", "updated", "deleted"].includes(status)) return "ready";
   if (status === "ok") return /dry run/i.test(message || "") ? "practice" : "ready";
@@ -148,6 +148,17 @@ export function stepStates(pieces, events, results) {
     if (now.state === "waiting") return { state: "skipped", message: "" };
     if (now.state === "building") return { state: "unknown", message: "" };
     return now;
+  });
+}
+
+/** After losing the server: what was ready stays built, and nothing goes back to waiting. */
+export function keepBuilt(before, now) {
+  return now.map((next, i) => {
+    const was = before[i]?.state;
+    if (!["waiting", "skipped"].includes(next.state)) return next;
+    if (was === "ready" || was === "built") return { state: "built", message: "" };
+    if (was === "failed") return before[i];
+    return next.state === "waiting" ? { state: "unknown", message: "" } : next;
   });
 }
 

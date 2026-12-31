@@ -1,0 +1,2 @@
+# Only for the browser tests in this folder. The app itself never needs it.
+playwright==1.66.1

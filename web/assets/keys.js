@@ -29,6 +29,7 @@ export function createKeys(now = Date.now) {
 
   return {
     clear,
+    isIdle: () => now() - last >= IDLE_MS,
     expireIfIdle,
     touch() {
       expireIfIdle();

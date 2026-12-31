@@ -33,6 +33,7 @@ from pydantic import BaseModel, Field
 
 from orchestrator_core import secrecy
 from orchestrator_core.events import Event, subscribe
+from orchestrator_core.plain_words import type_name
 from orchestrator_core.registry import discover, get
 
 logger = logging.getLogger("orchestrator_core.server")
@@ -218,6 +219,7 @@ def resource_cards(state: Mapping[str, Any], history: list[dict[str, Any]]) -> l
     project = _project_of(state)
     region = _region_of(state)
     secrets = secrecy.collect(state)
+    language = str(state.get("reply_language") or "en")
     cards: list[dict[str, Any]] = []
     seen: set[tuple[str, str]] = set()
 
@@ -232,6 +234,7 @@ def resource_cards(state: Mapping[str, Any], history: list[dict[str, Any]]) -> l
         meta = _action_meta(action)
         card = {
             "action": action,
+            "label": type_name(action, language),  # The same words as on the plan.
             "resource": resource,
             "status": status,
             "message": str(item.get("message") or ""),

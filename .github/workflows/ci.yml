@@ -26,6 +26,11 @@ jobs:
           node-version: "24"
       - name: Run website tests
         run: node --test web/tests/
+      - name: Run browser tests
+        # Gemini and Google Cloud are fake. The runner already has Chrome.
+        run: |
+          python -m pip install -r e2e/requirements.txt
+          python -m pytest -q e2e
 
   secrets:
     # Runs on every push and pull request. It does not scan the whole history,
