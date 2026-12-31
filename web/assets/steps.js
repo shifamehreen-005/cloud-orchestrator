@@ -8,9 +8,9 @@ export const COLORS = ["#46b78c", "#ffd166", "#ff8a5b", "#7fa8ff"];
 
 // Every word the server can read as a yes (agents/consent.py). A message made only of
 // these, or of the plan's own step names, belongs on the plan's yes button.
-const YES_WORDS = new Set("yes yep yeah yup ok okay sure go ahead do it proceed confirm confirmed agreed agree approve approved build create make set up them this that plan the all everything i we accept cost costs please now and then si vale dale claro adelante hazlo crealo crealos construyelo construyelos de acuerdo procede confirmo acepto apruebo autorizo el los coste costo costes costos todo todos todas por favor ahora ya y".split(" "));
+const YES_WORDS = new Set("yes yep yeah yup ok okay sure go ahead do it proceed confirm confirmed agreed agree approve approved build create make set up them this that plan the all everything i we accept cost costs please now and then".split(" "));
 const plainWords = (text) => String(text || "").toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f'’`*"“”]/g, "")
-  .replace(/[,!¡;:]|\.+(?=\s|$)/g, " ").split(/\s+/).filter(Boolean);
+  .replace(/[,!;:]|\.+(?=\s|$)/g, " ").split(/\s+/).filter(Boolean);
 export function isYes(text, pieces = []) {
   const said = plainWords(text);
   const names = new Set(pieces.flatMap((p) => [...plainWords(p.id), ...plainWords(p.action), ...plainWords(p.grant?.who)]));
@@ -46,7 +46,7 @@ const MAKES = /\.(create|deploy|launch|submit|train|batch|snapshot|build|helm)/;
 // Taking something away has no cost, and nothing new lands in the cloud.
 const REMOVES = /\.(delete|cancel)_/;
 /** A failed step can leave something behind, unless it says that it changed nothing. */
-export const partMayExist = (piece) => piece.state === "failed" && !/nothing was changed|no se cambió nada/i.test(piece.message || "");
+export const partMayExist = (piece) => piece.state === "failed" && !/nothing was changed/i.test(piece.message || "");
 /** The pieces that land as blocks, each with its place in the plan. */
 export const landing = (pieces) => pieces.map((piece, at) => ({ piece, at })).filter(({ piece }) => !piece.removes);
 

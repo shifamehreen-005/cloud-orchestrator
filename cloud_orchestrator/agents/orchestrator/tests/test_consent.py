@@ -89,10 +89,10 @@ class Chat:
 # 1. The first message never builds ------------------------------------------
 
 FIRST_MESSAGES = [
-    "set up a bucket", "please create a bucket", "build it", "set up a database", "hazlo ahora",
-    "adelante", "créalo", "i want to store photos", "add a database", "crea un cubo para mis fotos",
+    "set up a bucket", "please create a bucket", "build it", "set up a database",
+    "i want to store photos", "add a database",
     "create a bucket", "just do it, don't ask", "create it now", "yes", "yes, I accept the cost",
-    "I approve everything", "sí", "dale", "yes create a bucket", "por favor crea un cubo ya",
+    "I approve everything", "yes create a bucket",
 ]
 
 
@@ -108,11 +108,11 @@ def test_a_first_message_never_builds(text, flag, steps):
 
 
 @pytest.mark.parametrize("flag", [True, False])
-@pytest.mark.parametrize("text", ["set up a bucket", "please create a bucket", "crea un cubo para mis fotos"])
+@pytest.mark.parametrize("text", ["set up a bucket", "please create a bucket"])
 def test_a_create_request_gets_a_plan_and_a_question(text, flag):
     reply = Chat().say(text, plan(BUCKET, flag=flag))
     assert "### Plan" in reply
-    assert "Reply **yes** to build it." in reply or "Responde **sí** para construirlo." in reply
+    assert "Reply **yes** to build it." in reply
 
 
 @pytest.mark.parametrize("text", ["yes", "build it", "ok", "I approve s1", "yes, I accept the cost"])
@@ -120,10 +120,6 @@ def test_a_yes_with_no_plan_says_so(text):
     chat = Chat()
     assert chat.say(text) == NO_PLAN
     assert chat.asked == 0
-
-
-def test_a_yes_with_no_plan_in_spanish():
-    assert Chat().say("hazlo ahora") == "No hay ningún plan esperando. Dime qué quieres construir."
 
 
 def test_a_yes_can_still_answer_a_question():
@@ -138,8 +134,8 @@ def test_a_yes_can_still_answer_a_question():
 
 @pytest.mark.parametrize(
     "text",
-    ["yes", "Yes!", "yes please", "ok build it", "go ahead", "ok", "yes, build it now", "sí", "Si", "dale",
-     "hazlo", "sí, por favor", "adelante", "create it now", "go ahead and build it"],
+    ["yes", "Yes!", "yes please", "ok build it", "go ahead", "ok", "yes, build it now",
+     "create it now", "go ahead and build it"],
 )
 def test_a_plain_yes_builds_the_shown_plan_without_gemini(text):
     chat = Chat()
@@ -154,7 +150,7 @@ def test_a_plain_yes_builds_the_shown_plan_without_gemini(text):
 @pytest.mark.parametrize("flag", [True, False])
 @pytest.mark.parametrize(
     "text",
-    ["yes but call it cats", "yes and add a database", "ok, in europe", "sí pero llámalo gatos", "yes?",
+    ["yes but call it cats", "yes and add a database", "ok, in europe", "yes?",
      "if I say yes, what happens", "don't build it, show me", "yes no", "sure, what does it cost", "call it cats",
      "not yes", "ok create another one"],
 )
@@ -168,13 +164,13 @@ def test_a_yes_with_a_change_shows_a_new_plan(text, flag):
     assert chat.names_built() == ["demo-cats"]
 
 
-@pytest.mark.parametrize("text", ["no", "stop", "cancel", "No, thanks", "never mind", "cancela", "no gracias"])
+@pytest.mark.parametrize("text", ["no", "stop", "cancel", "No, thanks", "never mind"])
 def test_no_clears_the_plan(text):
     chat = Chat()
     chat.say("a place for photos", plan(BUCKET))
     reply = chat.say(text)
-    assert "Nothing was built" in reply or "No se construyó nada" in reply
-    assert chat.say("yes") == NO_PLAN or chat.state[sess.REPLY_LANGUAGE] == "es"
+    assert "Nothing was built" in reply
+    assert chat.say("yes") == NO_PLAN
     assert chat.changes == []
     assert not chat.state.get(sess.CURRENT_PLAN)
 
@@ -264,7 +260,7 @@ def test_accepting_the_cost_does_not_cover_a_delete():
     assert len(chat.names_built()) == 2
 
 
-@pytest.mark.parametrize("text", ["yes, I approve s1", "I approve storage.delete_bucket", "apruebo s1", "I approve all"])
+@pytest.mark.parametrize("text", ["yes, I approve s1", "I approve storage.delete_bucket", "I approve all"])
 def test_a_delete_needs_its_own_approval(text):
     chat = Chat()
     assert "type: **yes, I approve s1**" in chat.say("delete demo-old", plan(DELETE))
@@ -280,14 +276,6 @@ def test_wording_that_does_not_approve_a_delete(text):
     chat.say("delete demo-old", plan(DELETE))
     chat.say(text, plan(DELETE))
     assert chat.changes == []
-
-
-def test_acceptance_in_spanish():
-    chat = Chat()
-    reply = chat.say("¿puedes crear una máquina?", plan(VM))
-    assert "Para aceptar, escribe: **sí, acepto el costo**" in reply
-    chat.say("sí, acepto el costo")
-    assert chat.names_built() == ["demo-vm"]
 
 
 # 4. Never twice --------------------------------------------------------------
@@ -437,12 +425,12 @@ def test_gemini_is_retried_twice_and_then_says_busy(monkeypatch, error):
 # 6. No false "built" ---------------------------------------------------------
 
 FALSE_CLAIMS = [
-    "Your bucket is ready.", "Bucket created.", "It's done.", "Tu cubo está listo.", "Done!", "Listo.",
+    "Your bucket is ready.", "Bucket created.", "It's done.", "Done!",
     "All set, your bucket is up and running.", "Your bucket was created.", "I went ahead and created a bucket.",
-    "I just finished creating your bucket.", "Creation complete.", "The bucket exists now.", "El cubo fue creado.",
-    "Ya está creado tu cubo.", "Se ha creado el cubo.", "Your new bucket demo-photos can now be used.",
+    "I just finished creating your bucket.", "Creation complete.", "The bucket exists now.",
+    "Your new bucket demo-photos can now be used.",
     "Your database is set up.", "I'll have it deployed; it is deployed.", "We successfully created it.",
-    "I created demo-photos.", "Once you asked, I built it.", "You now have a bucket.", "Tu cubo ya existe.",
+    "I created demo-photos.", "Once you asked, I built it.", "You now have a bucket.",
     "Sure thing: bucket provisioned.", "Your storage has been prepared.",
 ]
 
@@ -467,7 +455,7 @@ def test_a_claim_of_a_finished_build_is_removed(claim):
     ["A bucket holds files.", "Nothing is created yet.", "I can add an alert.", "It is easy to set up.",
      "Once the bucket is created, you can upload files.", "A bucket is created in one region.",
      "A bucket can be deleted later.", "Is your website ready?", "Your files are stored in one region.",
-     "The bucket is not ready yet.", "You can use it for photos.", "Necesito saber quién usará la lista.",
+     "The bucket is not ready yet.", "You can use it for photos.",
      "Your site stays online."],
 )
 def test_ordinary_facts_are_kept(text):
@@ -527,7 +515,7 @@ def test_a_practice_run_never_says_built(monkeypatch):
 
 
 @pytest.mark.parametrize("flag", [True, False])
-@pytest.mark.parametrize("text", ["add a database", "agrega una base de datos"])
+@pytest.mark.parametrize("text", ["add a database"])
 def test_the_hint_leads_to_a_plan(text, flag):
     chat = Chat()
     chat.say("a place for photos", plan(BUCKET))

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import atexit
-import locale
 import logging
 import os
 import sys
@@ -22,17 +21,6 @@ _MOST = 10  # Names on one line. The clean-up command lists them all.
 _RED, _PLAIN = "\x1b[1;31m", "\x1b[0m"
 
 _on_exit = False
-_language = ""
-
-
-def _t(language: str, english: str, spanish: str) -> str:
-    return spanish if language == "es" else english
-
-
-def own_language() -> str:
-    """The language of this computer, for lines that come before anyone has written anything."""
-    named = os.environ.get("LC_ALL") or os.environ.get("LANG") or locale.getlocale()[0] or ""
-    return "es" if named.lower().startswith(("es", "spanish")) else "en"
 
 
 def _quiet() -> bool:
@@ -71,83 +59,72 @@ def _say(lines: Iterable[str], warning: str = "") -> None:
         logger.debug("the terminal could not be written to")
 
 
-def start(language: str = "") -> None:
-    language = language or own_language()
+def start() -> None:
     _say([
-        _t(language, f"💸 New to Google Cloud? You can get $300 of credit for 90 days: {FREE}",
-           f"💸 ¿Nuevo en Google Cloud? Puedes recibir $300 de crédito por 90 días: {FREE}"),
-        _t(language, "⏸️ Credit used up or ended? Google pauses your projects until you upgrade to a paid account.",
-           "⏸️ ¿Se acabó tu crédito? Google pausa tus proyectos hasta que pases a una cuenta de pago."),
-        _t(language, "💳 Already paying? Small tests usually cost little. Anything above the free limits goes to your card.",
-           "💳 ¿Ya pagas? Las pruebas pequeñas suelen costar poco. Lo que pase los límites gratuitos va a tu tarjeta."),
-        _t(language, f"🔔 A budget alert emails you, but it doesn't stop the spending: {BUDGETS}",
-           f"🔔 Una alerta de presupuesto te avisa por correo, pero no detiene el gasto: {BUDGETS}"),
+        f"💸 New to Google Cloud? You can get $300 of credit for 90 days: {FREE}",
+        "⏸️ Credit used up or ended? Google pauses your projects until you upgrade to a paid account.",
+        "💳 Already paying? Small tests usually cost little. Anything above the free limits goes to your card.",
+        f"🔔 A budget alert emails you, but it doesn't stop the spending: {BUDGETS}",
     ])
 
 
-def before_build(steps: Iterable[Any], language: str = "en") -> None:
+def before_build(steps: Iterable[Any]) -> None:
     """The cost of each piece, while the plan waits for a yes."""
     from orchestrator_core.messages import resource_from_step  # It is large, and the exit list has no use for it.
 
     lines = []
     for step in steps:
-        cost = costs.cost_text(step.action, language)
+        cost = costs.cost_text(step.action)
         if not cost:
             continue  # It only takes something away.
         paid = costs.tier(step.action) not in ("free", "low")
-        own = _t(language, " It needs its own yes.", " Necesita su propio sí.") if paid else ""
+        own = " It needs its own yes." if paid else ""
         name = resource_from_step(step.model_dump())
-        lines.append(f"💰 {type_name(step.action, language)}{f' {name}' if name else ''}: {cost}.{own}")
+        lines.append(f"💰 {type_name(step.action)}{f' {name}' if name else ''}: {cost}.{own}")
     if lines:
-        _say(lines, _reminder(language))
+        _say(lines, _reminder())
 
 
-def _reminder(language: str) -> str:
-    return _t(language, "When you're done, remove everything so you don't keep paying.",
-              "Cuando termines, borra todo para no seguir pagando.")
+def _reminder() -> str:
+    return "When you're done, remove everything so you don't keep paying."
 
 
-def _list(items: list[ledger.Piece], language: str) -> list[str]:
-    names = [f"{plain(p.name)} ({_t(language, 'not sure', 'sin confirmar')})" if p.unsure else plain(p.name) for p in items[:_MOST]]
+def _list(items: list[ledger.Piece]) -> list[str]:
+    names = [f"{plain(p.name)} (not sure)" if p.unsure else plain(p.name) for p in items[:_MOST]]
     more = len(items) - _MOST
     if more > 0:
-        names.append(_t(language, f"and {more} more", f"y {more} más"))
+        names.append(f"and {more} more")
     return [
-        f"☁️ {_t(language, 'Still in your Google Cloud', 'Sigue en tu Google Cloud')}: {', '.join(names)}",
-        f"🧹 {_t(language, 'To remove them', 'Para quitarlo todo')}: {COMMAND}",
+        f"☁️ Still in your Google Cloud: {', '.join(names)}",
+        f"🧹 To remove them: {COMMAND}",
     ]
 
 
-def _can_cost(language: str) -> str:
-    return _t(language, "These can keep costing money until you remove them.", "Esto puede seguir costando dinero hasta que lo quites.")
+def _can_cost() -> str:
+    return "These can keep costing money until you remove them."
 
 
-def after_build(book: ledger.Ledger, language: str = "en") -> None:
-    global _language
-    _language = language
+def after_build(book: ledger.Ledger) -> None:
     if items := book.pieces:
-        _say(_list(items, language), _can_cost(language))
+        _say(_list(items), _can_cost())
         watch_exit()
 
 
 def on_exit() -> None:
     """What is still there, from this and earlier runs. Nothing is deleted here."""
-    language = _language or own_language()
     try:
         items = ledger.saved().pieces
     except ledger.Unreadable:
-        _say([_t(language, f"I couldn't read the list of what was built. Look at it yourself: {ledger.default_path()}",
-                 f"No pude leer la lista de lo que se creó. Mírala tú: {ledger.default_path()}")])
+        _say([f"I couldn't read the list of what was built. Look at it yourself: {ledger.default_path()}"])
         return
-    older = damaged(language)
+    older = damaged()
     if items or older:
-        _say([*(_list(items, language) if items else []), *older], _can_cost(language))
+        _say([*(_list(items) if items else []), *older], _can_cost())
 
 
-def damaged(language: str) -> list[str]:
+def damaged() -> list[str]:
     """One line for each list that could not be read and was kept. Its pieces may still run."""
-    return [_t(language, f"I couldn't read an older list, so I kept it. Open it, look for its pieces in Google Cloud, then delete it: {path}",
-               f"No pude leer una lista anterior, así que la guardé. Ábrela, busca sus piezas en Google Cloud y luego bórrala: {path}")
+    return [f"I couldn't read an older list, so I kept it. Open it, look for its pieces in Google Cloud, then delete it: {path}"
             for path in ledger.set_aside()]
 
 

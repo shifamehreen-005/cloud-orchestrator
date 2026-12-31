@@ -552,26 +552,21 @@ def _tools_ready(names: Iterable[str]) -> bool:
 
 def clean_saved_list(list_only: bool, prompt: Prompt) -> int:
     """Removes the pieces this tool made, from every session on this computer."""
-    language = terminal.own_language()
-
-    def t(english: str, spanish: str) -> str:
-        return spanish if language == "es" else english
-
     try:
         book = ledger.saved()
     except ledger.Unreadable:
-        print(t("I couldn't read the saved list, so nothing was removed:", "No pude leer la lista guardada, así que no se quitó nada:"), ledger.default_path())
+        print("I couldn't read the saved list, so nothing was removed:", ledger.default_path())
         return 1
-    older = terminal.damaged(language)  # Their pieces may still run, so this is never "all clear".
+    older = terminal.damaged()  # Their pieces may still run, so this is never "all clear".
     for line in older:
         print(line)
     unread = 1 if older else 0
-    rows = clean_up.standing(book, language)
+    rows = clean_up.standing(book)
     if not rows:
-        print(t("There is nothing to remove. The saved list is empty.", "No hay nada que quitar. La lista guardada está vacía."))
+        print("There is nothing to remove. The saved list is empty.")
         return unread
     projects = {piece.id: piece.project for piece in book.pieces}
-    print(t("Made by this tool and still on the list:", "Hecho por esta herramienta y todavía en la lista:"))
+    print("Made by this tool and still on the list:")
     for row in rows:
         print(f"  - {row['label']} {terminal.plain(row['name'])} ({projects[row['id']]})" + (f". {row['note']}" if row["note"] else "")
               + (f" {terminal.red(row['warning'], sys.stdout)}" if row["warning"] else "")
@@ -582,17 +577,15 @@ def clean_saved_list(list_only: bool, prompt: Prompt) -> int:
         return 1
     mine = sum(row["can_remove"] for row in rows)
     if mine:
-        question = t(f'Remove {mine} of these and everything in them? You can\'t undo this. Type "yes": ',
-                     f'¿Quitar {mine} de estas y todo lo que tienen? No se puede deshacer. Escribe "sí": ')
+        question = f'Remove {mine} of these and everything in them? You can\'t undo this. Type "yes": '
     else:
-        question = t('I can\'t remove any of these for you. Type "yes" and I\'ll check which ones are gone: ',
-                     'No puedo quitar ninguna de estas por ti. Escribe "sí" y reviso cuáles ya no están: ')
-    if _ask(prompt, question).lower() not in {"yes", "sí", "si"}:
-        print(t("Nothing was removed.", "No se quitó nada."))
+        question = 'I can\'t remove any of these for you. Type "yes" and I\'ll check which ones are gone: '
+    if _ask(prompt, question).lower() != "yes":
+        print("Nothing was removed.")
         return unread
     stop = events.subscribe(lambda event: print(f"  {terminal.plain(event.message)}...", flush=True) if event.agent == "worker" else None)
     try:
-        results = clean_up.clean_up(book, [row["id"] for row in rows], language)
+        results = clean_up.clean_up(book, [row["id"] for row in rows])
     finally:
         stop()
     left = []
@@ -600,18 +593,18 @@ def clean_saved_list(list_only: bool, prompt: Prompt) -> int:
         link = "" if r.status == "gone" else f" {console_url(r.piece.action, r.piece.name, r.piece.project, r.piece.region)}"
         red = f" {terminal.red(r.warning, sys.stdout)}" if r.warning else ""
         print(f"- {terminal.plain(r.piece.name)}: {r.message}{red}{link}")
-        if r.status != "gone" and not (r.piece.unsure and not r.seen and _user_checked(book, r.piece, language, prompt)):
+        if r.status != "gone" and not (r.piece.unsure and not r.seen and _user_checked(book, r.piece, prompt)):
             left.append(r)
     return 1 if left else unread
 
 
-def _user_checked(book: ledger.Ledger, piece: ledger.Piece, language: str, prompt: Prompt) -> bool:
+def _user_checked(book: ledger.Ledger, piece: ledger.Piece, prompt: Prompt) -> bool:
     """For a piece nobody is sure of: the user can look in Google Cloud and say it is gone. True when it is off the list."""
     name = terminal.plain(piece.name)
     question = f'  If you looked in Google Cloud and {name} is not there, type "gone". If not, press Enter: '
     if _ask(prompt, question).lower() != "gone":
         return False
-    results = clean_up.say_gone(book, piece.id, language)
+    results = clean_up.say_gone(book, piece.id)
     print(f"- {name}: {results[0].message}")
     return results[0].status == "gone"
 

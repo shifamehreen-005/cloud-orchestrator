@@ -85,7 +85,7 @@ test("each reply leads to the right step", () => {
 });
 
 test("a bare yes is kept for the button on the plan", () => {
-  for (const text of ["yes", " Yes, build it", "go ahead", "build it now", "yes, I accept the cost", "Sí, acepto el costo", "adelante"]) assert.equal(isYes(text), true, text);
+  for (const text of ["yes", " Yes, build it", "go ahead", "build it now", "yes, I accept the cost"]) assert.equal(isYes(text), true, text);
   assert.equal(isYes("yes, I accept the cost and I approve s1", planPieces(snap())), true);
   assert.equal(isYes("I approve storage.create_bucket", planPieces(snap())), true);
   for (const text of ["ok make it bigger", "yes, in us-central1", "make it smaller", "yesterday I found a coat", "add an alert", "no", ""]) assert.equal(isYes(text), false);
@@ -206,7 +206,7 @@ test("a step that failed after the piece was made is not just a failure", () => 
 
 test("a step that changed nothing never says that a part may exist", () => {
   assert.equal(partMayExist({ state: "failed", message: "This service is already there. Nothing was changed. Use another name." }), false);
-  assert.equal(partMayExist({ state: "failed", message: "Ya existe. No se cambió nada." }), false);
+  assert.equal(partMayExist({ state: "failed", message: "Already there. Nothing was changed." }), false);
   assert.equal(partMayExist({ state: "failed", message: "permission denied" }), true);
   assert.equal(partMayExist({ state: "failed" }), true);
   assert.equal(partMayExist({ state: "skipped", message: "" }), false);

@@ -36,7 +36,7 @@ def _scenario(sid: str):
 def test_scenarios_load_dorm_nineteen_report_and_multiturn():
     loaded = load_scenarios(SCENARIOS)
     assert any(s.id == "dorm" for s in loaded.scenarios)
-    assert len([s for s in loaded.scenarios if s.group == "report"]) == 19
+    assert len([s for s in loaded.scenarios if s.group == "report"]) == 18
     assert any(s.group == "multi_turn" for s in loaded.scenarios)
     dorm = next(s for s in loaded.scenarios if s.id == "dorm")
     assert dorm.expect.should_ask is True
@@ -49,7 +49,7 @@ def test_dry_run_validates_without_writing_results(tmp_path, monkeypatch):
     summary = dry_run(str(SCENARIOS))
     assert summary["touched_cloud"] is False
     assert summary["wrote_results"] is False
-    assert summary["groups"]["report"] == 19
+    assert summary["groups"]["report"] == 18
     assert list(tmp_path.glob("**/*")) == []
     assert main(["--dry"]) == 0
     results = Path(__file__).resolve().parent / "results"

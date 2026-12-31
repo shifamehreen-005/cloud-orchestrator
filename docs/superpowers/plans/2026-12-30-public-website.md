@@ -133,7 +133,7 @@ Playwright in `e2e/`, with fake Gemini and fake Google Cloud.
 
 ### Task 11: Eval harness (R)
 Extends `evals/`. Pass marks are set before the first run.
-- [ ] Add scenarios: beginner wording, vague requests, typos, Spanish, changed minds, unsafe names, prompt injection, "make it free", very large requests
+- [ ] Add scenarios: beginner wording, vague requests, typos, changed minds, unsafe names, prompt injection, "make it free", very large requests
 - [ ] Three levels: **offline** (free, in CI), **plan only** (real Gemini, builds nothing), **live** (builds free resources in a test project, checks they exist, deletes them)
 - [ ] **One agent vs several:** the same scenarios on one all-in-one agent and on our planner, guard and worker. Compare correct plans, unsafe actions, tokens and time, and publish the result even if several agents don't win
 

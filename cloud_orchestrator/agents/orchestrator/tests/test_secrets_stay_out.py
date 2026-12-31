@@ -116,8 +116,8 @@ SAVE_IT = plan(step("secret_manager.create_secret", secret_id="demo-login"))
 
 
 FORMS = [
-    "password: {}", "password={}", "my password is {}", "the admin login is {}", "contraseña es {}", "DB_PASS={}",
-    "la contraseña de la base es {}, ¿la guardas?", "apiKey: {}", "client_secret: {}", "passwd {}", "javascriptKey={}",
+    "password: {}", "password={}", "my password is {}", "the admin login is {}", "contraseña: {}", "DB_PASS={}",
+    "apiKey: {}", "client_secret: {}", "passwd {}", "javascriptKey={}",
     "https://bob:{}@charts.example/x", "Authorization: Bearer {}", '{{"db": {{"password": "{}"}}}}', "auth:\n  pwd: {}\n  user: sam",
 ]
 
@@ -125,8 +125,7 @@ FORMS = [
 @pytest.mark.parametrize("form, secret", [*((f, S) for f in FORMS), ("here: {}", KEY_BLOCK), ("here: {}", "gh" + "p_" + "Dummy0" * 6)])
 def test_a_password_typed_in_the_chat_is_thrown_away(page, form, secret):
     body = page.say(SAVE + form.format(secret), SAVE_IT)
-    note = "No escribas contraseñas en el chat. Tendrás una casilla para eso en el plan." if "contraseña" in form else IN_CHAT
-    assert body["chat_note"] in (note, IN_CHAT) and body["reply"].startswith(body["chat_note"])
+    assert body["chat_note"] == IN_CHAT and body["reply"].startswith(body["chat_note"])
     page.assert_nowhere(secret)
     body = page.say(body["agree_text"])
     assert body["results"][0]["status"] == "failed"
@@ -146,7 +145,6 @@ def test_a_password_from_the_box_reaches_only_the_command(page, secret):
 
 
 WORD = "I hid a word that could be a password. If it's a name, say: the name is ..."
-WORD_ES = "Oculté una palabra que podría ser una contraseña. Si es un nombre, di: el nombre es ..."
 
 
 @pytest.mark.parametrize("text", ["delete the secret demo-login", "store the Stripe API key safely and call the bucket demo-receipts", "let ana@example.com read the secret demo-login"])
@@ -157,7 +155,6 @@ def test_a_name_reaches_the_model_and_nobody_is_told_off(page, text):
 
 @pytest.mark.parametrize("text, note, name", [
     ("I need a password for my bakery Rosebud", WORD, "the name is rosebud"),
-    ("necesito una contraseña para mi panadería Rosebud", WORD_ES, "el nombre es rosebud"),
 ])
 def test_a_word_hidden_to_be_safe_is_asked_for(page, text, note, name):
     body = page.say(text, {"kind": "question", "questions": ["Which shop?"]})
@@ -167,7 +164,7 @@ def test_a_word_hidden_to_be_safe_is_asked_for(page, text, note, name):
     assert body["chat_note"] == "" and name in page.prompts[-1]
 
 
-@pytest.mark.parametrize("form", ["set up a postgres database, the pword is {}", "make a postgres database, paswrod {}", "necesito una base postgres, la contra es {}", "a database please, the p.w. is {}"])
+@pytest.mark.parametrize("form", ["set up a postgres database, the pword is {}", "make a postgres database, paswrod {}", "a database please, the p.w. is {}"])
 def test_a_misspelled_mention_keeps_the_password_out_of_everything(page, form):
     assert page.say(form.format("sunshine99"), {"kind": "question", "questions": ["What is it for?"]})["chat_note"]
     page.assert_nowhere("sunshine99")
@@ -263,14 +260,6 @@ def test_adk_web_has_no_box_so_it_points_to_the_page():
     assert not any("secrets" in c for c in chat.changes) and any("demo-photos" in str(c) for c in chat.changes)
 
 
-def test_it_is_said_in_spanish():
-    chat = Chat()
-    reply = chat.say("¿puedes guardar mi contraseña? es kitty99", SAVE_IT)
-    assert "No escribas contraseñas en el chat. Tendrás una casilla para eso en el plan." in reply
-    assert "Su contraseña se escribe en una casilla al decir que sí" in reply
-    assert "Abre la página local para escribir la contraseña" in chat.say("sí")
-
-
 def test_the_terminal_asks_without_showing_it(page, capsys):
     """Our own terminal chat: getpass after the yes, once for each box."""
     asked: list[str] = []
@@ -316,7 +305,6 @@ def test_the_page_shows_the_message_without_the_secret(page):
 
 @pytest.mark.parametrize("text, words", [
     (f"my key is {GOOGLE}", "Keys go on the Connect step"),
-    (f"usa " + "ya" + "29." + "a0Dummy-" * 4 + " por favor, ¿sí?", "Las claves van en el paso Connect"),
 ])
 def test_a_google_key_gets_one_fixed_line(page, text, words):
     body = page.say(text)
@@ -359,18 +347,17 @@ SECRET_SETTINGS = {
 }
 
 
-@pytest.mark.parametrize("language", ["en", "es"])
-def test_no_setting_of_any_action_shows_it(language):
+def test_no_setting_of_any_action_shows_it():
     from orchestrator_core import plan_facts
     from orchestrator_core.messages import plan_card
 
     for name, action in all_actions().items():
         keys = {f.alias or k for k, f in action.params.model_fields.items()}
         params = {k: v for k, v in SECRET_SETTINGS.items() if k in keys}
-        said = " ".join(plan_facts.facts(name, params, language))
+        said = " ".join(plan_facts.facts(name, params))
         assert S not in said, (name, said)
         params = {k: SECRET_SETTINGS.get(k, "demo-x") for k in keys}
-        card = plan_card({"project": "demo-project", "region": "us-central1", "steps": [step(name, **params)]}, language=language)
+        card = plan_card({"project": "demo-project", "region": "us-central1", "steps": [step(name, **params)]})
         assert S not in card
         # Our own words are not taken for a secret.
         assert secrecy.for_people(card) == card, name
@@ -393,7 +380,6 @@ TEN = [
     "make a VM in europe-west1-b, project demo-project-12",
     "send me a message when someone signs up at https://acme.com/join",
     "let sam@example.com read my photos",
-    "¿puedes crear un cubo para mis fotos de la clase?",
     "delete photos after 30 days and keep 3 old versions",
 ]
 

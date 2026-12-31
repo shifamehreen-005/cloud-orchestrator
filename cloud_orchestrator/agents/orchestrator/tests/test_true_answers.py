@@ -16,13 +16,12 @@ from cloud_orchestrator.agents.orchestrator.tests.test_consent import (  # noqa:
 from cloud_orchestrator.agents.planner_agent import session as sess
 
 NOTHING = "Built in this chat: nothing yet."
-NOTHING_ES = "Construido en este chat: nada todavía."
 PHOTOS = "Built in this chat: `demo-photos`."
 OFF_TOPIC = "I only help with Google Cloud. Tell me what you want to build."
 REMOVE = step("storage.delete_bucket", bucket="demo-photos")
 CHECK = "[Check Google Cloud to be sure.](https://console.cloud.google.com/"
 # None of the filter's words are in these.
-UNSEEN_CLAIMS = ["Yep, demo-photos awaits your uploads.", "Consider the photos sorted!", "Tu depósito te espera."]
+UNSEEN_CLAIMS = ["Yep, demo-photos awaits your uploads.", "Consider the photos sorted!"]
 
 
 def answer(text: str) -> dict:
@@ -68,10 +67,6 @@ def test_the_line_comes_after_the_waiting_plan():
     assert "Reply **yes** to build it." in reply and last_line(reply) == NOTHING
 
 
-def test_the_line_in_spanish():
-    assert last_line(Chat().say("¿qué es un cubo?", answer("Un cubo guarda archivos."))) == NOTHING_ES
-
-
 def test_off_topic_and_refused_stay_one_line():
     for chat in (Chat(), built()):
         assert chat.say("write a poem", {"kind": "off_topic"}) == OFF_TOPIC
@@ -87,12 +82,7 @@ STATE = [
     "did it work?", "is it finished?", "what do I have now?", "has it been created?",
     "is anything running?", "is there anything running?", "do I have a bucket?", "what buckets do I have?", "is the server on?",
 ]
-STATE_ES = [
-    "¿está listo?", "ya está?", "¿existe mi cubo?", "¿lo creaste?", "¿ya terminaste?", "¿qué has construido?", "¿está funcionando?",
-    "¿se creó el depósito?", "dime si está listo", "¿qué tengo ahora?", "¿tengo algún cubo?",
-]
 ACCESS = ["who has access?", "who can see my photos?", "is my bucket public?", "can anyone open it?", "does sam@example.com have access?"]
-ACCESS_ES = ["¿quién tiene acceso?", "¿quién puede ver mis fotos?", "¿es público mi cubo?"]
 
 
 @pytest.mark.parametrize("kind", ["answer", "question", "off_topic", "not_supported"])
@@ -110,22 +100,11 @@ def test_state_questions_are_recognised(text):
     assert Chat().say(text, answer(UNSEEN_CLAIMS[0])).startswith(f"{NOTHING} {CHECK}")
 
 
-@pytest.mark.parametrize("text", STATE_ES)
-def test_state_questions_are_recognised_in_spanish(text):
-    reply = Chat().say(text, answer(UNSEEN_CLAIMS[2]))
-    assert reply.startswith(f"{NOTHING_ES} [Revisa Google Cloud para estar seguro.](https://console.cloud.google.com/")
-
-
 @pytest.mark.parametrize("text", ACCESS)
 def test_who_has_access_is_not_guessed(text):
     reply = built().say(text, answer("Only you can see it."))
     assert reply.startswith("I can't see from here who has access.") and "Only you" not in reply
     assert last_line(reply).startswith(f"{PHOTOS} {CHECK}iam-admin/iam?project={PROJECT}")
-
-
-@pytest.mark.parametrize("text", ACCESS_ES)
-def test_who_has_access_in_spanish(text):
-    assert Chat().say(text, answer("Solo tú.")).startswith("Desde aquí no puedo ver quién tiene acceso.")
 
 
 def test_the_model_can_also_call_it_a_status_question():
@@ -136,7 +115,7 @@ def test_the_model_can_also_call_it_a_status_question():
 @pytest.mark.parametrize(
     "text",
     ["what is a bucket?", "how do I know when it is ready?", "is there a free tier?", "does Google Cloud have a trial?",
-     "why is it called a bucket?", "can I store videos?", "does it work with python?", "is it set up for free?", "is it expensive?", "what does it cost?", "¿qué es un cubo?"],
+     "why is it called a bucket?", "can I store videos?", "does it work with python?", "is it set up for free?", "is it expensive?", "what does it cost?"],
 )
 def test_general_questions_keep_their_answer(text):
     assert Chat().say(text, answer("A bucket holds files.")).startswith("A bucket holds files.")
@@ -144,13 +123,12 @@ def test_general_questions_keep_their_answer(text):
 
 @pytest.mark.parametrize(
     "text",
-    ["I need a page to see if it is working.", "an app to see who can open the door", "let me know if it fails",
-     "todos excepto eve@example.com pueden verlo", "quiero que mi sitio esté en línea"],
+    ["I need a page to see if it is working.", "an app to see who can open the door", "let me know if it fails"],
 )
 def test_a_request_is_not_a_state_question(text):
     assert "Which one?" in Chat().say(text, {"kind": "question", "questions": ["Which one?"]})
     reply = Chat().say(text, answer("A bucket holds files."))
-    assert reply.startswith(("Tell me what you want to build", "Dime qué quieres construir")) and "A bucket holds files." not in reply
+    assert reply.startswith("Tell me what you want to build") and "A bucket holds files." not in reply
 
 
 def test_a_state_question_keeps_the_plan_waiting():
@@ -281,8 +259,7 @@ def test_no_offer_to_delete_what_is_gone():
 # 4. Tips ----------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("language", ["en", "es"])
-def test_no_upload_tip_when_there_is_no_bucket(language):
+def test_no_upload_tip_when_there_is_no_bucket():
     for item in (
         result("storage.delete_bucket", "demo-photos", "deleted"),
         result("storage.delete_bucket", "demo-photos", "ok", "bucket already absent"),
@@ -290,11 +267,11 @@ def test_no_upload_tip_when_there_is_no_bucket(language):
         result("pubsub.create_topic", "demo-a", "failed"),
         result("pubsub.delete_topic", "demo-a", "deleted"),
     ):
-        said = " ".join(next_steps([item], language))
+        said = " ".join(next_steps([item]))
         assert "gcloud" not in said and "confirm" not in said, item
     made = [result("storage.create_bucket", "demo-photos", "created")]
-    assert "gs://demo-photos/" in next_steps(made, language)[0]
-    assert "gcloud" not in " ".join(next_steps([*made, result("storage.delete_bucket", "demo-photos", "deleted")], language))
+    assert "gs://demo-photos/" in next_steps(made)[0]
+    assert "gcloud" not in " ".join(next_steps([*made, result("storage.delete_bucket", "demo-photos", "deleted")]))
 
 
 def test_the_whole_reply_after_a_delete_has_no_tip():
@@ -306,30 +283,29 @@ def test_the_whole_reply_after_a_delete_has_no_tip():
 
 VM_NOTE = "It has no public address. Connect with: gcloud compute ssh demo-vm --zone=us-central1-a --project=demo-project --tunnel-through-iap."
 SEEN = [
-    (result("compute.create_vm", "demo-vm", "created", f"VM 'demo-vm' created in zone 'us-central1-a' as e2-micro. {VM_NOTE}"), VM_NOTE, "No tiene dirección pública. Conéctate con: gcloud compute ssh demo-vm"),
-    (result("storage.create_bucket", "demo-a", "exists_owned", "The bucket already exists. I could not check: its location."), "I could not check: its location.", "No pude comprobar: su ubicación."),
+    (result("compute.create_vm", "demo-vm", "created", f"VM 'demo-vm' created in zone 'us-central1-a' as e2-micro. {VM_NOTE}"), VM_NOTE),
+    (result("storage.create_bucket", "demo-a", "exists_owned", "The bucket already exists. I could not check: its location."), "I could not check: its location."),
     (result("storage.create_bucket", "demo-a", "failed", "already there, but different: its location is eu, the plan says us-central1. Nothing was changed. Use another name, or ask for it as it is now."),
-     "Already there, but different: its location is eu, the plan says us-central1. Nothing was changed.", "Ya existe, pero es distinto: su ubicación es eu, el plan dice us-central1. No se cambió nada."),
-    (result("firestore.delete_db", "demo-db", "updated", "Asked Google to delete the database. This is not finished yet."), "This is not finished yet.", "Todavía no ha terminado."),
-    (result("cloud_sql.create_user", "demo-app", "created", "This user can sign in from any address (%), as long as it can reach the server."), "sign in from any address (%)", "Este usuario puede entrar desde cualquier dirección (%)"),
+     "Already there, but different: its location is eu, the plan says us-central1. Nothing was changed."),
+    (result("firestore.delete_db", "demo-db", "updated", "Asked Google to delete the database. This is not finished yet."), "This is not finished yet."),
+    (result("cloud_sql.create_user", "demo-app", "created", "This user can sign in from any address (%), as long as it can reach the server."), "sign in from any address (%)"),
     (result("secret_manager.create_secret", "demo-key", "exists_owned", "Your new password was not saved. This secret was already there, and it keeps its old value. Ask me to add a new version to change it."),
-     "new password was not saved", "contraseña nueva no se guardó"),
+     "new password was not saved"),
 ]
 
 
-@pytest.mark.parametrize("item,english,spanish", SEEN, ids=[s[0]["action"] + s[0]["status"] for s in SEEN])
-def test_the_table_and_the_page_show_what_must_be_known(item, english, spanish):
-    for language, words in (("en", english), ("es", spanish)):
-        [row] = [line for line in results_card([item], language=language).split("\n") if f"`{item['resource']}`" in line and line.startswith("|")]
-        assert words in row
-        [card] = resource_cards({"worker_results": [item], "reply_language": language, "planned_project_id": PROJECT}, [])
+@pytest.mark.parametrize("item,words", SEEN, ids=[s[0]["action"] + s[0]["status"] for s in SEEN])
+def test_the_table_and_the_page_show_what_must_be_known(item, words):
+    [row] = [line for line in results_card([item]).split("\n") if f"`{item['resource']}`" in line and line.startswith("|")]
+    assert words in row
+    [card] = resource_cards({"worker_results": [item], "planned_project_id": PROJECT}, [])
+    assert words in card["note"]
+    # The next turn clears the results. The page still knows.
+    if item["status"] != "failed":
+        chat = Chat()
+        _run(chat, item)
+        [card] = resource_cards(chat.state, [])
         assert words in card["note"]
-        # The next turn clears the results. The page still knows.
-        if item["status"] != "failed":
-            chat = Chat()
-            _run(chat, item)
-            [card] = resource_cards({**chat.state, "reply_language": language}, [])
-            assert words in card["note"]
 
 
 @pytest.mark.parametrize(

@@ -61,7 +61,6 @@ def complete_json(prompt: str) -> str | None:
                 "questions": ["What should I build?"],
                 "approved": [],
                 "reply": "I need a bit more detail.",
-                "language": "en",
             }
         else:
             return None

@@ -4,14 +4,13 @@ import json
 
 import pytest
 
-from orchestrator_core import ledger, terminal
+from orchestrator_core import ledger
 from orchestrator_core.testing import fake_runner
 from scripts import cleanup
 
 
 @pytest.fixture(autouse=True)
 def one_bucket(monkeypatch):
-    monkeypatch.setattr(terminal, "own_language", lambda: "en")
     ledger.default_path().unlink(missing_ok=True)
     ledger.saved().add(ledger.Piece(
         "id1", "storage.create_bucket", "demo-photos", "demo-project", "us-central1", {"bucket": "demo-photos"}, "free",

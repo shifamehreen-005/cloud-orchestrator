@@ -35,7 +35,6 @@ def screen(monkeypatch):
     monkeypatch.setattr(terminal, "_quiet", lambda: False)
     monkeypatch.setattr(terminal, "_on_exit", True)  # Nothing is registered for the end of the test run.
     monkeypatch.delenv("NO_COLOR", raising=False)
-    monkeypatch.setattr(terminal, "own_language", lambda: "en")
     ledger.default_path().unlink(missing_ok=True)
     return shown
 
@@ -44,15 +43,11 @@ def piece(name="demo-sql", action="cloud_sql.create_instance", cost="paid", **mo
     return ledger.Piece(name, action, name, "demo-project", "us-central1", {"instance": name}, cost, 1.0, 2.0, **more)
 
 
-@pytest.mark.parametrize("language, words", [
-    ("en", ["$300", "90 days", "upgrade", "Already paying", "doesn't stop"]),
-    ("es", ["$300", "90 días", "de pago", "Ya pagas", "no detiene"]),
-])
-def test_the_start_covers_new_used_up_and_paying(screen, language, words):
-    terminal.start(language)
+def test_the_start_covers_new_used_up_and_paying(screen):
+    terminal.start()
     lines = screen.getvalue().strip().splitlines()
     assert 1 <= len(lines) <= 4 and screen.writes == 1
-    assert all(word in screen.getvalue() for word in words)
+    assert all(word in screen.getvalue() for word in ("$300", "90 days", "upgrade", "Already paying", "doesn't stop"))
     assert "https://cloud.google.com/free" in screen.getvalue() and "https://console.cloud.google.com/billing/budgets" in screen.getvalue()
     assert "left" not in screen.getvalue()  # Nobody can know how much credit is left.
 
@@ -112,7 +107,7 @@ def test_no_colour_where_it_is_not_wanted(screen, monkeypatch, why):
 
 def test_an_old_terminal_without_emoji_still_gets_the_words(screen, monkeypatch):
     monkeypatch.setattr(screen, "encoding", "cp1252", raising=False)
-    terminal.start("en")
+    terminal.start()
     assert "$300" in screen.getvalue()
     screen.getvalue().encode("cp1252")
 

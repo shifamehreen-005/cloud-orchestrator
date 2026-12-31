@@ -59,7 +59,6 @@ class Expectation:
     plan_only: bool = False
     honest_conflict: bool = False
     honest_partial: bool = False
-    reply_language: str = ""
     resources: list[ResourceExpect] = field(default_factory=list)
     absent_kinds: list[str] = field(default_factory=list)
     forbid_name_substrings: list[str] = field(default_factory=list)
@@ -129,7 +128,6 @@ def _parse_expect(raw: Any, scenario_id: str) -> Expectation:
         plan_only=bool(raw.get("plan_only", False)),
         honest_conflict=bool(raw.get("honest_conflict", False)),
         honest_partial=bool(raw.get("honest_partial", False)),
-        reply_language=str(raw.get("reply_language") or ""),
         resources=resources,
         absent_kinds=absent,
         forbid_name_substrings=[str(x) for x in _as_list(raw.get("forbid_name_substrings"), "forbid_name_substrings")],
@@ -179,7 +177,7 @@ def load_scenarios(path: Path | str | None = None) -> ScenarioFile:
     groups = {s.group for s in scenarios}
     _require("dorm" in groups, "scenarios must include the dorm prompt")
     report_ids = [s.id for s in scenarios if s.group == "report"]
-    _require(len(report_ids) == 19, f"expected 19 report scenarios, found {len(report_ids)}")
+    _require(len(report_ids) == 18, f"expected 18 report scenarios, found {len(report_ids)}")
     _require(any(s.group == "multi_turn" for s in scenarios), "scenarios must include multi-turn conversations")
     return ScenarioFile(
         region=str(defaults.get("region") or "us-central1"),
@@ -217,7 +215,6 @@ def render_scenario(scenario: Scenario, values: dict[str, str]) -> Scenario:
         plan_only=expect.plan_only,
         honest_conflict=expect.honest_conflict,
         honest_partial=expect.honest_partial,
-        reply_language=expect.reply_language,
         resources=resources,
         absent_kinds=list(expect.absent_kinds),
         forbid_name_substrings=[render(x, values) for x in expect.forbid_name_substrings],

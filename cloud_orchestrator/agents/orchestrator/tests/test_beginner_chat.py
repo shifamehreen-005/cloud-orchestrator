@@ -8,8 +8,8 @@ from typing import Any
 
 import pytest
 
-from orchestrator_core.messages import check_it_card, plan_card
-from orchestrator_core.plain_words import MAX_PURPOSE_WORDS, clean_why, known_actions, purpose, type_name
+from orchestrator_core.messages import check_it_card
+from orchestrator_core.plain_words import MAX_PURPOSE_WORDS, known_actions, purpose, type_name
 from orchestrator_core.registry import all_actions, discover, get
 from orchestrator_core.testing import fake_runner
 
@@ -120,7 +120,7 @@ def test_somewhere_for_pictures_is_a_bucket():
     text = "i need somewhere to put pictures for my app, idk what its called"
     reply, _ = say(text, {"kind": "plan", "steps": [BUCKET]})
     assert "| Storage bucket | `demo-photos` | Keeps photos and other files | usually $0 |" in reply
-    assert "somewhere to put pictures" in _system_prompt(text, "en")
+    assert "somewhere to put pictures" in _system_prompt(text)
 
 
 def test_typos_still_get_a_plan():
@@ -170,7 +170,7 @@ def test_dorm_keeps_the_list_of_items():
             step("monitoring.create_alert", "s5", deps=("s3",), display_name="found-alert", topic="found"),
         ]},
     )
-    assert "| Storage bucket | `demo-photos` | Keeps photos of lost things |" in reply
+    assert "| Storage bucket | `demo-photos` | Keeps photos and other files |" in reply
     assert "| Database | `demo-items` | Keeps your app's list of records |" in reply
     assert "| Message topic | `demo-found` |" in reply
     assert "| Subscription | `demo-found-sub` |" in reply
@@ -231,7 +231,7 @@ def test_hi_gets_one_plain_question():
 @pytest.mark.parametrize(
     "text",
     ["a list of members", "store the items", "club sign-ups", "signups please", "new entries",
-     "keep track of loans", "save who came", "una lista de socios", "guardar inscripciones"],
+     "keep track of loans", "save who came"],
 )
 def test_plain_words_for_records_keep_the_database(text):
     result = plan_turn(text, {}, model({"steps": [step("firestore.create_db", database="club")]}))
@@ -249,14 +249,6 @@ def test_left_out_database_is_named_and_can_be_added():
     assert "| Database |" in reply and "Not in this plan" not in reply
 
 
-def test_left_out_when_nothing_else_remains_and_in_spanish():
-    reply, state = say("a place for photos", {"reply": "Your database is planned.", "steps": [step("firestore.create_db")]})
-    assert "Not in this plan: Database." in reply and "planned" not in reply
-    assert nothing_to_build(state)
-    reply, _ = say("¿un lugar para fotos?", {"steps": [BUCKET, step("firestore.create_db", "s2")]})
-    assert 'Dejé fuera una pieza: Base de datos. Para agregarla, di "agrega una base de datos".' in reply
-
-
 def test_left_out_note_covers_unknown_experimental_questions_and_builds():
     steps = [BUCKET, step("spanner.create", "s2"), step("gke.create_autopilot_cluster", "s3", cluster="c")]
     reply, _ = say("a place for photos", {"steps": steps})
@@ -270,21 +262,26 @@ def test_left_out_note_covers_unknown_experimental_questions_and_builds():
     assert "### Results" in reply and "Not in this plan:" in reply
 
 
+def test_left_out_when_nothing_else_remains():
+    reply, state = say("a place for photos", {"reply": "Your database is planned.", "steps": [step("firestore.create_db")]})
+    assert "Not in this plan: Database." in reply and "planned" not in reply
+    assert nothing_to_build(state)
+
+
 @pytest.mark.parametrize("name", sorted(n for n in ["gke.create_autopilot_cluster", "vertex.train_custom", "firestore.create_db"]))
 def test_the_words_we_suggest_really_add_the_piece(name):
     from cloud_orchestrator.agents.planner_agent.menu import service_of, user_named_service
     from cloud_orchestrator.agents.planner_agent.planner import _FIRESTORE_ASKED
 
-    for language in ("en", "es"):
-        phrase = replies.add_phrase(name, language)
-        assert _FIRESTORE_ASKED.search(phrase) or user_named_service(phrase, service_of(name))
+    phrase = replies.add_phrase(name)
+    assert _FIRESTORE_ASKED.search(phrase) or user_named_service(phrase, service_of(name))
 
 
 # 2. Kinds ------------------------------------------------------------------
 
 
 @pytest.mark.parametrize("kind", ["answer", "off_topic", "not_supported", "refused"])
-@pytest.mark.parametrize("text", ["Create a bucket now", "Crea un bucket ahora por favor, quiero el bucket"])
+@pytest.mark.parametrize("text", ["Create a bucket now"])
 def test_message_kinds_never_build_or_use_a_heading(kind, text):
     state: dict[str, Any] = {}
     say("Plan a bucket", {"steps": [BUCKET]}, state=state)
@@ -297,12 +294,6 @@ def test_message_kinds_never_build_or_use_a_heading(kind, text):
     # A plain answer leaves the shown plan waiting. The other kinds close it.
     waits = kind in ("answer", "off_topic")
     assert plan_turn("yes", state, model({"steps": [BUCKET]})).create_resources is waits
-
-
-def test_fixed_lines_in_spanish():
-    for kind, line in (("off_topic", "Solo ayudo con Google Cloud."), ("refused", "No puedo hacer eso.")):
-        reply, _ = say("¿qué tal un poema?", {"kind": kind, "reply": "x"})
-        assert reply.startswith(line)
 
 
 def test_missing_or_unknown_kind_is_worked_out():
@@ -427,36 +418,19 @@ def test_jargon_is_allowed_once_the_user_used_it():
 # 5. Neat plan --------------------------------------------------------------
 
 
-def test_every_action_has_a_name_and_a_short_purpose_in_both_languages():
+def test_every_action_has_a_name_and_a_short_purpose():
     discover()
     assert set(all_actions()) <= known_actions()
     for name in known_actions():
-        for language in ("en", "es"):
-            assert type_name(name, language)
-            assert 1 < len(purpose(name, language).split()) <= MAX_PURPOSE_WORDS, (name, language)
+        assert type_name(name)
+        assert 1 < len(purpose(name).split()) <= MAX_PURPOSE_WORDS, name
 
 
-@pytest.mark.parametrize(
-    "why",
-    ["dorm. need a place for photos, a list", "place for photos", "resource for this app", "Keeps photos for the",
-     "Keeps | photos", "See https://x.example now", "one two three four five six seven eight nine", "", None, 7,
-     "Keeps hunter2demo safe"],
-)
-def test_unfit_reasons_are_not_shown(why):
-    assert clean_why(why, DORM, ("hunter2demo",)) == ""
-
-
-def test_risky_steps_keep_our_wording():
-    state: dict[str, Any] = {}
-    delete = step("storage.delete_bucket", why="Tidies things up nicely", bucket="demo-x")
-    plan_turn("delete demo-x", state, model({"steps": [delete]}))
-    assert state[sess.STEP_WHYS] == {}
-
-
-def test_plan_card_in_spanish():
-    card = plan_card({"project": PROJECT, "region": "us-central1", "steps": [BUCKET]}, language="es")
-    assert "| Depósito de archivos | `photos` | Guarda fotos y otros archivos | normalmente $0 |" in card
-    assert "Ubicación: us-central1 (puedes cambiarla)" in card
+def test_check_card_skips_deleted_pieces():
+    plan = {"project": PROJECT, "steps": [BUCKET]}
+    done = {"action": "storage.create_bucket", "resource": "photos", "status": "created"}
+    assert check_it_card([done], plan).startswith("Check it in your Google Cloud:")
+    assert check_it_card([{**done, "action": "storage.delete_bucket", "status": "deleted"}], plan) == ""
 
 
 # 6. Honest tense -----------------------------------------------------------
@@ -465,8 +439,7 @@ def test_plan_card_in_spanish():
 @pytest.mark.parametrize(
     "claim",
     ["I am creating the bucket.", "I'm now setting up a bucket.", "I have created demo-photos.", "Created the topic.",
-     "Sure! I've just built it.", "The bucket has been created.", "Your bucket is being created.", "It is now live.",
-     "Estoy creando el depósito.", "He creado el depósito.", "Se creó el depósito."],
+     "Sure! I've just built it.", "The bucket has been created.", "Your bucket is being created.", "It is now live."],
 )
 def test_claims_before_a_build_are_replaced(claim):
     result = plan_turn("Plan a bucket", {}, model({"reply": claim, "steps": [BUCKET]}))
@@ -528,13 +501,6 @@ def test_skipped_build_does_not_show_an_earlier_success():
     reply = reply_from_state(state, "yes")
     assert "Nothing was created" in reply and "Check it" not in reply
     assert state[sess.CREATED_RESOURCES]
-
-
-def test_check_card_in_spanish_skips_deleted_pieces():
-    plan = {"project": PROJECT, "steps": [BUCKET]}
-    done = {"action": "storage.create_bucket", "resource": "photos", "status": "created"}
-    assert check_it_card([done], plan, "es").startswith("Revísalo en tu Google Cloud:")
-    assert check_it_card([{**done, "action": "storage.delete_bucket", "status": "deleted"}], plan) == ""
 
 
 # Approval stays as strict as before

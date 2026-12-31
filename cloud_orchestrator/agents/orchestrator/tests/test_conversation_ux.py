@@ -162,7 +162,6 @@ def test_dorm_flow_asks_then_builds_results_card(monkeypatch):
                 ],
                 "approved": [],
                 "reply": "I need the region, prefix, and password.",
-                "language": "en",
             },
             {
                 "project": PROJECT,
@@ -173,7 +172,6 @@ def test_dorm_flow_asks_then_builds_results_card(monkeypatch):
                 "questions": [],
                 "approved": [],
                 "reply": "Plan ready.",
-                "language": "en",
             },
         ]
     )
@@ -234,7 +232,6 @@ def test_plan_only_then_create(monkeypatch):
                 "questions": [],
                 "approved": [],
                 "reply": "Plan ready.",
-                "language": "en",
             },
         ]
     )
@@ -254,60 +251,6 @@ def test_plan_only_then_create(monkeypatch):
         assert "console.cloud.google.com/cloudpubsub" in second
 
 
-def test_followup_subscription_and_spanish(monkeypatch):
-    discover()
-    monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", PROJECT)
-    topic = {"id": "s1", "action": "pubsub.create_topic", "params": {"topic": "hola"}, "depends_on": []}
-    sub = {
-        "id": "s2",
-        "action": "pubsub.create_subscription",
-        "params": {"topic": "hola", "subscription": "hola-sub"},
-        "depends_on": ["s1"],
-    }
-    model = Scripted(
-        [
-            {
-                "project": PROJECT,
-                "region": "",
-                "name_prefix": "",
-                "create_resources": True,
-                "steps": [topic],
-                "questions": [],
-                "approved": [],
-                "reply": "Listo.",
-                "language": "es",
-            },
-            {
-                "project": PROJECT,
-                "region": "",
-                "name_prefix": "",
-                "create_resources": True,
-                "steps": [topic, sub],
-                "questions": [],
-                "approved": [],
-                "reply": "Plan actualizado.",
-                "language": "es",
-            },
-        ]
-    )
-    state: dict[str, Any] = {}
-    with fake_runner(strict=False) as runner:
-        _happy_cloud(runner)
-        first = run_turn(
-            "Quiero crear un tema de Pub/Sub llamado hola en el proyecto, por favor.",
-            state=state,
-            complete_fn=model,
-        )
-        _assert_user_voice(first)
-        assert "Resultados" in first or "Progreso" in first or "hola" in first
-        second = run_turn("También agrega una suscripción.", state=state, complete_fn=model)
-        _assert_user_voice(second)
-        assert "hola-sub" in second and "### Plan" in second
-        second = run_turn("sí", state=state, complete_fn=model)
-        assert "hola-sub" in second
-        assert "Siguientes pasos" in second or "Resultados" in second
-
-
 def test_four_message_answers_do_not_reask(monkeypatch):
     discover()
     monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", PROJECT)
@@ -318,28 +261,24 @@ def test_four_message_answers_do_not_reask(monkeypatch):
                 "steps": [],
                 "project": PROJECT,
                 "reply": "Need details.",
-                "language": "en",
             },
             {
                 "questions": ["Which region should I use?", "What name prefix should I use?", "What password should I store?", "Who will use it?"],
                 "steps": [],
                 "project": PROJECT,
                 "reply": "Need details.",
-                "language": "en",
             },
             {
                 "questions": ["What name prefix should I use?", "What password should I store?", "Who will use it?"],
                 "steps": [],
                 "project": PROJECT,
                 "reply": "Need details.",
-                "language": "en",
             },
             {
                 "questions": ["What password should I store?", "How many items?"],
                 "steps": [],
                 "project": PROJECT,
                 "reply": "Need a password.",
-                "language": "en",
             },
             {
                 "project": PROJECT,
@@ -350,7 +289,6 @@ def test_four_message_answers_do_not_reask(monkeypatch):
                 "questions": [],
                 "approved": [],
                 "reply": "Plan ready.",
-                "language": "en",
             },
         ]
     )

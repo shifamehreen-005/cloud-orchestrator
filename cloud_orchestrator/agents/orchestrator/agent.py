@@ -26,6 +26,7 @@ from orchestrator_core.devlog import attach
 from orchestrator_core.messages import error_card
 
 logger = logging.getLogger("cloud_orchestrator.orchestrator")
+ADK_WEB = "orchestrator"  # The app's name in `adk web`, the only screen that draws the Mermaid diagram.
 
 
 def _fresh(agent):
@@ -98,24 +99,19 @@ def _state(ctx: Context) -> Any:
     return getattr(session, "state", None) or {}
 
 
+def _app_name(ctx: Context) -> str:
+    return str(getattr(getattr(ctx, "session", None), "app_name", "") or "")
+
+
 def speak(ctx: Context) -> Event:
     """The only node that talks to the user."""
     state = _state(ctx)
     latest = _user_text(ctx)
     if state.get(sess.PLAN_TURN_ID) != ctx.invocation_id:
-        language = str(state.get(sess.REPLY_LANGUAGE) or "en")
         return Event(
-            message=error_card(
-                "This message was not planned. Nothing was created."
-                if language != "es"
-                else "Este mensaje no se planificó. No se creó nada.",
-                "Please send it again."
-                if language != "es"
-                else "Envíalo de nuevo, por favor.",
-                language,
-            )
+            message=error_card("This message was not planned. Nothing was created.", "Please send it again.")
         )
-    return Event(message=reply_from_state(state, latest))
+    return Event(message=reply_from_state(state, latest, diagram=_app_name(ctx) == ADK_WEB))
 
 
 def route_after_planner(ctx: Context) -> Event:
@@ -194,4 +190,4 @@ def attach_workflow(workflow: Workflow) -> Workflow:
 
 
 root_agent = attach_workflow(build_workflow())
-app = web_app(root_agent, "orchestrator")
+app = web_app(root_agent, ADK_WEB)

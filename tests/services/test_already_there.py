@@ -8,7 +8,7 @@ import pytest
 
 from cloud_orchestrator.agents.orchestrator.plan_view import plan_view
 from cloud_orchestrator.agents.orchestrator.tests.test_consent import Chat, _env, plan, step  # noqa: F401
-from orchestrator_core import built, notes, plan_facts
+from orchestrator_core import built, notes
 from orchestrator_core.messages import results_card
 from orchestrator_core.registry import RunContext, get
 from orchestrator_core.results import Status
@@ -44,8 +44,8 @@ def test_a_live_service_with_another_image_is_left_alone():
     result, changes = deploy(service(), image=NEW)
     assert result.status == Status.FAILED and changes == []
     assert result.message.startswith("already there, but different") and OLD in result.message and NEW in result.message
-    said = notes.note({"status": "failed", "message": result.message}, "es")
-    assert "Ya existe, pero es distinto" in said and "replace" not in said and "runs" not in said
+    said = notes.note({"status": "failed", "message": result.message})
+    assert said.startswith("Already there, but different")
 
 
 def test_it_is_replaced_when_the_plan_says_so():
@@ -90,8 +90,6 @@ def test_the_plan_shows_both_images_and_needs_its_own_approval():
     assert not any("deploy" in c for c in chat.changes)
     chat.say("yes, I approve s1")
     assert any("deploy" in c for c in chat.changes)
-    assert f"Cambia la imagen que está ahí ahora, `{OLD}`, por `{NEW}`." in plan_facts.facts(
-        "cloud_run.deploy_service", {"service": "demo-shop", "image": NEW, "replaces": OLD}, "es")
 
 
 # --- a password that was not saved ---
@@ -119,12 +117,12 @@ def test_an_existing_secret_is_never_called_done():
 @pytest.mark.parametrize("action, resource", [
     ("secret_manager.create_secret", "demo-login"), ("cloud_sql.create_user", "app"), ("cloud_sql.create_instance", "demo-sql"),
 ])
-def test_the_table_and_the_page_say_it_in_both_languages(action, resource):
+def test_the_table_and_the_page_say_it(action, resource):
     item = {"action": action, "resource": resource, "status": "exists_owned", "message": f"{UNSAVED} It was already there."}
     assert built.outcome(item) == "not_saved"
-    assert "Tu contraseña nueva no se guardó." in notes.note(item, "es")
-    card = results_card([item], language="es")
-    assert "**Tu contraseña nueva no se guardó.**" in card and "ya es tuyo" not in card
+    assert UNSAVED in notes.note(item)
+    card = results_card([item])
+    assert f"**{UNSAVED}**" in card and "already yours" not in card
 
 
 def test_every_handler_that_drops_a_password_says_it(monkeypatch):
@@ -140,8 +138,6 @@ def test_every_handler_that_drops_a_password_says_it(monkeypatch):
     ]
     for result in found:
         assert result.status == Status.EXISTS_OWNED and result.message.startswith(UNSAVED), result
-        said = notes.note({"status": "exists_owned", "message": result.message}, "es")
-        assert not {"the", "was", "your", "its"} & set(said.lower().replace(".", "").split()), said
 
 
 # --- what else is already there ---
@@ -157,7 +153,6 @@ def sql_now(*ranges: str) -> dict[str, dict]:
 def test_a_server_that_many_can_reach_is_different(ranges):
     result, _ = run("cloud_sql.create_instance", sql_now(*ranges), instance="demo-sql", root_password="DummyPass-123")
     assert result.status == Status.FAILED and all(r in result.message for r in ranges)
-    assert "puede llegar a este servidor" in notes.note({"status": "failed", "message": result.message}, "es")
 
 
 def test_single_addresses_are_named():
@@ -177,7 +172,6 @@ VM = {"status": "RUNNING", "machineType": "x/e2-micro", "networkInterfaces": [{"
 def test_a_vm_that_differs_in_network_image_or_tags(change, word):
     result, _ = run("compute.create_vm", {"compute instances describe": {"stdout": json.dumps({**VM, **change})}}, instance="demo-vm", zone="us-central1-a")
     assert result.status == Status.FAILED and word in result.message
-    assert "the plan says" not in notes.note({"status": "failed", "message": result.message}, "es")
 
 
 def test_the_same_vm_is_fine():

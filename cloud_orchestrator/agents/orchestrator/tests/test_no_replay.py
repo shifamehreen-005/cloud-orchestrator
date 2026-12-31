@@ -112,9 +112,13 @@ def test_a_run_that_stopped_halfway_finds_the_finished_piece():
 @pytest.mark.parametrize("kind", KINDS)
 def test_deleting_something_that_is_gone_does_not_say_deleted(kind):
     _create, delete, *_ = KINDS[kind]
-    chat = Chat()
-    _ran, statuses = Cloud().turn(chat, plan(delete), "I approve s1")
-    assert statuses == ["ok"]
+    cloud = Cloud()
+    cloud.there.add(kind)
+    chat = Chat(cloud.rules)
+    chat.say(f"remove my {kind}", plan(delete))
+    cloud.there.clear()  # Someone removed it before the yes.
+    chat.say("I approve s1")
+    assert [r["status"] for r in chat.state[sess.WORKER_RESULTS]] == ["ok"]
     assert "absent" in chat.state[sess.WORKER_RESULTS][0]["message"]
 
 

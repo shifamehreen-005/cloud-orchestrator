@@ -168,7 +168,6 @@ def resource_cards(state: Mapping[str, Any], history: list[dict[str, Any]]) -> l
     project = _project_of(state)
     region = _region_of(state)
     secrets = secrecy.collect(state)
-    language = str(state.get("reply_language") or "en")
     cards: list[dict[str, Any]] = []
     seen: set[tuple[str, str]] = set()
 
@@ -190,11 +189,11 @@ def resource_cards(state: Mapping[str, Any], history: list[dict[str, Any]]) -> l
         meta = _action_meta(action)
         card = {
             "action": action,
-            "label": type_name(action, language),  # The same words as on the plan.
+            "label": type_name(action),  # The same words as on the plan.
             "resource": resource,
             "status": status,
             "message": str(item.get("message") or ""),
-            "note": notes.note(item, language),  # What the user must know, or "".
+            "note": notes.note(item),  # What the user must know, or "".
             "outcome": built.outcome(item),  # removed, gone, asked, not_saved or "".
             "took": took.get((action, resource), []),
             "purpose": meta["purpose"],
@@ -472,7 +471,7 @@ def build_snapshot(
         "messages": safe_messages,
         "progress": progress_items(history),
         "results": resource_cards(state, history),
-        "standing": clean_up.standing(book, str(state.get("reply_language") or "en")),
+        "standing": clean_up.standing(book),
         "standing_hash": ledger.list_hash(items),
         "cleanup": _saved_list(book, items),
         "diagram": _diagram(state, history, busy),
@@ -660,14 +659,14 @@ def create_app(
     @app.post("/api/cleanup")
     async def remove_pieces(body: CleanupIn, request: Request) -> Any:
         """Removes pieces from this session's list. The yes must name them and the list it was given for."""
-        return await clean(request, body.ids, body.list_hash, lambda book, language: clean_up.clean_up(book, body.ids, language))
+        return await clean(request, body.ids, body.list_hash, lambda book: clean_up.clean_up(book, body.ids))
 
     @app.post("/api/cleanup/checked")
     async def user_checked(body: CheckedIn, request: Request) -> Any:
         """Takes a piece nobody was sure of off the list, on the user's word. Nothing is deleted."""
-        return await clean(request, [body.id], body.list_hash, lambda book, language: clean_up.say_gone(book, body.id, language))
+        return await clean(request, [body.id], body.list_hash, lambda book: clean_up.say_gone(book, body.id))
 
-    async def clean(request: Request, ids: list[str], list_hash: str, work: Callable[[ledger.Ledger, str], list[clean_up.Result]]) -> Any:
+    async def clean(request: Request, ids: list[str], list_hash: str, work: Callable[[ledger.Ledger], list[clean_up.Result]]) -> Any:
         def refuse(code: str, status: int) -> JSONResponse:
             return JSONResponse({"error": {"code": code, "message": LIST_CHANGED}}, status_code=status)
 
@@ -681,9 +680,8 @@ def create_app(
                 return refuse("unknown_piece", 400)
             if list_hash != ledger.list_hash(items):
                 return refuse("list_changed", 409)
-            language = str((await chat.state()).get("reply_language") or "en")
             with visitors.building(), visitor.working(code=code, project=project) as (_gemini, google):
-                results = await in_thread(work, book, language)
+                results = await in_thread(work, book)
             if forget := getattr(chat, "forget", None):
                 await forget(results)
             return scrub({
@@ -694,7 +692,7 @@ def create_app(
                     }
                     for r in results
                 ],
-                "standing": clean_up.standing(book, language),
+                "standing": clean_up.standing(book),
                 "standing_hash": ledger.list_hash(book.pieces),
                 "code_problem": "expired_token" if google.ran_out else "",
             })
@@ -749,7 +747,7 @@ def create_app(
             if is_yes and secret_box.wanted(consent.waiting_plan(before).steps):
                 sent = {step: {k: v.get_secret_value() for k, v in fields.items()} for step, fields in (body.secrets or {}).items()}
                 typed = secret_box.only_wanted(consent.waiting_plan(before).steps, sent)
-                if wrong := secret_box.first_problem(consent.waiting_plan(before).steps, typed, str(before.get("reply_language") or "en")):
+                if wrong := secret_box.first_problem(consent.waiting_plan(before).steps, typed):
                     return JSONResponse({"error": {"code": "bad_password", "message": f"{wrong} Nothing was built."}}, status_code=400)
             # The turn wipes `typed`, so the values to hide in its answer are kept here until it is sent.
             hide = tuple(value for fields in (typed or {}).values() for value in fields.values())
