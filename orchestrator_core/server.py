@@ -2,7 +2,7 @@
 
 Start with:
 
-    python -m orchestrator_core.server
+    python start.py
 
 The process wraps the ADK InMemoryRunner and streams the frozen event
 bus over Server-Sent Events. Tests inject a fake chat backend. No secrets
@@ -18,8 +18,11 @@ import json
 import logging
 import mimetypes
 import os
+import socket
+import threading
 import time
 import uuid
+import webbrowser
 from contextlib import asynccontextmanager, nullcontext
 from pathlib import Path
 from typing import Annotated, Any, AsyncIterator, Callable, Mapping, Optional, Protocol
@@ -30,7 +33,7 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, SecretStr, StrictBool, field_validator
 
-from orchestrator_core import built, clean_up, ledger, notes, pieces, secrecy, secret_box, terminal
+from orchestrator_core import built, clean_up, events, ledger, notes, pieces, secrecy, secret_box, terminal
 from orchestrator_core.console import console_url
 from orchestrator_core.plain_words import type_name
 from orchestrator_core.registry import discover, get
@@ -642,6 +645,7 @@ def create_app(
                 return refuse("list_changed", 409)
             with visitors.building(), visitor.working():
                 results = await in_thread(work, book)
+            terminal.after_clean_up(results, book)
             if forget := getattr(chat, "forget", None):
                 await forget(results)
             return scrub({
@@ -694,6 +698,7 @@ def create_app(
                         reply = await (chat.send(text) if typed is None else chat.send(text, typed))
                 except Exception as exc:
                     logger.info("chat turn failed: %s", type(exc).__name__)
+                    terminal.problem(f"That message failed: {scrub(str(exc) or type(exc).__name__, hide)}")
                     failed = True
                     then = "Try again in a moment." if is_public() else "Check the terminal for a redacted error, then try again."
                     reply = f"The orchestrator could not finish that turn. {then}"
@@ -789,24 +794,51 @@ def create_app(
 app = create_app()
 
 
+def open_port(host: str, port: int) -> socket.socket:
+    """This port, or the next one that is free."""
+    for number in range(port, min(port + 21, 65536)):
+        try:
+            return socket.create_server((host, number))
+        except OSError:
+            continue
+    raise SystemExit(f"No free port from {port} on. Try another one: --port 9000")
+
+
+def when_up(server: Any, url: str, open_page: bool) -> None:
+    """Waits until the server answers, then says where it is."""
+    while not server.started:
+        if server.should_exit:
+            return
+        time.sleep(0.1)
+    terminal.line("🚀", f"Started. Open {url} (Ctrl+C stops it)")
+    if open_page and not is_public():
+        webbrowser.open(url)
+    terminal.google_login()
+
+
 def main(argv: Optional[list[str]] = None) -> None:
     parser = argparse.ArgumentParser(description="Cloud Orchestrator local web app")
     parser.add_argument("--host", default=os.environ.get("UI_HOST", DEFAULT_HOST))
     parser.add_argument("--port", type=int, default=int(os.environ.get("UI_PORT", DEFAULT_PORT)))
+    parser.add_argument("--open", action="store_true", help="open the page in the browser")
+    parser.add_argument("--verbose", action="store_true", help="show the logs, without secrets")
     args = parser.parse_args(argv)
-    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
-    logger.info("starting web app on http://%s:%s", args.host, args.port)
-    terminal.start()
-    terminal.watch_exit()
     import uvicorn
 
-    uvicorn.run(
-        "orchestrator_core.server:app",
-        host=args.host,
-        port=args.port,
-        log_level="info",
-        reload=False,
-    )
+    terminal.set_up_logs(args.verbose)
+    terminal.start()
+    terminal.watch_exit()
+    events.subscribe(terminal.progress)
+    with open_port(args.host, args.port) as port:
+        # log_config=None: uvicorn's lines go the same way as ours. A page that listens must not hold up Ctrl+C.
+        server = uvicorn.Server(uvicorn.Config(app, log_config=None, access_log=args.verbose, timeout_graceful_shutdown=2))
+        url = f"http://{args.host}:{port.getsockname()[1]}"
+        threading.Thread(target=when_up, args=(server, url, args.open), daemon=True).start()
+        try:
+            server.run(sockets=[port])
+        except KeyboardInterrupt:
+            pass
+    terminal.line("👋", "Stopped.")
 
 
 if __name__ == "__main__":

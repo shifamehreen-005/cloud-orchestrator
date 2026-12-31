@@ -1,15 +1,19 @@
-"""Short money lines for the person who runs this in a terminal. They tell, and never delete."""
+"""What the person who runs this sees in the terminal: short lines, one emoji each. They tell, and never delete."""
 
 from __future__ import annotations
 
 import atexit
+import json
 import logging
 import os
+import re
 import sys
+import warnings
 from typing import Any, Iterable, TextIO
 
-from orchestrator_core import costs, ledger
+from orchestrator_core import clean_up, costs, ledger, runner, secrecy, secret_box
 from orchestrator_core.clean_up import COMMAND
+from orchestrator_core.events import Event
 from orchestrator_core.plain_words import type_name
 from orchestrator_core.web_guard import is_public
 
@@ -18,6 +22,13 @@ logger = logging.getLogger("orchestrator_core.terminal")
 FREE = "https://cloud.google.com/free"
 BUDGETS = "https://console.cloud.google.com/billing/budgets"
 _MOST = 10  # Names on one line. The clean-up command lists them all.
+_LONGEST = 160
+_JUST_LOOK = "You can still look around with the sample."
+_AT_WORK = {"planner": ("🧠", "Thinking"), "guard": ("🔍", "Checking the plan")}
+_ENDS = {
+    "removed": ("🧹", "Removed"), "gone": ("🧹", "Already gone:"), "asked": ("⏳", "Google is still working on"),
+    "not_saved": ("⚠️", "Already there, and the new password was not saved:"),
+}
 _RED, _PLAIN = "\x1b[1;31m", "\x1b[0m"
 
 _on_exit = False
@@ -51,12 +62,139 @@ def _say(lines: Iterable[str], warning: str = "") -> None:
     text = "\n".join(lines)
     if warning:
         text += f"\n{red(warning, out)}"
-    encoding = getattr(out, "encoding", None) or "utf-8"
+    _write(f"\n{text}\n", out)
+
+
+def _write(text: str, out: TextIO) -> None:
     try:
-        out.write(f"\n{text}\n".encode(encoding, "replace").decode(encoding))
+        out.write(fit(text, out))
         out.flush()
     except (OSError, ValueError):  # The terminal is gone. That must not stop a build.
         logger.debug("the terminal could not be written to")
+
+
+def fit(text: str, out: TextIO) -> str:
+    """The text as this terminal can show it: a dash where it has no emoji."""
+    simple = os.environ.get("TERM") in ("dumb", "linux")
+    encoding = "ascii" if simple else getattr(out, "encoding", None) or "utf-8"
+    shown = text.encode(encoding, "ignore").decode(encoding)
+    return shown if shown == text else re.sub(r"(?m)^((?:\x1b\[[\d;]*m)?) +", r"\1- ", shown)
+
+
+def line(emoji: str, text: str) -> None:
+    if not _quiet():
+        _write(f"{emoji} {text}\n", _stream())
+
+
+def short(text: Any) -> str:
+    """The first sentence or so of an error, without the JSON behind it and without secrets."""
+    said = str(secrecy.for_people(str(text), secret_box.known())).strip()
+    said = re.sub(r"^ERROR:\s*(?:\(gcloud[^)]*\)\s*)?", "", said)
+    said = plain(re.split(r"\s*[\n{\[]", said, maxsplit=1)[0])
+    return said if len(said) <= _LONGEST else f"{said[:_LONGEST]}..."
+
+
+def problem(text: Any) -> None:
+    line("❌", short(text) or "Something went wrong.")
+
+
+def progress(event: Event) -> None:
+    """One short line for what the agents and the worker just did. The page hears the same events."""
+    data = event.data
+    if event.kind == "phase" and data.get("handoff") == "start" and event.agent in _AT_WORK:
+        line(*_AT_WORK[event.agent])
+    elif event.kind == "step_start":
+        name = plain(event.message.partition(event.action)[2].strip())
+        removes = "delete" in event.action
+        line("🧹" if removes else "🔧", f"{'Removing' if removes else 'Building'} {_piece(event.action, name)}")
+    elif event.kind == "step_end" and not data.get("practice"):
+        _step_end(event)
+    elif event.kind == "info" and event.message.startswith("Removing "):
+        line("🧹", plain(event.message))
+    elif event.agent != "orchestrator":
+        return  # The logs say these once more, with details.
+    elif event.kind == "question":
+        line("❓", "Waiting for your answer")
+    elif event.kind == "plan" and not (data.get("plan") or {}).get("create_resources"):
+        steps = len((data.get("plan") or {}).get("steps") or [])
+        line("📋", f"Plan ready: {steps} piece{'' if steps == 1 else 's'}")
+    elif event.kind == "error":
+        problem(event.message)
+    elif event.kind == "summary" and event.message == "plan shown":
+        line("✋", "Waiting for your yes")
+    elif event.kind == "summary" and event.message == "practice run":
+        line("🧪", "Practice run. Nothing was built.")
+
+
+def _piece(action: str, name: str) -> str:
+    return f"{type_name(action)}{f': {name}' if name else ''}"
+
+
+def _step_end(event: Event) -> None:
+    status, outcome = event.status, str(event.data.get("outcome") or "")
+    what = _piece(event.action, plain(str(event.data.get("resource") or "")))
+    if status in ("failed", "not_supported", "needs_approval"):
+        why = short(event.data.get("why") or "")
+        why = "Something it needs was not built." if why.startswith("blocked by") else why
+        line("❌", f"Failed: {what}{f'. {why}' if why else ''}")
+    elif outcome in _ENDS:
+        line(_ENDS[outcome][0], f"{_ENDS[outcome][1]} {what}")
+    elif status == "exists_owned":
+        line("✅", f"Already there: {what}")
+    else:
+        line("✅", f"Built {what}")
+
+
+def after_clean_up(results: Iterable[clean_up.Result], book: ledger.Ledger) -> None:
+    for result in results:
+        name = plain(result.piece.name)
+        if result.status == "gone":
+            line("🧹", f"Removed {name}")
+        else:
+            line("❌", f"{name}: {short(result.message)}")
+    if items := book.pieces:
+        _say(_list(items), _can_cost())
+
+
+def google_login() -> None:
+    """Says if a build can work here, and never whose login it is."""
+    if _quiet():
+        return
+    if missing := runner.tool_problem("gcloud"):
+        return line("⚠️", f"{missing}. {_JUST_LOOK}")
+    try:
+        said = runner.run_gcloud(["auth", "list", "--filter=status:ACTIVE", "--quiet", "--format=json"], timeout=60)
+        signed_in = said.ok and bool(json.loads(said.stdout or "[]"))
+    except Exception:  # noqa: BLE001 - it only helps, so it never stops the server
+        signed_in = False
+    if signed_in:
+        line("☁️", "Google Cloud: signed in")
+    else:
+        line("⚠️", f"Google Cloud: not signed in. Run: gcloud auth login, then: gcloud auth application-default login. {_JUST_LOOK}")
+
+
+class _Clean(logging.Formatter):
+    """A log line, with every secret in it hidden."""
+
+    def format(self, record: logging.LogRecord) -> str:
+        return str(secrecy.for_people(super().format(record), secret_box.known()))
+
+
+class _OneLine(logging.Formatter):
+    """That something broke, without the text, which can hold what a user typed."""
+
+    def format(self, record: logging.LogRecord) -> str:
+        return fit(f"❌ An error in {record.name}. Start with --verbose to see it.", _stream())
+
+
+def set_up_logs(verbose: bool) -> None:
+    """Without --verbose only the short lines are shown: no logs, no tables and no library warnings."""
+    handler = logging.StreamHandler(_stream())
+    handler.setFormatter(_Clean("%(levelname)s %(name)s: %(message)s") if verbose else _OneLine())
+    logging.basicConfig(level=logging.INFO if verbose else logging.ERROR, handlers=[handler], force=True)
+    if not verbose:
+        os.environ["DEVLOG"] = "0"
+        warnings.simplefilter("ignore")
 
 
 def start() -> None:

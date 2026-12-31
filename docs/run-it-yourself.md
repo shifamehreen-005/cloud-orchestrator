@@ -6,21 +6,39 @@
 - [Google Cloud CLI](https://cloud.google.com/sdk/docs/install) (`gcloud` and `bq`)
 - A project you control, with billing on. Set a budget alert.
 
-## Setup
+## Start it
 
-Run everything from the repo root (`cloud-orchestrator`), not from `cloud_orchestrator`.
+Run this from the repo root (`cloud-orchestrator`):
 
 ```bash
-python3 -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
-pip install -e .
+python start.py
+```
+
+The first time it makes a `.venv` folder and installs what is needed, which can take a few minutes. Then it opens http://127.0.0.1:8080, or the next free port. You can look around with the sample without a Google login.
+
+| Option | Meaning |
+| --- | --- |
+| `--port 9000` | Try this port first |
+| `--no-browser` | Don't open the page |
+| `--verbose` | Show the logs. Secrets stay hidden. |
+
+Ctrl+C stops it, and shows what is still in your Google Cloud.
+
+## Connect your Google Cloud
+
+```bash
 gcloud auth login
 gcloud auth application-default login
+```
+
+Then run the setup script inside the `.venv` that `start.py` made:
+
+```bash
+source .venv/bin/activate
 ./scripts/setup.sh --project YOUR_PROJECT_ID --name-prefix demo
 ```
 
-On Windows, use `py -m venv .venv`, `.venv\Scripts\activate`, and `python scripts/setup_cloud.py` instead of `./scripts/setup.sh`.
+On Windows, use `.venv\Scripts\activate`, and `python scripts/setup_cloud.py` instead of `./scripts/setup.sh`.
 
 The script checks your tools, login and billing, runs `gcloud config set project` and `gcloud auth application-default set-quota-project`, asks before enabling APIs, and writes `.env`. It does not create a service-account key and does not use `creds/worker.json`.
 
@@ -39,20 +57,16 @@ You can also copy `.env.example` to `.env` and edit it. Never commit it.
 | `NAME_PREFIX` | Prefix on resource names, such as `demo` |
 | `DRY_RUN` | `true` creates nothing |
 
-## Start the web page
-
-```bash
-python -m orchestrator_core.server
-```
-
-Open http://127.0.0.1:8080. Change it with `--host`, `--port`, `UI_HOST` or `UI_PORT`. Keep it on localhost.
+## The web page
 
 - Chat is on the left.
 - Tabs on the right: Progress, Diagram, Results, Cleanup.
 - Paid or destructive steps show Approve and Decline.
-- The terminal shows each agent's steps. `LOG_STYLE` is `pretty`, `plain` or `json`.
+- The terminal shows one short line for each step. With `--verbose` it shows each agent's logs too, and `LOG_STYLE` is `pretty`, `plain` or `json`.
 
 ## Start `adk web`
+
+Do this inside the `.venv` too.
 
 ```bash
 adk web cloud_orchestrator/agents
@@ -103,6 +117,6 @@ This goes by name only, so it may include things the tool did not make. It shows
 | Project is blocked | Check `ALLOWED_PROJECTS` in `.env`, restart |
 | `.sh` will not run on Windows | Run the matching `.py` script |
 
-## Hosting
+## Put it online
 
-This is made to run locally. Do not publish it for strangers. `deploy-to-cloud-run.sh` allows unauthenticated access, so do not use it as it is. If you host it in your own project, keep it private behind [Identity-Aware Proxy](https://cloud.google.com/run/docs/securing/identity-aware-proxy-cloud-run).
+`Dockerfile` makes an image without any login or key in it. `render.yaml` puts it on [Render](https://render.com/docs/blueprint-spec), on the free plan. Render asks for `PUBLIC_HOST`: the name of your site, such as `my-site.onrender.com`. With `PUBLIC=1` nothing about a visitor is saved. Never put your own key or Google login on the server.

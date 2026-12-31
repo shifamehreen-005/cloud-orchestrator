@@ -1,0 +1,15 @@
+# Puts the website online at Render, on the free plan. Fields: https://render.com/docs/blueprint-spec
+# Render asks for PUBLIC_HOST the first time: the name of the site, such as my-site.onrender.com.
+# Until it is right, every page says "This address is not allowed".
+# There is no key or password here. Visitors bring their own.
+services:
+  - type: web
+    name: cloud-orchestrator
+    runtime: docker
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      - key: PUBLIC
+        value: "1"
+      - key: PUBLIC_HOST
+        sync: false
