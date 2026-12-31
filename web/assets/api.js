@@ -3,6 +3,7 @@ import { KEY_WARNING } from "./keyshape.js";
 import { NO_BILLING } from "./money.js";
 
 const WORDS = {
+  no_key: "Add your Gemini key first.",
   bad_key: "That Gemini key didn't work. Check it and paste it again.",
   no_quota: "Your Gemini key has run out of uses for now. Try again later, or use another key.",
   bad_token: "That Google Cloud code didn't work. Get a new one and paste it again.",

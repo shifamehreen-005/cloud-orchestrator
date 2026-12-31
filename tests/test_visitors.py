@@ -17,6 +17,7 @@ from orchestrator_core.server import create_app
 from orchestrator_core.testing import fake_runner
 from test_web_ui import FakeChat, _happy_cloud, scripted_server, yes_to
 
+OWN_KEY = {"X-Gemini-Key": "PLANTED-gemini-value-1"}  # Online nothing runs without one.
 TYPED = {"alpha": "DummyPass-alpha9", "beta": "DummyPass-beta9"}
 
 
@@ -29,7 +30,7 @@ def plan_for(who: str) -> dict:
 
 def another(first: TestClient) -> TestClient:
     """A second browser on the same running server."""
-    made = TestClient(first.app, base_url=str(first.base_url))
+    made = TestClient(first.app, base_url=str(first.base_url), headers=OWN_KEY)
     made.portal = first.portal
     return made
 
@@ -58,7 +59,7 @@ def online(monkeypatch):
     monkeypatch.setenv("PUBLIC", "1")
     now = [1000.0]
     monkeypatch.setattr(visitors, "_now", lambda: now[0])
-    with TestClient(create_app(FakeChat, load_env=False), base_url="https://testserver") as page:
+    with TestClient(create_app(FakeChat, load_env=False), base_url="https://testserver", headers=OWN_KEY) as page:
         yield page, now
 
 
@@ -329,6 +330,7 @@ def test_online_nothing_is_written_or_kept(two, monkeypatch):
     alpha, _beta, _cloud = two
     monkeypatch.setenv("PUBLIC", "1")
     alpha.base_url = "https://testserver"
+    alpha.headers.update(OWN_KEY)
     devlog.get_logger().reset()
     shown = say(alpha, "alpha wants news").json()
     built = alpha.post("/api/chat", json={**yes_to(shown), "secrets": {"s1": {"value": TYPED["alpha"]}}}).json()

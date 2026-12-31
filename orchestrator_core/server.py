@@ -30,7 +30,7 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, SecretStr, StrictBool, field_validator
 
-from orchestrator_core import built, clean_up, ledger, notes, pieces, secrecy, secret_box, terminal
+from orchestrator_core import built, clean_up, gemini_key, ledger, notes, pieces, secrecy, secret_box, terminal
 from orchestrator_core.console import console_url
 from orchestrator_core.plain_words import type_name
 from orchestrator_core.registry import discover, get
@@ -63,7 +63,7 @@ DEFAULT_PORT = 8080
 PLAN_CHANGED = "The plan changed. Please check it again."
 LIST_CHANGED = "The list of pieces changed. Check it, then press Remove everything again."
 KEY_IN_MESSAGE = "That looks like a key. Keys go on the Connect step."
-KEY_HEADERS = ("x-gemini-key", "x-gcp-token")
+KEY_HEADERS = (gemini_key.HEADER, "x-gcp-token")
 MAX_MESSAGE = 8000
 MAX_SECRET = 65536  # The most that Secret Manager takes.
 TOO_LONG = f"That message is too long. Keep it under {MAX_MESSAGE:,} characters."
@@ -544,6 +544,16 @@ def create_app(
             raise Refused(409, "busy", BUSY)
         return visitor.lock
 
+    def own_key(request: Request) -> str:
+        """The visitor's Gemini key, for this request only. Never keep it on the Visitor."""
+        key = request.headers.get(gemini_key.HEADER, "").strip()
+        if wrong := gemini_key.wrong_with(key):
+            raise key_refused(wrong)
+        return key
+
+    def key_refused(code: str) -> Refused:
+        return Refused(gemini_key.STATUS.get(code, 400), code, gemini_key.WORDS[code])
+
     async def snapshot_of(visitor: Visitor) -> dict[str, Any]:
         return build_snapshot(await visitor.backend.state(), visitor.hub, visitor.messages, visitor.busy, visitor.ledger)
 
@@ -658,6 +668,18 @@ def create_app(
                 "standing_hash": ledger.list_hash(book.pieces),
             })
 
+    @app.post("/api/key/check")
+    async def check_key(request: Request) -> dict[str, Any]:
+        """Whether Google takes this key. It counts as a message, so nobody can try out keys here all day."""
+        from cloud_orchestrator.models import model_name
+
+        key = own_key(request)
+        if not key:
+            raise key_refused("no_key")
+        must_be_here(request).count_message()
+        with gemini_key.holding(key):
+            return await in_thread(gemini_key.check, model_name())
+
     @app.post("/api/chat")
     async def chat_turn(body: ChatIn, request: Request) -> Any:
         from cloud_orchestrator.agents import consent
@@ -669,6 +691,7 @@ def create_app(
         if secrecy.holds_key(text, [request.headers.get(name, "") for name in KEY_HEADERS]):
             # Before the lock, the log and the session, so it is kept nowhere.
             return JSONResponse({"error": {"code": "key_in_message", "message": KEY_IN_MESSAGE}}, status_code=400)
+        key = own_key(request)
         visitor = must_be_here(request)
         visitor.count_message()
         chat = visitor.backend
@@ -692,13 +715,15 @@ def create_app(
             # When too many others are building, this stops here and the plan still waits.
             with visitors.building() if is_yes else nullcontext():
                 try:
-                    with visitor.working():
+                    with visitor.working(key) as held:
                         reply = await (chat.send(text) if typed is None else chat.send(text, typed))
                 except Exception as exc:
                     logger.info("chat turn failed: %s", type(exc).__name__)
                     failed = True
                     then = "Try again in a moment." if is_public() else "Check the terminal for a redacted error, then try again."
                     reply = f"The orchestrator could not finish that turn. {then}"
+            if held.problem:
+                raise key_refused(held.problem)  # The page gives the words back, so nothing is added to the chat.
             session_state = await chat.state()
             planned = session_state.get(PLAN_TURN_ID) != before.get(PLAN_TURN_ID)
             if not is_yes and not planned and consent.waiting_plan(session_state) and (off := getattr(chat, "withdraw", None)):

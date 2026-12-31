@@ -371,21 +371,16 @@ Rules:
 
 
 def default_complete(prompt: str) -> str:
-    """Call Gemini. Tests replace this; production uses Vertex or an API key."""
+    """Call Gemini. Tests replace this; the key, or this computer's own settings, come from gemini_key."""
     from cloud_orchestrator.fake_llm import complete_json
     from cloud_orchestrator.models import model_name
+    from orchestrator_core import gemini_key
 
     scripted = complete_json(prompt)
     if scripted is not None:
         return scripted
 
-    from google import genai
-
-    model = model_name()
-    client = genai.Client()
-    response = client.models.generate_content(model=model, contents=prompt)
-    text = getattr(response, "text", None) or ""
-    return str(text).strip()
+    return gemini_key.ask(model_name(), prompt)
 
 
 def _ask(complete_fn: CompleteFn, prompt: str) -> str:

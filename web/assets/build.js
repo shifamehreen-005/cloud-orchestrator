@@ -788,7 +788,7 @@ function fail(error) {
     keys.dropGcp();
     projects = null;
   }
-  if (["bad_key", "bad_token", "expired_token", "no_project"].includes(error.code) && config && !connected()) S.step = CONNECT;
+  if (["no_key", "bad_key", "bad_token", "expired_token", "no_project"].includes(error.code) && config && !connected()) S.step = CONNECT;
   if (error.code === "session_gone") {
     const { error: shown } = S;
     newSession();

@@ -17,7 +17,7 @@ from contextlib import contextmanager
 from functools import partial
 from typing import Any, Callable, Iterator, Optional
 
-from orchestrator_core import events, ledger, secrecy
+from orchestrator_core import events, gemini_key, ledger, secrecy
 from orchestrator_core.web_guard import is_public
 
 EVENT_HISTORY = 500
@@ -124,17 +124,17 @@ class Visitor:
         self._sent.append(now)
 
     @contextmanager
-    def working(self) -> Iterator[None]:
+    def working(self, key: str = "") -> Iterator[gemini_key.Held]:
         """Everything the agents, the worker and clean-up do for this visitor happens inside this block.
 
-        It is the one place that says for whom the server works. K1b and K1c hold the Gemini key and the
-        Google Cloud code of this one request here too, as a ContextVar that is set and reset next to these
-        two. in_thread() carries it to the worker's thread, and it is gone when the block ends.
+        It is the one place that says for whom the server works. `key` is the Gemini key of this one request.
+        K1c holds the Google Cloud code here too, as a ContextVar that is set and reset next to these.
+        in_thread() carries them to the worker's thread, and they are gone when the block ends.
         """
         self.busy = True
         try:
-            with events.heard_by(self.hub.hear), ledger.using(self.ledger):
-                yield
+            with events.heard_by(self.hub.hear), ledger.using(self.ledger), gemini_key.holding(key) as held:
+                yield held
         finally:
             self.busy = False
             self.last_used = _now()
