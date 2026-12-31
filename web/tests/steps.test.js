@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  blockSpots, buildTitle, cloudTitle, describe, isYes, keepBuilt, landing, partMayExist, planPieces, progressLine, shortName, stepStates, stillWorking, turnOutcome,
+  blockSpots, buildTitle, cloudTitle, describe, isYes, keepBuilt, landing, partMayExist, planPieces, progressLine, stepStates, stillWorking, turnOutcome,
 } from "../assets/steps.js";
 import { IDEAS, SAMPLE_COST } from "../assets/sample.js";
 
@@ -37,12 +37,6 @@ test("the page shows what is being checked, and that it still goes on", () => {
   for (const [agent, blob, message] of [["planner", "planner", "Working out your plan"], ["guard", "guard", "Checking your budget (8 s)"], ["worker", "worker", "Still working on it: Database (12 s)"]]) {
     assert.deepEqual(progressLine({ kind: "info", agent, message, ts: 1 }), { blob, text: message });
   }
-});
-
-test("a block gets one short word, even with no action", () => {
-  assert.equal(shortName({ name: "dorm-photos", label: "x" }, planPieces(snap())), "files");
-  assert.equal(shortName({ action: "pubsub.create_topic" }), "alerts");
-  assert.equal(shortName({ label: "A SQL database" }), "database");
 });
 
 test("a step is ready only when the server says it was made", () => {

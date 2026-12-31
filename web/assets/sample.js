@@ -7,13 +7,16 @@ const PHOTOS = { action: "storage.create_bucket", name: "photos", label: "A plac
 const LIST = { action: "firestore.create_db", name: "db", label: "A list of items", short: "records", why: "Remembers what was found, where and when.", service: "Firestore", cost: "low", cost_text: "usually $0, more with heavy use" };
 const ALERT = { action: "pubsub.create_topic", name: "found", label: "An alert", short: "alerts", why: `When something is found, it passes a message along.${YOU_SEND}`, service: "Pub/Sub", cost: "free", cost_text: "usually $0 for a small test" };
 
-const make = (prefix, ...pieces) => pieces.map((p, i) => ({ ...p, id: `sample-${i + 1}`, name: `${prefix}-${p.name}` }));
+const PAGE = { action: "monitoring.create_dashboard", name: "status", label: "A status page", short: "status", why: "Shows whether everything is working.", service: "Cloud Monitoring", cost: "free", cost_text: "usually $0 for a small test" };
+
+// `needs` holds the places of the pieces that are built first.
+const make = (prefix, ...pieces) => pieces.map((p, i) => ({ ...p, id: `sample-${i + 1}`, name: `${prefix}-${p.name}`, needs: (p.needs || []).map((n) => `sample-${n}`) }));
 
 export const IDEAS = [
   {
     name: "Dorm lost-and-found",
-    text: "I'm making a lost-and-found for my dorm. I need a place for photos, a list of items, and an alert when something is found.",
-    pieces: make("dorm", PHOTOS, LIST, ALERT),
+    text: "I'm making a lost-and-found for my dorm. I need a place for photos, a list of items, an alert when something is found, and a page that shows if it all works.",
+    pieces: make("dorm", PHOTOS, LIST, ALERT, { ...PAGE, needs: [1, 2, 3] }),
   },
   {
     name: "Club sign-up list",

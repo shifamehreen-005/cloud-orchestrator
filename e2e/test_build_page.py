@@ -146,9 +146,9 @@ def test_the_sample_needs_nothing_and_sends_nothing(site, page):
     page.get_by_role("link", name="Try a sample, no keys needed").click()
     button(page, "Make a plan").click()
     title(page, "Here's the plan")
-    yes(page, "Yes, build these 3")
+    yes(page, "Yes, build these 4")
     title(page, "It's in your cloud")
-    expect(standing(page).locator("li")).to_have_count(3)
+    expect(standing(page).locator("li")).to_have_count(4)
     expect(bar(page)).to_have_count(0)
     button(page, "Remove everything").click()
     button(page, "Yes, remove them").click()
@@ -259,9 +259,9 @@ def test_a_late_answer_never_replaces_what_you_are_doing(site, page):
             route.continue_()
     page.wait_for_timeout(300)
     title(page, "Here's the plan")
-    yes(page, "Yes, build these 3")
+    yes(page, "Yes, build these 4")
     title(page, "It's in your cloud")
-    expect(standing(page).locator("li")).to_have_count(3)
+    expect(standing(page).locator("li")).to_have_count(4)
 
 
 def test_a_late_answer_keeps_your_words_and_brings_the_old_chat(site, page):
