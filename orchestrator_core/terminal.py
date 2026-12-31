@@ -184,13 +184,21 @@ class _OneLine(logging.Formatter):
     """That something broke, without the text, which can hold what a user typed."""
 
     def format(self, record: logging.LogRecord) -> str:
-        return fit(f"❌ An error in {record.name}. Start with --verbose to see it.", _stream())
+        kind = f" ({record.exc_info[0].__name__})" if record.exc_info and record.exc_info[0] else ""
+        return fit(f"❌ An error in {record.name}{kind}. Start with --verbose to see it.", _stream())
+
+
+def _matters(record: logging.LogRecord) -> bool:
+    """A browser that hangs up is no error. Windows logs it as one."""
+    return not (record.name == "asyncio" and record.exc_info and isinstance(record.exc_info[1], ConnectionError))
 
 
 def set_up_logs(verbose: bool) -> None:
     """Without --verbose only the short lines are shown: no logs, no tables and no library warnings."""
     handler = logging.StreamHandler(_stream())
     handler.setFormatter(_Clean("%(levelname)s %(name)s: %(message)s") if verbose else _OneLine())
+    if not verbose:
+        handler.addFilter(_matters)
     logging.basicConfig(level=logging.INFO if verbose else logging.ERROR, handlers=[handler], force=True)
     if not verbose:
         os.environ["DEVLOG"] = "0"

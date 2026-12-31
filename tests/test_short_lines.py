@@ -112,7 +112,13 @@ def test_logs_stay_away_and_an_error_inside_is_one_line(logs):
     logging.getLogger("google_adk").info("Sending out request, model: x")
     logging.getLogger("google_adk").warning("something old")
     logging.getLogger("uvicorn.error").error('{"model": "json"}', exc_info=ValueError(PASSWORD))
-    assert logs.getvalue().strip() == "❌ An error in uvicorn.error. Start with --verbose to see it."
+    assert logs.getvalue().strip() == "❌ An error in uvicorn.error (ValueError). Start with --verbose to see it."
+
+
+def test_a_browser_that_hangs_up_is_not_an_error(logs):
+    terminal.set_up_logs(verbose=False)
+    logging.getLogger("asyncio").error("Exception in callback", exc_info=ConnectionResetError(10054))
+    assert logs.getvalue() == ""
 
 
 def test_verbose_brings_the_logs_back_without_secrets(logs):
