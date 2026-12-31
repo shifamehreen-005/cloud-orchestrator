@@ -66,6 +66,8 @@ def answer(item, mark="ab12", uid="4242"):
         now["name"] = f"projects/1/locations/us-central1/endpoints/{where.get('endpoint')}"
     if item.action == "vertex.deploy_model":
         now["deployedModels"] = [{"id": where["deployed_model"]}]
+    if kind.uid == "metadata.uid":
+        now["metadata"] = {"uid": uid}
     if kind.mark == "description":
         now["description"] = f"for the team (cloud-orchestrator-id={mark})"
     elif kind.mark:

@@ -70,6 +70,10 @@ class Row:
         return self.kind or self.action
 
 
+def vm(args, n):
+    return {"name": "demo-vm", "id": str(8000 + n), "labels": flag(args, "--labels")}
+
+
 def bq(args, _n):
     return {"kind": "x", "labels": flag(args, "--label", ":")}
 
@@ -88,12 +92,12 @@ ROWS = [
     Row("bigquery.create_dataset", {"dataset": "demo_data"}, "bq mk", "bq show", "bq rm", bq, marked=True),
     Row("bigquery.create_table", {"dataset": "demo_data", "table": "visits", "schema_": "day:DATE"}, "bq mk", "bq show", "bq rm", bq, marked=True),
     Row("cloud_run.deploy_service", {"service": "demo-web"}, "gcloud run deploy", "gcloud run services describe", "gcloud run services delete",
-        lambda a, _n: {"metadata": {"name": "demo-web", "generation": 1, "labels": flag(a, "--labels")}}, marked=True),
+        lambda a, n: {"metadata": {"name": "demo-web", "uid": f"run-{n}", "generation": 1, "labels": flag(a, "--labels")}}, marked=True),
     Row("cloud_sql.create_instance", {"instance": "demo-sql"}, "gcloud sql instances create", "gcloud sql instances describe",
         "gcloud sql instances delete", lambda _a, _n: {"name": "demo-sql", "settings": {}}, typed={"root_password": "DummyPass-123"}),
     Row("cloud_sql.create_database", {"instance": "old-sql", "database": "demo_shop"}, "gcloud sql databases create"),
     Row("compute.create_vm", {"instance": "demo-vm", "zone": "us-central1-a"}, "gcloud compute instances create",
-        "gcloud compute instances describe", "gcloud compute instances delete", labels("labels"), marked=True),
+        "gcloud compute instances describe", "gcloud compute instances delete", vm, marked=True, answer=lambda doc: [doc]),
     Row("compute.snapshot_disk", {"instance": "demo-vm", "zone": "us-central1-a", "snapshot": "demo-copy"}, "gcloud compute disks snapshot",
         "gcloud compute snapshots describe", extra=[("gcloud compute instances describe", json.dumps(
             {"name": "demo-vm", "disks": [{"boot": True, "source": "projects/demo-project/zones/us-central1-a/disks/demo-vm"}]}))]),
@@ -177,6 +181,9 @@ class Google:
     def __init__(self, row: Row, ends="ok", makes=True):
         self.row, self.ends, self.makes = row, ends, makes
         self.live, self.count, self.commands, self.watch = None, 0, [], None
+        self.refuse_delete = ""  # What Google says to every delete.
+        self.blind_after = False  # After the create, looking at it is not allowed.
+        self.swap_after = False  # Right after the create somebody puts another one in its place.
 
     def put(self, args):
         self.count += 1
@@ -197,12 +204,16 @@ class Google:
                 self.watch()
             if self.makes:
                 self.put(args)
+            if self.swap_after:
+                self.put([])
             if self.ends == "timeout":
                 raise subprocess.TimeoutExpired(args, timeout)
             if self.ends != "ok":
                 return RunResult(args, 1, "", self.ends)
             return RunResult(args, 0, json.dumps(row.answer(self.live or {})), "")
         if row.look and said.startswith(row.look):
+            if self.blind_after and self.count:
+                return RunResult(args, 1, "", REFUSED["permission"])
             if self.live is None:
                 known = next((out for start, out in row.extra if said.startswith(start)), None)
                 if known and row.kind != "vertex.deploy_endpoint":
@@ -213,6 +224,10 @@ class Google:
                 return RunResult(args, 1, "", gone)
             return RunResult(args, 0, json.dumps(self.live), "")
         if row.delete and said.startswith(row.delete):
+            if self.refuse_delete:
+                return RunResult(args, 1, "", self.refuse_delete)
+            if self.live is None:
+                return RunResult(args, 1, "", GONE)
             self.live = None
             return RunResult(args, 0, "", "")
         if said.startswith("gcloud storage buckets update") and self.live is not None:
