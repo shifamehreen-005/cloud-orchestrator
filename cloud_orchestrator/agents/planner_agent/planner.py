@@ -11,6 +11,7 @@ from typing import Any, Callable, Optional
 
 from orchestrator_core import built, busy, naming, secrecy
 from orchestrator_core.messages import console_url, resource_from_step
+from orchestrator_core.ordinary_words import WORDS
 from orchestrator_core.plain_words import clean_why
 from orchestrator_core.plan import Plan, PlanStep
 from orchestrator_core.registry import Maturity, get, secret_fields
@@ -1015,15 +1016,31 @@ def _with_truth(state: Any, questions: list[str], language: str) -> list[str]:
     return [f"{truth} {questions[0]}", *questions[1:]]
 
 
-def _state_answer(state: Any, about: str, language: str) -> str:
-    """What this chat built, and where to look. The model's words are not used."""
+def _state_answer(state: Any, about: str, language: str, *, asked: bool = True) -> str:
+    """What this chat built, who a yes gave access, and where to look. The model's words are not used."""
     project = str(_state_get(state, sess.PLANNED_PROJECT_ID) or os.getenv("GOOGLE_CLOUD_PROJECT") or "")
     link = console_url("iam.grant_role" if about == state_questions.ACCESS else "", "", project)
     check_it = _t(language, "Check Google Cloud to be sure.", "Revisa Google Cloud para estar seguro.")
-    text = f"{_truth(state, language)} [{check_it}]({link})"
+    lines = []
+    if not asked:
+        lines.append(_t(language, "Tell me what you want to build, or ask how something works.", "Dime qué quieres construir, o pregunta cómo funciona algo."))
+    given = built.access(_pieces(state), language)
     if about == state_questions.ACCESS:
-        text = _t(language, "I can't see from here who has access.", "Desde aquí no puedo ver quién tiene acceso.") + "\n\n" + text
-    return text
+        lines.append(_t(language, "I can't see from here who has access.", "Desde aquí no puedo ver quién tiene acceso."))
+        given = given or _t(language, "Nobody was given access in this chat.", "En este chat no se le dio acceso a nadie.")
+    if given:
+        lines.append(given)
+    return "\n\n".join([*lines, f"{_truth(state, language)} [{check_it}]({link})"])
+
+
+def _names_here(state: Any) -> set[str]:
+    """The pieces and people this chat knows. A question with one of them is not a general one."""
+    known = secrecy.known_names(state)
+    pieces = _pieces(state)
+    known |= {str(p.get("resource") or "").rpartition(":")[2].lower() for p in pieces}
+    texts = [_conversation_text(state), *known, *(str(p.get("message") or "") for p in pieces)]
+    people = {word for text in texts for address in re.findall(r"([\w.+-]+)@[\w-]+\.", text or "") for word in re.split(r"[^a-z]+", address.lower())}
+    return {name for name in known | people if len(name) > 2 and name not in WORDS and name != naming.env_prefix()}
 
 
 def plan_turn(
@@ -1085,6 +1102,7 @@ def _model_turn(prompt: str, state: Any, complete_fn: Optional[CompleteFn]) -> P
         )
     _state_set(state, sess.REPLY_LANGUAGE, language)
     before = _history(state)
+    names_here = _names_here(state)
     combined = merge_user_context(latest, state)
     conversation = _conversation_text(state) or latest
     completer = complete_fn or default_complete
@@ -1143,16 +1161,24 @@ def _model_turn(prompt: str, state: Any, complete_fn: Optional[CompleteFn]) -> P
             logger.info("planner retry failed: %s", type(error).__name__)
 
     kind = replies.reply_kind(parsed)
-    about, in_spanish = state_questions.asked_about(latest)
-    if kind == "status" or (about and kind not in ("plan", "refused")):
-        kind = "status"
+    # The model's words are kept for a general question only. When it asks something back, a question about
+    # what is there gets our answer too, and a request keeps the model's question.
+    asked, in_spanish = state_questions.asked_about(latest)
+    about, spanish = state_questions.read(latest, names_here)
+    small_talk = kind == "answer" and bool(about) and not asked and not state_questions.is_question(latest) and "?" not in latest
+    if kind == "status" or (about and kind == "answer") or (asked and kind not in ("plan", "refused")) or (
+        about and kind in ("question", "not_supported") and state_questions.is_question(latest)
+    ):
+        kind, in_spanish = "status", in_spanish or spanish
     if kind in replies.MESSAGE_KINDS:
         only_claims = False
         if kind == "status":
             if in_spanish:
                 language = "es"
                 _state_set(state, sess.REPLY_LANGUAGE, language)
-            text = _state_answer(state, about, language)
+            text = _state_answer(state, "" if small_talk else about, language, asked=not small_talk)
+            if small_talk and "?" in str(parsed.get("reply") or ""):
+                waiting_steps = []  # It asked about something new, so the old plan does not wait for a yes.
         else:
             text = replies.message_text(kind, parsed, language)
             only_claims = not text and replies.claims_work(str(parsed.get("reply") or ""))

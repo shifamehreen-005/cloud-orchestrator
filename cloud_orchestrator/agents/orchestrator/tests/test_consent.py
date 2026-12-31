@@ -453,7 +453,7 @@ def test_a_claim_of_a_finished_build_is_removed(claim):
     for state in ({}, made):
         chat = Chat()
         chat.state.update(json.loads(json.dumps(state)))
-        reply = chat.say("tell me about it", {"kind": "answer", "reply": f"A bucket holds files. {claim}"})
+        reply = chat.say("tell me about buckets", {"kind": "answer", "reply": f"A bucket holds files. {claim}"})
         assert reply.startswith("A bucket holds files.") and claim not in reply
         if not state:
             assert reply == "A bucket holds files.\n\nBuilt in this chat: nothing yet."

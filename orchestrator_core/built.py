@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from typing import Any, Iterable, Mapping
+from typing import Any, Iterable, Mapping, Optional
 
 from orchestrator_core.costs import removes, tier
 from orchestrator_core.plain_words import type_name
@@ -60,7 +60,7 @@ def _dry(item: Mapping[str, Any]) -> bool:
 def _kind(action: str) -> tuple[str, str]:
     """storage.create_bucket and storage.delete_bucket are about the same kind of piece."""
     service, _, verb = action.partition(".")
-    same = {"dataflow.launch_flex_template": "job", "storage.upload_blob": "file"}
+    same = {"dataflow.launch_flex_template": "job", "storage.upload_blob": "file", "storage.set_public_read": "bucket"}
     return service, same.get(action) or verb.rsplit("_", 1)[-1]
 
 
@@ -68,10 +68,16 @@ def _same_name(a: str, b: str) -> bool:
     return a == b or a.endswith(f"/{b}") or b.endswith(f"/{a}")
 
 
+_HOLDS = {"bucket": "storage", "topic": "pubsub", "secret": "secret_manager"}
+
+
 def _went(piece: Mapping[str, Any], delete: Mapping[str, Any]) -> bool:
     """True when this delete took the piece away, or the piece that holds it."""
     kind, gone = _kind(str(piece.get("action") or "")), _kind(str(delete.get("action") or ""))
     name, taken = str(piece.get("resource") or ""), str(delete.get("resource") or "")
+    if piece.get("action") == "iam.grant_resource_role":  # Access to a bucket goes with the bucket.
+        about, _, on = name.partition(":")
+        return bool(on) and on == taken and gone == (_HOLDS.get(about), about)
     if not name or not taken or kind[0] != gone[0]:
         return False
     if kind == gone and _same_name(name, taken):
@@ -92,15 +98,24 @@ def after(pieces: Iterable[Mapping[str, Any]], results: Iterable[Mapping[str, An
             entry["left"] = became
         if item.get("message"):
             entry["message"] = str(item["message"])
+        open_now = _opened(item)
+        if open_now:
+            entry["public"] = True
         if became in {"removed", "gone"}:
             left = [p for p in kept if not _went(p, entry)]
             if became == "removed" or len(left) < len(kept):
                 took = [f"{p['action']}:{p.get('resource')}" for p in kept if p not in left and p.get("status") != "deleted"]
-                took = [name for name in took if _kind(name.partition(":")[0]) != _kind(action)]
+                took = [name for name in took if _kind(name.partition(":")[0]) != _kind(action) and not name.startswith("iam.grant")]
                 left.append({**entry, "status": "deleted", "message": "", **({"took": took} if took else {})})
             kept = left
             continue
-        there = next((p for p in kept if p["action"] == action and p.get("resource") == resource), None)
+        granted = action in _GRANTS  # Two people on one bucket are two lines.
+        there = next(
+            (p for p in kept if p["action"] == action and p.get("resource") == resource
+             and (not granted or p.get("message") == entry.get("message"))), None,
+        )
+        if there is not None and open_now is not None:
+            there["public"] = open_now
         if there is not None and (there["status"] == "created" or there.get("left")) and status != "created":
             continue  # Still the piece this chat made, or left half made.
         if inside := _inside(action, resource, steps):
@@ -109,6 +124,36 @@ def after(pieces: Iterable[Mapping[str, Any]], results: Iterable[Mapping[str, An
         kept = [p for p in kept if p is not there and not (status == "created" and p in same_piece)]
         kept.append(entry)
     return kept
+
+
+_GRANTS = {"iam.grant_role", "iam.grant_resource_role"}
+_GRANTED = re.compile(r"^granted (\S+) to (\S+)$")
+
+
+def _opened(item: Mapping[str, Any]) -> Optional[bool]:
+    """True when this step left the piece open to everyone, False when it closed it, None when it says nothing."""
+    if item.get("action") == "storage.set_public_read":
+        return True
+    details = item.get("details")
+    public = details.get("public") if isinstance(details, Mapping) and item.get("action") == "cloud_run.deploy_service" else None
+    return public if isinstance(public, bool) else None
+
+
+def access(pieces: Iterable[Mapping[str, Any]], language: str = "en") -> str:
+    """Who was given access in this chat, or "" when nobody was."""
+    from orchestrator_core.plan_facts import granted_text
+
+    es, said = language == "es", []
+    for piece in pieces:
+        action, resource, status = (str(piece.get(key) or "") for key in ("action", "resource", "status"))
+        if piece.get("public") and status in _KEPT:
+            said.append(f"cualquier persona en internet puede abrir `{resource}`" if es else f"anyone on the internet can open `{resource}`")
+        elif action in _GRANTS and status == "updated" and (given := _GRANTED.match(str(piece.get("message") or ""))):
+            kind, _, name = resource.partition(":") if action == "iam.grant_resource_role" else ("", "", "")
+            said.append(granted_text(given[2], given[1], kind, name, language))
+    if not said:
+        return ""
+    return f"{'Acceso dado en este chat' if es else 'Access given in this chat'}: {'; '.join(dict.fromkeys(said))}."
 
 
 def _inside(action: str, resource: str, steps: Iterable[Mapping[str, Any]]) -> str:

@@ -248,17 +248,28 @@ def people_to_name(steps: Iterable[Any], project: str) -> dict[str, str]:
     return people
 
 
-def grant_text(step: Any, language: str = "en") -> str:
-    """What the tick box for this grant says."""
-    member, role = str(step.params.get("member") or ""), str(step.params.get("role") or "")
-    kind, resource = str(step.params.get("resource_type") or ""), _clean(str(step.params.get("resource") or ""))
+def _can(role: str, kind: str, resource: str, language: str) -> str:
+    """What a role lets someone do, and where."""
+    resource = _clean(resource)
     can = _PERMISSIONS.get(role.lower()) or (f"use the role `{_clean(role)}` on", f"usar el rol `{_clean(role)}` en")
     kinds = {"bucket": "el depósito", "topic": "el tema", "secret": "el secreto"}
     if language == "es":
         where = f"{kinds.get(kind, _clean(kind))} `{resource}`" if resource else "todo tu proyecto"
-        text = f"Dar a {_who(member, language)} permiso para {can[1]} {where}"
-        return text.replace(" de el ", " del ").replace(" a el ", " al ")
-    return f"Give {_who(member, language)} permission to {can[0]} " + (f"the {_clean(kind)} `{resource}`" if resource else "your whole project")
+        return f"{can[1]} {where}".replace(" de el ", " del ").replace(" a el ", " al ")
+    return f"{can[0]} " + (f"the {_clean(kind)} `{resource}`" if resource else "your whole project")
+
+
+def grant_text(step: Any, language: str = "en") -> str:
+    """What the tick box for this grant says."""
+    member, role = str(step.params.get("member") or ""), str(step.params.get("role") or "")
+    can = _can(role, str(step.params.get("resource_type") or ""), str(step.params.get("resource") or ""), language)
+    who = _who(member, language)
+    return f"Dar a {who} permiso para {can}" if language == "es" else f"Give {who} permission to {can}"
+
+
+def granted_text(member: str, role: str, kind: str, resource: str, language: str = "en") -> str:
+    """What someone can do now, after a grant."""
+    return f"{_who(member, language)} {'puede' if language == 'es' else 'can'} {_can(role, kind, resource, language)}"
 
 
 def _parts(member: str) -> list[str]:

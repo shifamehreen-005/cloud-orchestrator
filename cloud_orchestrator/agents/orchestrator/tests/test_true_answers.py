@@ -135,12 +135,22 @@ def test_the_model_can_also_call_it_a_status_question():
 
 @pytest.mark.parametrize(
     "text",
-    ["I need a page to see if it is working.", "an app to see who can open the door", "let me know if it fails",
-     "todos excepto eve@example.com pueden verlo", "quiero que mi sitio esté en línea", "what is a bucket?", "how do I know when it is ready?", "is there a free tier?", "does Google Cloud have a trial?",
+    ["what is a bucket?", "how do I know when it is ready?", "is there a free tier?", "does Google Cloud have a trial?",
      "why is it called a bucket?", "can I store videos?", "does it work with python?", "is it set up for free?", "is it expensive?", "what does it cost?", "¿qué es un cubo?"],
 )
 def test_general_questions_keep_their_answer(text):
     assert Chat().say(text, answer("A bucket holds files.")).startswith("A bucket holds files.")
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["I need a page to see if it is working.", "an app to see who can open the door", "let me know if it fails",
+     "todos excepto eve@example.com pueden verlo", "quiero que mi sitio esté en línea"],
+)
+def test_a_request_is_not_a_state_question(text):
+    assert "Which one?" in Chat().say(text, {"kind": "question", "questions": ["Which one?"]})
+    reply = Chat().say(text, answer("A bucket holds files."))
+    assert reply.startswith(("Tell me what you want to build", "Dime qué quieres construir")) and "A bucket holds files." not in reply
 
 
 def test_a_state_question_keeps_the_plan_waiting():

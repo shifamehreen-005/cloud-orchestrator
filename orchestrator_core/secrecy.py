@@ -550,7 +550,7 @@ def talks_of_a_password(text: str) -> bool:
     return any(is_secret_name(name, sure=True) for name in set(re.findall(r"[^\W\d]\w{2,60}", text)))
 
 
-def _known_names(state: Mapping[str, Any]) -> set[str]:
+def known_names(state: Mapping[str, Any]) -> set[str]:
     """Names this chat already shows: the project, its pieces and who gets access."""
     plans = [plan for key in ("planned_plan", "current_plan") if isinstance(plan := state.get(key), Mapping)]
     names = [os.environ.get("GOOGLE_CLOUD_PROJECT"), naming.env_prefix(), *(plan.get("project") for plan in plans)]
@@ -626,7 +626,7 @@ def hide_typed(text: str, state: Any = None) -> str:
     if _GLUED.search(_joined(_GOOGLE.sub(lambda m: "," if len(m[0]) >= _WHOLE_KEY else m[0], text))):
         return GOOGLE_KEY  # Broken up by the paste, so nobody can say where it ends.
     text = _swap(text, spans, lambda _value, google: GOOGLE_KEY if google else HIDDEN)
-    names = _known_names(state)
+    names = known_names(state)
 
     def unusual(word: str) -> bool:
         return not _is_ordinary(word, names)

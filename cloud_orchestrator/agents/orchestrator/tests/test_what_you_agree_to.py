@@ -318,7 +318,7 @@ def test_something_that_was_already_there_was_not_built():
         {"action": "storage.create_bucket", "resource": "demo-old", "status": "exists_owned"},
         {"action": "iam.grant_role", "resource": PROJECT, "status": "updated"},
     ]
-    reply = chat.say("tell me", {"kind": "answer", "reply": f"A bucket holds files. {CLAIM}"})
+    reply = chat.say("tell me more", {"kind": "answer", "reply": f"A bucket holds files. {CLAIM}"})
     assert reply == "A bucket holds files.\n\nBuilt in this chat: nothing yet."
 
 
