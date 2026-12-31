@@ -113,3 +113,7 @@ def test_results_file_has_every_part():
     ]
     for part in data["parts"]:
         assert all(part[key] for key in ("tag", "how", "what", "gap"))
+
+
+def test_the_sources_page_promises_no_test_against_one_agent():
+    assert "one agent" not in (ASSETS.parent / "sources.html").read_text(encoding="utf-8").lower()
