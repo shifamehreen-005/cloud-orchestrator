@@ -558,7 +558,7 @@ def clean_saved_list(list_only: bool, prompt: Prompt) -> int:
     projects = {piece.id: piece.project for piece in book.pieces}
     print(t("Made by this tool and still on the list:", "Hecho por esta herramienta y todavía en la lista:"))
     for row in rows:
-        print(f"  - {row['label']} {row['name']} ({projects[row['id']]})" + (f". {row['note']}" if row["note"] else "")
+        print(f"  - {row['label']} {terminal.plain(row['name'])} ({projects[row['id']]})" + (f". {row['note']}" if row["note"] else "")
               + (f" {terminal.red(row['warning'], sys.stdout)}" if row["warning"] else "")
               + ("" if row["can_remove"] else f" {row['console_url']}"))
     if list_only:
@@ -573,14 +573,14 @@ def clean_saved_list(list_only: bool, prompt: Prompt) -> int:
     if _ask(prompt, question).lower() not in {"yes", "sí", "si"}:
         print(t("Nothing was removed.", "No se quitó nada."))
         return unread
-    stop = events.subscribe(lambda event: print(f"  {event.message}...", flush=True) if event.agent == "worker" else None)
+    stop = events.subscribe(lambda event: print(f"  {terminal.plain(event.message)}...", flush=True) if event.agent == "worker" else None)
     try:
         results = clean_up.clean_up(book, [row["id"] for row in rows], language)
     finally:
         stop()
     for r in results:
         link = "" if r.status == "gone" else f" {console_url(r.piece.action, r.piece.name, r.piece.project, r.piece.region)}"
-        print(f"- {r.piece.name}: {r.message}{link}")
+        print(f"- {terminal.plain(r.piece.name)}: {r.message}{link}")
     return unread if all(r.status == "gone" for r in results) else 1
 
 

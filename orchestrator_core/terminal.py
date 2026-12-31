@@ -50,6 +50,11 @@ def red(warning: str, out: TextIO) -> str:
     return f"{_RED if colour else ''}⚠️ {warning}{_PLAIN if colour else ''}"
 
 
+def plain(name: str) -> str:
+    """A name as it can be printed. Some characters move the cursor or turn the text around."""
+    return "".join(c if c.isprintable() else " " if c.isspace() else "?" for c in name)
+
+
 def _say(lines: Iterable[str], warning: str = "") -> None:
     """All lines in one write, so that no log line can land between them. The warning is red."""
     if _quiet():
@@ -103,7 +108,7 @@ def _reminder(language: str) -> str:
 
 
 def _list(items: list[ledger.Piece], language: str) -> list[str]:
-    names = [f"{p.name} ({_t(language, 'not sure', 'sin confirmar')})" if p.unsure else p.name for p in items[:_MOST]]
+    names = [f"{plain(p.name)} ({_t(language, 'not sure', 'sin confirmar')})" if p.unsure else plain(p.name) for p in items[:_MOST]]
     more = len(items) - _MOST
     if more > 0:
         names.append(_t(language, f"and {more} more", f"y {more} más"))

@@ -92,27 +92,35 @@ def _read_piece(raw: Any) -> Piece:
     try:
         piece = Piece(**{key: raw[key] for key in (*_TEXTS, "where", "started", "made")},
                       left=raw.get("left", ""), proof=raw.get("proof", {}))
-        texts = [*(getattr(piece, key) for key in _TEXTS), piece.left, *piece.where.values(), *piece.proof.values()]
+        # These end up in commands, so a value that could be an option is refused. A file's name comes after gs://.
+        words = [piece.project, piece.region, *(value for key, value in piece.where.items() if key != "file"), *piece.proof.values()]
+        texts = [*(getattr(piece, key) for key in _TEXTS), piece.left, *words, piece.where.get("file", "")]
     except (AttributeError, KeyError, TypeError) as error:
-        raise Unreadable(str(type(error).__name__)) from error
-    # These end up in commands, so a value that could be an option is refused.
-    if not all(isinstance(t, str) and not t.startswith("-") and t.isprintable() for t in texts) or not all(
-        isinstance(n, (int, float)) for n in (piece.started, piece.made)
-    ):
+        raise Unreadable(type(error).__name__) from error
+    if not all(isinstance(t, str) for t in texts) or not all(isinstance(n, (int, float)) for n in (piece.started, piece.made)):
+        raise Unreadable("a value is not a name")
+    if any(t.startswith("-") or set(t) & set("\0\r\n") for t in words):
         raise Unreadable("a value is not a name")
     return piece
 
 
-def _read(path: Path) -> list[Piece]:
+def _read(path: Path) -> tuple[list[Piece], list[Any]]:
+    """The pieces, and the entries that can't be read. One bad entry never hides the others."""
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
-        return []
+        return [], []
     except (OSError, ValueError) as error:
         raise Unreadable(type(error).__name__) from error
     if not isinstance(raw, list):
         raise Unreadable("not a list")
-    return [_read_piece(item) for item in raw]
+    good, bad = [], []
+    for item in raw:
+        try:
+            good.append(_read_piece(item))
+        except Unreadable:
+            bad.append(item)
+    return good, bad
 
 
 _file_lock = threading.Lock()
@@ -373,14 +381,28 @@ def _was_taken(piece: Piece, action: str, params: Any, ctx: RunContext, result: 
     return bool(mine) and (not different or bool(by_name and not set(different) - {"dashboard_id", "endpoint", "job_id", "model", "policy"}))
 
 
+def _aside(path: Path) -> Path:
+    return path.with_name(f"{path.stem}.broken-{time.time_ns()}{path.suffix}")
+
+
+def _keep_bad(path: Path, bad: list[Any]) -> None:
+    """Entries that can't be read go to a file of their own, so nothing is lost and the user is told."""
+    if bad:
+        aside = _aside(path)
+        _write(aside, bad)
+        logger.warning("part of the saved list could not be read. It is kept as %s", aside.name)
+
+
 def _read_or_set_aside(path: Path) -> list[Piece]:
     try:
-        return _read(path)
+        good, bad = _read(path)
     except Unreadable:
-        aside = path.with_name(f"{path.stem}.broken-{time.time_ns()}{path.suffix}")
+        aside = _aside(path)
         os.replace(path, aside)
         logger.warning("the saved list could not be read. It is kept as %s", aside.name)
         return []
+    _keep_bad(path, bad)
+    return good
 
 
 def set_aside(path: Optional[Path] = None) -> list[Path]:
@@ -389,12 +411,12 @@ def set_aside(path: Optional[Path] = None) -> list[Path]:
     return sorted(path.parent.glob(f"{path.stem}.broken-*{path.suffix}")) if path else []
 
 
-def _write(path: Path, items: list[Piece]) -> None:
+def _write(path: Path, items: list[Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     handle, temporary = tempfile.mkstemp(dir=path.parent, prefix=path.stem, suffix=".tmp")
     try:
         with os.fdopen(handle, "w", encoding="utf-8") as out:
-            json.dump([asdict(piece) for piece in items], out, indent=1)
+            json.dump([asdict(item) if isinstance(item, Piece) else item for item in items], out, indent=1)
             out.flush()
             os.fsync(out.fileno())
         os.replace(temporary, path)  # Whole or not at all, also when the computer stops here.
@@ -411,13 +433,20 @@ def default_path() -> Optional[Path]:
 
 
 def saved(path: Optional[Path] = None) -> Ledger:
-    """Everything on the saved list, from every session. Raises Unreadable."""
+    """Everything on the saved list, from every session. Raises Unreadable when it is no list at all."""
     path = path or default_path()
     if path is None or not path.exists():
         return Ledger(path)
     try:
         with _locked(path):
-            return Ledger(path, _read(path))
+            good, bad = _read(path)
+            if bad:
+                try:
+                    _keep_bad(path, bad)
+                    _write(path, good)
+                except OSError as error:
+                    logger.warning("the bad entries could not be moved: %s", type(error).__name__)
+            return Ledger(path, good)
     except OSError as error:
         raise Unreadable(type(error).__name__) from error
 
