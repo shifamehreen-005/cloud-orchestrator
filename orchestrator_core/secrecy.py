@@ -13,7 +13,7 @@ import json
 import os
 import re
 import unicodedata
-from difflib import SequenceMatcher
+from bisect import bisect_right
 from typing import Any, Callable, Iterable, Mapping
 from urllib.parse import quote
 
@@ -129,6 +129,15 @@ _BLOCK = re.compile(
     r"(?m)^[ \t]*(?:- )?[\"']?(?P<id>[\w.-]+)[\"']?[ \t]*:[ \t]*(?:[|>][-+\d]*[ \t]*\n(?P<v>(?:[ \t]+\S.*(?:\n|\Z)|[ \t]*\n)+)"
     r"|\n(?P<items>(?:[ \t]*-[ \t]+.*(?:\n|\Z))+))"
 )
+# A password that is an ordinary word: "photos is my password", "password: my photos 22".
+_WHOLE = r"(?=\s*(?:$|[.,;!\n]))"
+_ORDINARY_VALUE = tuple(re.compile(p, re.I) for p in (
+    rf"(?:^|[.!?;\n]\s*)(?P<v>\w[\w-]*)\s+(?:is|es)\s+(?:my|the|our|mi|la|nuestra)\s+{_PASS}{_WHOLE}",
+    rf"\b(?:make|use|pon|usa)\s+(?P<v>[\w-]+)\s+(?:the|my|as the|as my|de|como)\s+{_PASS}{_WHOLE}",
+    rf"\b{_PASS}\s*[:=—–-]+\s*(?P<v>\w+(?:[ \t]+\w+){{0,3}}[ \t]+\d\w*){_WHOLE}",
+    rf"\b{_PASS}\s+[—–-]+\s*(?P<v>\w+)(?=\s*$)",
+    rf"\b{_PASS}\s+[“\"'‘](?P<v>[^”\"'’\n]+)[”\"'’]",
+))
 _YAML_LINE = re.compile(r"(?m)^[ \t]*(?:- )?[\"']?(?P<id>[\w.-]+)[\"']?:[ \t]+(?P<v>[^\s#|>].*?)[ \t]*(?:[ \t]#.*)?$")
 
 _SMALL = set(
@@ -304,6 +313,9 @@ def _spans(text: str, asked: str = "", typed: bool = False) -> list[tuple[int, i
         if (span := _raw_span(m, text)) and looks_secret(value := text[slice(*span)]) and not _is_name(value):
             add(*span)
     if typed:
+        for m in (m for pattern in _ORDINARY_VALUE for m in pattern.finditer(text)):
+            if m["v"].lower() not in _SMALL:
+                add(*m.span("v"))
         for m in (*_MYSQL.finditer(text), *_LOGIN_PAIR.finditer(text)):
             add(*m.span("v"))
     if typed and re.search(rf"\b{_NOUN}\b", text, re.I):
@@ -513,21 +525,33 @@ def _structure_is_clean(value: str, text: str) -> bool:
 
 # --- What people type -------------------------------------------------------
 
-# A message with one of these is read word by word. "pass" and "key" too: hiding too much is fine.
-_TALKS_OF_ONE = re.compile(
-    r"(?<![\w-])(?:pass|pass[ _-]?(?:words?|phrases?|codes?|wds?|keys?)|p/?wd?s?|pswd|psw|pins?|(?:log|sign)(?:s|ged|ging|ed|ing)?[ -]?(?:in|on)(?:s|to)?|"
-    r"p a s s ?w o r d|(?:access|security|secret|door|entry) codes?|codigos? de (?:acceso|seguridad)|"
-    r"user ?names?|(?:api[ _-]?)?keys?|secrets?|tokens?|creds?|credentials?|contrasen(?:i?as?)|claves?|llaves?|secretos?|"
-    r"credencial(?:es)?|inici\w* (?:de )?sesion|palabras? de paso)(?![\w-])"
+# A message that mentions a password is read word by word: only ordinary words and names stay.
+_PASSWORD = re.compile(
+    r"(?<![\w-])(?:pass[ _-]?(?:words?|phrases?|codes?|wds?|keys?)|pass\s+w\w{1,4}|passw|psswd|paswd|pwords?|pas(?=\s*[:=])|"
+    r"p/?wd?s?|p\.\s?w\.?|pswd|psw|pins?|p a s s ?w o r d|(?:access|security|secret|door|entry) codes?|codigos? de (?:acceso|seguridad)|"
+    r"creds?|credentials?|contrasen(?:i?as?)|(?<!palabra )claves?|clabe|calve|clve|clvae|llaves?|credencial(?:es)?|palabras? de paso)(?![\w-])"
+    # "Pass" is also a verb, and "en contra" means against.
+    r"|(?<!boarding )(?<!hall )(?<!bus )(?<!to )(?<!can )(?<!will )(?<!and )(?<![\w-])pass(?![\w-])"
+    r"(?!\s+(?:the|an?|it|this|that|these|them|on|along|me|my|your|our|all|each|every|any|data|messages?|values?|through|by|to|over|back|between|from|in|into)\b)"
+    r"(?!\s+\w+['’]s\b)"
+    r"|(?<!en )(?<![\w-])(?:la|mi|tu|su|una|de) contra(?![\w-])|(?:^|[,.;:]\s*)contra(?![\w-])|(?<![\w-])contra(?=\s*(?:[:=]|es\b))"
 )
-_CALLED = re.compile(r"(?:called|named|llamad[oa]s?)")
-_ITSELF = re.compile(r"(?:pass\w*|p/?wd?|pin|contrasena\w*|claves?)")  # "My password is called ..." is not a name.
+# These are also the names of pages and pieces. Only a word that stands where a value stands is hidden.
+_LOGIN_OR_KEY = re.compile(
+    r"(?<![\w-])(?:(?:log|sign)(?:s|ged|ging|ed|ing)?[ -]?(?:in|on)(?:s|to)?|user ?names?|(?:api[ _-]?)?keys?|secrets?|tokens?|"
+    r"secretos?|inici\w* (?:de )?sesion)(?![\w-])"
+)
+_NEAR = ("password", "passphrase", "passcode", "contrasena")
+_NOT_NEAR = re.compile(r"passports?|postcodes?|paraphrases?d?|contrast\w*|contrat\w*|passages?|passengers?|passable")
+_CALLED = re.compile(r"(?:called|named|llamad[oa]s?|llama)")
+_ITSELF = re.compile(r"(?:pass\w*|p/?wd?|pword|pin|contra|contrasena\w*|claves?)(?:'s)?")  # "My password is called ..." is not a name.
 _EMAIL = re.compile(r"[\w.+'-]+@[\w-]+(?:\.[\w-]+)+")
 _REGION = re.compile(
     r"(?:us|europe|asia|australia|northamerica|southamerica|me|africa)-"
     r"(?:north|south|central|east|west|northeast|northwest|southeast|southwest)\d{1,2}(?:-[a-f])?"
 )
 _PLAIN_VALUE = re.compile(r"s?\d{1,2}|\d{1,3}(?:gb|mb|tb)|(?:\d{1,3}\.){3}\d{1,3}(?:/\d{1,2})?|[\W_]*")
+_DOMAIN = re.compile(r"@(?:[a-z0-9-]+\.)+[a-z]{2,}")  # "their @uni.edu email"
 _EDGES = _STRIP + "\"'`”’»)]}>.,;:!?¿¡…*«"
 
 
@@ -537,17 +561,46 @@ def _folded(text: str) -> str:
     return "".join(c for c in plain if not unicodedata.combining(c) and unicodedata.category(c) != "Cf").lower()
 
 
+def _apart(word: str, target: str, most: int = 2) -> bool:
+    """True when at most `most` letters are wrong, missing, extra or swapped with their neighbour."""
+    if abs(len(word) - len(target)) > most:
+        return False
+    older: list[int] = []
+    last = list(range(len(target) + 1))
+    for i, letter in enumerate(word, 1):
+        row = [i]
+        for j, wanted in enumerate(target, 1):
+            cost = min(last[j] + 1, row[j - 1] + 1, last[j - 1] + (letter != wanted))
+            if i > 1 and j > 1 and letter == target[j - 2] and word[i - 2] == wanted:
+                cost = min(cost, older[j - 2] + 1)
+            row.append(cost)
+        older, last = last, row
+    return last[-1] <= most
+
+
+def _is_near(word: str) -> bool:
+    """A misspelled "password" or "contraseña"."""
+    if not 6 <= len(word) <= 13 or word in WORDS:
+        return False
+    word = word.translate(str.maketrans("@4$50", "aasso"))  # p@ssw0rd
+    if _NOT_NEAR.fullmatch(word):
+        return False
+    return any(_apart(word, target) for target in _NEAR)
+
+
+def _mentions_password(text: str) -> bool:
+    folded = _folded(text)
+    if _PASSWORD.search(folded) or any(map(_is_near, set(re.findall(r"[\w@$]+", folded)))):
+        return True
+    return any(is_secret_name(name, sure=True) and _folded(name) not in _LONE for name in set(re.findall(r"[^\W\d]\w{2,60}", text)))
+
+
+_LONE = {"secret", "secreto", "token", "tokens", "secrets", "pass", "llave", "clave", "value"}  # Judged by the patterns above.
+
+
 def talks_of_a_password(text: str) -> bool:
     """True when a message mentions a password, PIN, login or key, in English or Spanish, also misspelled."""
-    folded = _folded(text)
-    if _TALKS_OF_ONE.search(folded):
-        return True
-    folded = folded.translate(str.maketrans("@4$50", "aasso"))  # p@ssw0rd
-    for word in set(re.findall(r"\w+", folded)):
-        near = {"p": "password", "c": "contrasena"}.get(word[0])
-        if near and 6 <= len(word) <= 12 and SequenceMatcher(None, word, near).ratio() >= 0.85:
-            return True
-    return any(is_secret_name(name, sure=True) for name in set(re.findall(r"[^\W\d]\w{2,60}", text)))
+    return bool(_LOGIN_OR_KEY.search(_folded(text))) or _mentions_password(text)
 
 
 def known_names(state: Mapping[str, Any]) -> set[str]:
@@ -565,8 +618,9 @@ def known_names(state: Mapping[str, Any]) -> set[str]:
 def _is_ordinary(word: str, names: Iterable[str]) -> bool:
     folded = re.sub(r"['’]s?$", "", _folded(word)).replace("’", "'")
     return bool(
-        _is_masked(word) or folded in WORDS or word.lower() in names or _EMAIL.fullmatch(word)
+        _is_masked(word) or folded in WORDS or folded in {"passwd", "pwd", "pword"} or word.lower() in names or _EMAIL.fullmatch(word)
         or _REGION.fullmatch(folded) or _PLAIN_VALUE.fullmatch(folded) or get(word)
+        or _DOMAIN.fullmatch(folded)
     )
 
 
@@ -584,17 +638,114 @@ def _hide_chunk(chunk: str, hide: Callable[[str], bool]) -> str:
     return chunk[:len(chunk) - len(chunk.lstrip("¿¡"))] + HIDDEN + chunk[len(chunk.rstrip(".,;:?")):]
 
 
-def _hide_words(text: str, hide: Callable[[str], bool]) -> str:
-    out: list[str] = []
-    before: list[str] = []
-    for piece in re.split(r"(\s+)", text):
-        if not piece or piece.isspace():
-            out.append(piece)
+# "Delete the secret demo-login": the word after it is a name.
+_DROPS = set("delete deleting remove drop destroy borra borrar elimina eliminar quita".split())
+_HANDLES = _DROPS | set("create use open read rotate crea crear usa usar abre abrir lee leer".split())
+_NAMED_KIND = set("secret secrets key keys login logins user users secreto secretos usuario usuarios".split())
+_KEY_VALUE = {"api", "access", "private", "auth"}  # "Use the API key ...": that is the key itself.
+_BETWEEN = set("the a an my our this that new old primary el la un una mi nuestro nuevo este ese".split())
+# A value stands after one of these. "for", "in" and the like start something else.
+_LINKS = set("is are be was es son ser sea era fue with using con usando as como use usa pon ponle make set equals to a".split())
+_PUTS = set("make use uses put store save keep pon usa guarda".split())
+_AFTER_IT = set("is are as es son como should sea for de".split())
+_ENDS_IT = set("for in on at from that so because para en de desde porque when cuando".split())
+
+
+class _Word:
+    def __init__(self, match: re.Match) -> None:
+        self.raw, self.start = match[0], match.start()
+        self.core = self.raw.strip(_EDGES)
+        self.plain = _folded(self.core).replace("’", "'")
+        self.ends = self.raw[-1] in ".!?;" and self.raw not in {"...", "…"}  # The sentence stops here.
+        self.sign = self.raw[-1] in ":=" or self.raw in {"->", "→", "=>", "-", "–", "—"}
+
+
+def _words(text: str) -> list[_Word]:
+    return [_Word(m) for m in re.finditer(r"\S+", text)]
+
+
+def _names_in(words: list[_Word]) -> set[int]:
+    """Which words are names: after "called", "the name is", or a verb with a secret, a key, a login or a user."""
+    names: set[int] = set()
+    begin = 0  # Where this sentence starts.
+    for i, word in enumerate(words):
+        before = [w.plain for w in words[max(begin, i - 6):i]]
+        if word.ends:
+            begin = i + 1
+        if not before or not word.core or words[i - 1].sign:
             continue
-        is_name = bool(before and _CALLED.fullmatch(before[-1])) and not any(map(_ITSELF.fullmatch, before[-4:-1]))
-        out.append(piece if is_name else _hide_chunk(piece, hide))
-        before.append(_folded(piece.strip(_EDGES)))
-    return re.sub(r"\*\*\*(?:[ \t]+\*\*\*(?!\w))+", HIDDEN, "".join(out))
+        itself = any(map(_ITSELF.fullmatch, before[-5:]))
+        last = before[-1]
+        if _CALLED.fullmatch(last):
+            named = not any(map(_ITSELF.fullmatch, before[-4:-1]))
+        elif last in {"is", "es"} and before[-2:-1] and before[-2] in {"name", "nombre"}:
+            named = not itself
+        elif before[-2:] == ["name", "it"] or ("call" in before[-3:-1] and (last == "it" or before[-2] in _BETWEEN)):
+            named = not itself and last in WORDS  # "call the bucket demo-receipts"
+        elif last in _NAMED_KIND and not set(before[-2:-1]) & _KEY_VALUE:
+            rest = before[:-1]
+            while rest and rest[-1] in _BETWEEN:
+                rest.pop()
+            verb = rest[-1] if rest else ""
+            named = verb in _DROPS or _is_name(word.core) or (verb in _HANDLES and (last[:3] == "use" or last[:3] == "usu" or not looks_secret(word.core)))
+        else:
+            named = i - 1 in names and word.core[:1].isupper() and word.core.isalpha() and words[i - 1].core[:1].isupper()  # Sweet Crumbs
+        if named:
+            names.add(i)
+    return names
+
+
+def _where_a_value_stands(words: list[_Word]) -> set[int]:
+    """Which words stand where someone writes a password, a login or a key: "the login is ...", "use ... as the key"."""
+    joined, starts = "", []
+    for word in words:
+        starts.append(len(joined))
+        joined += word.plain + " "
+    about: set[int] = set()
+    for pattern in (_PASSWORD, _LOGIN_OR_KEY):
+        for m in pattern.finditer(joined):
+            about |= set(range(bisect_right(starts, m.start()) - 1, bisect_right(starts, max(m.start(), m.end() - 1))))
+    about |= {i for i, w in enumerate(words) if _is_near(w.plain) or (is_secret_name(w.core, sure=True) and w.plain not in _LONE)}
+    found: set[int] = set()
+    said = is_open = False  # Something was mentioned in this sentence, and a value may follow.
+    for i, word in enumerate(words):
+        nearby = range(i + 1, min(i + 6, len(words)))
+        after = words[i + 1].plain if i + 1 < len(words) and not word.ends else ""
+        label = re.match(r"\W*([^:=]+)(?:=>|[:=])+(?=.)", word.raw)
+        if label and talks_of_a_password(label[1]):
+            found.add(i)
+        elif i in about:
+            said = is_open = True
+        elif word.plain in _LINKS or word.sign:
+            is_open = said and (word.plain not in {"to", "a"} or any(w.plain in {"set", "change", "cambia"} for w in words[max(0, i - 6):i]))
+        elif (not word.core and HIDDEN not in word.raw) or word.plain == "and" or word.plain == "y":
+            pass
+        elif word.plain in _ENDS_IT:
+            is_open = False
+        else:
+            if is_open or (after in _AFTER_IT and any(j in about for j in nearby)):
+                found.add(i)
+            elif i and words[i - 1].plain in _PUTS and about & set(nearby[:3]):
+                found.add(i)  # "make ... the password", "store ... in secret manager"
+            elif said and i and words[i - 1].plain in _PUTS and after in {"in", "inside", "en"}:
+                found.add(i)  # "make a secret and put ... in it"
+            if is_open and (word.plain in WORDS and word.plain not in _STAYS_OPEN):
+                is_open = False
+        if word.ends:
+            is_open = False
+            said = said and word.raw[-1] == "?"  # "Can you keep my password? It's ..."
+    return found
+
+
+_STAYS_OPEN = set("needs need going gonna will would should can must shall value valor debe va my mi the la el i we picked".split())
+
+
+def _hide_words(text: str, hide: Callable[[str], bool], names: set[int]) -> str:
+    out, at = [], 0
+    for i, word in enumerate(_words(text)):
+        out += [text[at:word.start], word.raw if i in names else _hide_chunk(word.raw, hide)]
+        at = word.start + len(word.raw)
+    return re.sub(r"\*\*\*(?:[ \t]+\*\*\*(?!\w))+", HIDDEN, "".join([*out, text[at:]]))
 
 
 def asked_for(state: Any) -> str:
@@ -618,22 +769,60 @@ def _waits_for_a_box(state: Mapping[str, Any]) -> bool:
 def hide_typed(text: str, state: Any = None) -> str:
     """The message as everything else may see it. What is hidden here is gone.
 
-    When it mentions a password, only ordinary words, names the chat knows, addresses and regions stay.
+    When it mentions a password, only ordinary words, names, addresses and regions stay. When it mentions
+    a login, a secret or a key, a word is hidden only where a value stands, or when it looks like one.
     """
     text, state = text or "", state or {}
     asked = asked_for(state)
+    words = _words(text)
+    names = _names_in(words) if len(words) > 1 else set()
     spans = _spans(text, asked, typed=True)
     if _GLUED.search(_joined(_GOOGLE.sub(lambda m: "," if len(m[0]) >= _WHOLE_KEY else m[0], text))):
         return GOOGLE_KEY  # Broken up by the paste, so nobody can say where it ends.
+    plain_names = [
+        (words[i].start, words[i].start + len(words[i].raw)) for i in names
+        if not (_SHAPES.search(words[i].raw) or _GOOGLE.search(words[i].raw) or "://" in words[i].raw)
+    ]
+    spans = [s for s in spans if not any(start <= s[0] and s[1] <= end for start, end in plain_names)]
     text = _swap(text, spans, lambda _value, google: GOOGLE_KEY if google else HIDDEN)
-    names = known_names(state)
+    known = known_names(state)
+    words = _words(text)
+    names = _names_in(words) if len(words) > 1 else set()
 
     def unusual(word: str) -> bool:
-        return not _is_ordinary(word, names)
+        return not _is_ordinary(word, known)
 
-    if asked == "only" or talks_of_a_password(text):
-        return _hide_words(text, unusual)
+    if asked == "only" or _mentions_password(text):
+        return _hide_words(text, unusual, names)
+    if talks_of_a_password(text):
+        value = _where_a_value_stands(words)
+        keep = names | {
+            i for i, w in enumerate(words)
+            if (i not in value and (_is_name(w.core) or not any(map(looks_secret, re.split(r"[,;/()]+", w.core)))))
+            or (i and words[i - 1].plain in {"as", "como"} and _is_name(w.core))
+        }
+        text = _hide_words(text, unusual, keep)
     if _waits_for_a_box(state):
         alone = len(text.split()) == 1
-        return _hide_words(text, lambda word: unusual(word) and (alone or looks_secret(word)))
+        return _hide_words(text, lambda word: unusual(word) and (alone or looks_secret(word)), names)
     return text
+
+
+def why_hidden(hidden: str, state: Any = None) -> str:
+    """Of a message `hide_typed` has read: "given" when what is hidden was given as a password or a key,
+    "word" when it was hidden only to be safe, "" when nothing is."""
+    if HIDDEN not in (hidden or ""):
+        return ""
+    if asked_for(state) == "only":
+        return "given"
+    words = _words(hidden)
+    gone = {i for i, word in enumerate(words) if HIDDEN in word.raw}
+    if gone & _where_a_value_stands(words):
+        return "given"
+    for i in gone:
+        before = words[i - 1] if i else None
+        if re.search(r"[:=]", words[i].raw) or (before and before.sign) or (before and before.plain in {"is", "es"} and i - 2 in gone):
+            return "given"  # "here: ***", "my *** is ***" with a misspelled word
+    if talks_of_a_password(hidden) or _waits_for_a_box(state or {}):
+        return "word"
+    return "given"  # Hidden without a word about it, so it has the shape of a key.

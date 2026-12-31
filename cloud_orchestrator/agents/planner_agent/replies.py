@@ -595,6 +595,14 @@ def not_in_the_chat(language: str) -> str:
     )
 
 
+def hid_a_word(language: str) -> str:
+    return _t(
+        language,
+        "I hid a word that could be a password. If it's a name, say: the name is ...",
+        "Oculté una palabra que podría ser una contraseña. Si es un nombre, di: el nombre es ...",
+    )
+
+
 def no_password_here(name: str, language: str) -> str:
     return _t(
         language,

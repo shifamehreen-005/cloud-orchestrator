@@ -1052,7 +1052,7 @@ def plan_turn(
     load_registry()
     state = {} if state is None else state
     prompt = secrecy.hide_typed(prompt, state)
-    _state_set(state, sess.HID_SOMETHING, secrecy.HIDDEN in prompt)
+    _state_set(state, sess.HID_SOMETHING, secrecy.why_hidden(prompt, state))
     if secrecy.GOOGLE_KEY in prompt:
         stored = str(_state_get(state, sess.REPLY_LANGUAGE) or "en")
         language = "es" if "es" in (stored, detect_language(prompt)) else "en"

@@ -122,4 +122,12 @@ pequeno pequena privado privada publica rapido segura seguro sencillo simple vie
 favor gracias hola vale claro dale adelante hazlo de acuerdo credencial credenciales
 """
 
-WORDS = frozenset((ENGLISH + SPANISH).split())
+# Products and tools people name next to a key or a login.
+PRODUCTS = """
+stripe openai anthropic shopify django laravel rails flask fastapi express nextjs node nodejs react vue angular svelte flutter android ios
+github gitlab bitbucket slack discord twilio sendgrid mailgun mailchimp paypal square hubspot salesforce airtable zapier notion
+supabase firebase mongodb redis mysql postgres postgresql sqlite prisma aws azure heroku vercel netlify cloudflare terraform jenkins
+facebook instagram whatsapp telegram twitter linkedin tiktok youtube spotify microsoft oauth ssh sftp smtp saml jwt
+"""
+
+WORDS = frozenset((ENGLISH + SPANISH + PRODUCTS).split())

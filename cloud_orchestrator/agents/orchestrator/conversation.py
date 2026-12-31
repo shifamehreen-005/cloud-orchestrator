@@ -108,7 +108,10 @@ def _really_ran(summary: Any) -> bool:
 
 def chat_note(state: Any) -> str:
     """One fixed line when something in the last message was hidden, else ""."""
-    return replies.not_in_the_chat(_language(state)) if _get(state, sess.HID_SOMETHING) else ""
+    why = _get(state, sess.HID_SOMETHING)
+    if not why:
+        return ""
+    return replies.hid_a_word(_language(state)) if why == "word" else replies.not_in_the_chat(_language(state))
 
 
 def reply_from_state(state: Any, latest: str = "") -> str:

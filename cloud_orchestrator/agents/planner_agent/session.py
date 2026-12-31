@@ -23,7 +23,7 @@ PENDING_DELETE_OFFERS = "pending_delete_offers"
 PLAN_NOTES = "plan_notes"  # Pieces that code left out, and how to add them.
 STEP_WHYS = "step_whys"  # Step id to the model's short reason, already cleaned.
 
-HID_SOMETHING = "hid_something"  # True when words in the last message were hidden and thrown away.
+HID_SOMETHING = "hid_something"  # "given" when a password in the last message was thrown away, "word" when a word was, to be safe.
 
 # Written by the worker (or a test double). Planner only reads them.
 CREATED_RESOURCES = "created_resources"

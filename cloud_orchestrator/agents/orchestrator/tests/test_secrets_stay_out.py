@@ -144,6 +144,34 @@ def test_a_password_from_the_box_reaches_only_the_command(page, secret):
     assert secret_box.typed() is None
 
 
+WORD = "I hid a word that could be a password. If it's a name, say: the name is ..."
+WORD_ES = "Oculté una palabra que podría ser una contraseña. Si es un nombre, di: el nombre es ..."
+
+
+@pytest.mark.parametrize("text", ["delete the secret demo-login", "store the Stripe API key safely and call the bucket demo-receipts", "let ana@example.com read the secret demo-login"])
+def test_a_name_reaches_the_model_and_nobody_is_told_off(page, text):
+    body = page.say(text, {"kind": "question", "questions": ["Which one?"]})
+    assert body["chat_note"] == "" and body["messages"][-2]["text"] == text and text in page.prompts[-1]
+
+
+@pytest.mark.parametrize("text, note, name", [
+    ("I need a password for my bakery Rosebud", WORD, "the name is rosebud"),
+    ("necesito una contraseña para mi panadería Rosebud", WORD_ES, "el nombre es rosebud"),
+])
+def test_a_word_hidden_to_be_safe_is_asked_for(page, text, note, name):
+    body = page.say(text, {"kind": "question", "questions": ["Which shop?"]})
+    assert body["chat_note"] == note and body["reply"].startswith(note)
+    page.assert_nowhere("Rosebud")
+    body = page.say(name, {"kind": "question", "questions": ["Anything else?"]})
+    assert body["chat_note"] == "" and name in page.prompts[-1]
+
+
+@pytest.mark.parametrize("form", ["set up a postgres database, the pword is {}", "make a postgres database, paswrod {}", "necesito una base postgres, la contra es {}", "a database please, the p.w. is {}"])
+def test_a_misspelled_mention_keeps_the_password_out_of_everything(page, form):
+    assert page.say(form.format("sunshine99"), {"kind": "question", "questions": ["What is it for?"]})["chat_note"]
+    page.assert_nowhere("sunshine99")
+
+
 def test_two_passwords_go_to_their_own_step(page):
     two = plan(step("secret_manager.create_secret", secret_id="demo-a"), step("secret_manager.create_secret", "s2", secret_id="demo-b"))
     page.say("two safes for passwords", two)
