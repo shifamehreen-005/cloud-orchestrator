@@ -66,6 +66,20 @@ class DeleteNetwork(BaseModel):
     network: str
 
 
+class DeleteSubnet(BaseModel):
+    subnet: str
+    region: str = ""
+
+
+class DeleteFirewallRule(BaseModel):
+    name: str
+
+
+class DeleteServerlessConnector(BaseModel):
+    connector: str
+    region: str = ""
+
+
 def _fail(action_name: str, resource: str, message: str) -> ActionResult:
     return ActionResult(action_name, Status.FAILED, resource, message[:500])
 
@@ -510,3 +524,83 @@ def delete_network(p: DeleteNetwork, ctx: RunContext) -> ActionResult:
     if deleted.ok:
         return ActionResult(action_name, Status.DELETED, network)
     return _fail(action_name, network, _clip(deleted.stderr) or "gcloud delete failed")
+
+
+def _delete_one(action_name: str, resource: str, args: list[str], ctx: RunContext) -> ActionResult:
+    deleted = runner.run_gcloud([*args, *_write_flags(ctx)])
+    if deleted.ok:
+        return ActionResult(action_name, Status.DELETED, resource)
+    text = (deleted.stderr or "").lower()
+    if "not_found" in text or "was not found" in text:
+        return ActionResult(action_name, Status.DELETED, resource, "already absent")
+    return _fail(action_name, resource, _clip(deleted.stderr) or "gcloud delete failed")
+
+
+@action(
+    "vpc.delete_subnet",
+    params=DeleteSubnet,
+    summary="Delete one subnet (fails while something still uses it)",
+    cost=Cost.FREE,
+    maturity=Maturity.OFFLINE_TESTED,
+    apis=("compute.googleapis.com",),
+    creates=False,
+    destructive=True,
+    docs=("https://cloud.google.com/sdk/gcloud/reference/compute/networks/subnets/delete",),
+)
+def delete_subnet(p: DeleteSubnet, ctx: RunContext) -> ActionResult:
+    action_name = "vpc.delete_subnet"
+    try:
+        subnet, region = validate.check("resource", p.subnet), _region(p.region, ctx)
+        _project(ctx)
+    except validate.ValidationError as exc:
+        return _fail(action_name, p.subnet, str(exc))
+    return _delete_one(
+        action_name, subnet, ["compute", "networks", "subnets", "delete", subnet, f"--region={region}"], ctx
+    )
+
+
+@action(
+    "vpc.delete_firewall_rule",
+    params=DeleteFirewallRule,
+    summary="Delete one VPC firewall rule",
+    cost=Cost.FREE,
+    maturity=Maturity.OFFLINE_TESTED,
+    apis=("compute.googleapis.com",),
+    creates=False,
+    destructive=True,
+    docs=("https://cloud.google.com/sdk/gcloud/reference/compute/firewall-rules/delete",),
+)
+def delete_firewall_rule(p: DeleteFirewallRule, ctx: RunContext) -> ActionResult:
+    action_name = "vpc.delete_firewall_rule"
+    try:
+        name = validate.check("resource", p.name)
+        _project(ctx)
+    except validate.ValidationError as exc:
+        return _fail(action_name, p.name, str(exc))
+    return _delete_one(action_name, name, ["compute", "firewall-rules", "delete", name], ctx)
+
+
+@action(
+    "vpc.delete_serverless_connector",
+    params=DeleteServerlessConnector,
+    summary="Delete one Serverless VPC Access connector, which stops its cost",
+    cost=Cost.PAID,
+    maturity=Maturity.OFFLINE_TESTED,
+    apis=("vpcaccess.googleapis.com",),
+    creates=False,
+    destructive=True,
+    docs=("https://cloud.google.com/sdk/gcloud/reference/compute/networks/vpc-access/connectors/delete",),
+)
+def delete_serverless_connector(p: DeleteServerlessConnector, ctx: RunContext) -> ActionResult:
+    action_name = "vpc.delete_serverless_connector"
+    try:
+        connector, region = _check_connector_name(p.connector), _region(p.region, ctx)
+        _project(ctx)
+    except validate.ValidationError as exc:
+        return _fail(action_name, p.connector, str(exc))
+    return _delete_one(
+        action_name,
+        connector,
+        ["compute", "networks", "vpc-access", "connectors", "delete", connector, f"--region={region}"],
+        ctx,
+    )

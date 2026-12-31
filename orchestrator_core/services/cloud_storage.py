@@ -58,6 +58,11 @@ class DeleteBucket(BaseModel):
     bucket: str
 
 
+class DeleteFile(BaseModel):
+    bucket: str
+    file: str
+
+
 def _fail(action_name: str, resource: str, message: str, **details: Any) -> ActionResult:
     return ActionResult(action_name, Status.FAILED, resource, message[:500], details)
 
@@ -558,3 +563,32 @@ def delete_bucket(p: DeleteBucket, ctx: RunContext) -> ActionResult:
             "bucket already absent",
         )
     return _fail(action_name, bucket, _stderr(deleted) or "bucket delete failed")
+
+
+@action(
+    "storage.delete_file",
+    params=DeleteFile,
+    summary="Delete one file from a Cloud Storage bucket (requires approval)",
+    cost=Cost.FREE,
+    maturity=Maturity.OFFLINE_TESTED,
+    apis=_APIS,
+    creates=False,
+    destructive=True,
+    docs=(
+        "https://cloud.google.com/sdk/gcloud/reference/storage/rm",
+        "https://cloud.google.com/storage/docs/wildcards",
+    ),
+)
+def delete_file(p: DeleteFile, ctx: RunContext) -> ActionResult:
+    action_name = "storage.delete_file"
+    _check_project(ctx)
+    bucket, name = _check_bucket(p.bucket), _check_object_name(p.file)
+    if any(ch in name for ch in "*?[]") or name.endswith("/"):
+        raise ValidationError(f"this name could mean more than one file: {name!r}")
+    url = f"gs://{bucket}/{name}"
+    deleted = _write(["storage", "rm", url], ctx)
+    if deleted.ok:
+        return ActionResult(action_name, Status.DELETED, url)
+    if _is_not_found(deleted):
+        return ActionResult(action_name, Status.DELETED, url, "file already absent")
+    return _fail(action_name, url, _stderr(deleted) or "file delete failed")

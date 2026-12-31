@@ -40,6 +40,7 @@ _ACTIONS: dict[str, tuple[tuple[str, str], str, str]] = {
     "bigquery.create_dataset": (_DATASET, "Groups tables you want to analyse", "Agrupa tablas que quieres analizar"),
     "bigquery.create_table": (_TABLE, "Holds rows you want to analyse", "Guarda filas que quieres analizar"),
     "bigquery.delete_dataset": (_DATASET, "Deletes the dataset", "Borra el conjunto de datos"),
+    "bigquery.delete_table": (_TABLE, "Deletes the table and its rows", "Borra la tabla y sus filas"),
     "bigquery.export_table_gcs": (_TABLE, "Copies the table to file storage", "Copia la tabla al depósito de archivos"),
     "bigquery.insert_json": (_TABLE, "Adds rows to the table", "Agrega filas a la tabla"),
     "cloud_deploy.create_pipeline": (_RELEASE, "Moves new versions through your stages", "Pasa versiones nuevas por tus etapas"),
@@ -86,6 +87,7 @@ _ACTIONS: dict[str, tuple[tuple[str, str], str, str]] = {
     "monitoring.create_alert": (_ALERT, "Shows an alert in Google Cloud", "Muestra una alerta en Google Cloud"),
     "monitoring.create_dashboard": (_PAGE, "Shows whether everything is working", "Muestra si todo está funcionando"),
     "monitoring.delete_dashboard": (_PAGE, "Deletes the status page", "Borra la página de estado"),
+    "monitoring.delete_alert": (_ALERT, "Deletes the alert", "Borra la alerta"),
     "pubsub.create_subscription": (_SUB, "Receives messages sent to the topic", "Recibe los mensajes del tema"),
     "pubsub.create_topic": (_TOPIC, "Passes messages between parts of your app", "Pasa mensajes entre partes de tu app"),
     "pubsub.delete_subscription": (_SUB, "Deletes the subscription", "Borra la suscripción"),
@@ -98,6 +100,7 @@ _ACTIONS: dict[str, tuple[tuple[str, str], str, str]] = {
     "secret_manager.delete_secret": (_SECRET, "Deletes the secret", "Borra el secreto"),
     "storage.create_bucket": (_BUCKET, "Keeps photos and other files", "Guarda fotos y otros archivos"),
     "storage.delete_bucket": (_BUCKET, "Deletes the empty bucket", "Borra el depósito vacío"),
+    "storage.delete_file": (_BUCKET, "Deletes one file", "Borra un archivo"),
     "storage.set_lifecycle_rule": (_BUCKET, "Deletes old files automatically", "Borra archivos viejos automáticamente"),
     "storage.set_public_read": (_BUCKET, "Lets anyone on the internet see files", "Permite que cualquiera vea los archivos"),
     "storage.upload_blob": (_BUCKET, "Adds a file to the bucket", "Agrega un archivo al depósito"),
@@ -110,6 +113,9 @@ _ACTIONS: dict[str, tuple[tuple[str, str], str, str]] = {
     "vpc.create_serverless_connector": (_NET, "Links web services to your network", "Une servicios web con tu red"),
     "vpc.create_subnet": (_NET, "Adds a section to your network", "Agrega una sección a tu red"),
     "vpc.delete_network": (_NET, "Deletes the network", "Borra la red"),
+    "vpc.delete_firewall_rule": (("Firewall rule", "Regla de firewall"), "Deletes the firewall rule", "Borra la regla de firewall"),
+    "vpc.delete_serverless_connector": (_NET, "Removes the link to your network", "Quita la unión con tu red"),
+    "vpc.delete_subnet": (_NET, "Deletes a section of your network", "Borra una sección de tu red"),
     "vpc.list_subnets": (_NET, "Lists the sections of your network", "Muestra las secciones de tu red"),
 }
 _UNKNOWN = (("Cloud piece", "Pieza de nube"), "Part of this plan", "Parte de este plan")

@@ -65,6 +65,10 @@ class DeleteDashboard(BaseModel):
     dashboard_id: str = ""
 
 
+class DeleteAlert(BaseModel):
+    policy: str = Field(description="The alert's full name, projects/PROJECT/alertPolicies/ID. Two alerts can share a display name.")
+
+
 def _check_display_name(value: str) -> str:
     if not isinstance(value, str) or not _DISPLAY_NAME.fullmatch(value):
         raise ValidationError(f"invalid display name: {value!r}")
@@ -691,3 +695,27 @@ def delete_dashboard(p: DeleteDashboard, ctx: RunContext) -> ActionResult:
             "dashboard already absent",
         )
     return _failed("monitoring.delete_dashboard", dashboard_id, stderr)
+
+
+@action(
+    "monitoring.delete_alert",
+    params=DeleteAlert,
+    summary="Delete one alerting policy by its full name",
+    cost=Cost.FREE,
+    maturity=Maturity.OFFLINE_TESTED,
+    apis=("monitoring.googleapis.com",),
+    destructive=True,
+    creates=False,
+    docs=("https://cloud.google.com/sdk/gcloud/reference/monitoring/policies/delete",),
+)
+def delete_alert(p: DeleteAlert, ctx: RunContext) -> ActionResult:
+    action_name = "monitoring.delete_alert"
+    project = validate.check("project", ctx.project)
+    if not re.fullmatch(rf"projects/{re.escape(project)}/alertPolicies/[0-9]+", p.policy):
+        return _failed(action_name, p.policy, f"not the full name of an alert in project {project}: {p.policy!r}")
+    deleted = runner.run_gcloud(["monitoring", "policies", "delete", p.policy, f"--project={project}", "--quiet"])
+    if deleted.ok:
+        return ActionResult(action_name, Status.DELETED, p.policy)
+    if "NOT_FOUND" in deleted.stderr or "was not found" in deleted.stderr.lower():
+        return ActionResult(action_name, Status.DELETED, p.policy, "alert already absent")
+    return _failed(action_name, p.policy, deleted.stderr)

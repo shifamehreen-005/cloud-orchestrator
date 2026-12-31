@@ -67,6 +67,11 @@ class DeleteDataset(BaseModel):
     recursive: bool = False
 
 
+class DeleteTable(BaseModel):
+    dataset: str
+    table: str
+
+
 def _fail(action_name: str, resource: str, message: str) -> ActionResult:
     return ActionResult(action_name, Status.FAILED, resource, message.strip()[:500])
 
@@ -379,3 +384,32 @@ def delete_dataset(p: DeleteDataset, ctx: RunContext) -> ActionResult:
     if _not_found(removed):
         return ActionResult(name, Status.DELETED, resource, "dataset already absent")
     return _fail(name, resource, _text(removed))
+
+
+@action(
+    "bigquery.delete_table",
+    params=DeleteTable,
+    summary="Delete one BigQuery table and its rows",
+    cost=Cost.LOW,
+    maturity=Maturity.OFFLINE_TESTED,
+    apis=(_API,),
+    creates=False,
+    destructive=True,
+    docs=(_BQ_CLI, "https://cloud.google.com/bigquery/docs/managing-tables"),
+)
+def delete_table(p: DeleteTable, ctx: RunContext) -> ActionResult:
+    name = "bigquery.delete_table"
+    try:
+        project, dataset, table = _project(ctx), _bq_id(p.dataset), _bq_id(p.table)
+    except validate.ValidationError as exc:
+        return _fail(name, f"{p.dataset}.{p.table}", str(exc))
+
+    resource = _table_ref(project, dataset, table)
+    shown = _show_table(project, dataset, table)
+    # With --force, bq says nothing when the table is not there, so look first.
+    if not shown.ok:
+        if _not_found(shown):
+            return ActionResult(name, Status.DELETED, resource, "table already absent")
+        return _fail(name, resource, _text(shown))
+    removed = runner.run_bq([*_global(project), "rm", "--table", "--force", resource])
+    return ActionResult(name, Status.DELETED, resource) if removed.ok else _fail(name, resource, _text(removed))
