@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime, timezone
 
 from playwright.sync_api import expect
 
@@ -260,7 +261,7 @@ def test_a_server_restart_forgets_nothing_on_the_page(site, page):
     page.once("dialog", lambda dialog: dialog.accept())
     page.reload()
     expect(bar(page)).to_contain_text("1 piece is still running")
-    page.get_by_role("link", name="See them").click()
+    page.get_by_role("link", name="See or remove them").click()
     expect(standing(page)).to_contain_text("demo-photos")
     expect(standing(page)).to_contain_text("Was built. Check Google Cloud")
 
@@ -282,10 +283,17 @@ def test_starting_over_keeps_the_list(site, page):
     expect(bar(page)).to_contain_text("2 pieces are still running")
 
 
+def exists(site):
+    """Google Cloud shows both pieces as made just now, until they are deleted."""
+    site.shows = {
+        "demo-photos": {"name": "demo-photos", "creation_time": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S+0000")},
+        "demo-found": {"name": "projects/demo-project/topics/demo-found"},
+    }
+
+
 def test_remove_everything_clears_the_saved_list(site, page):
     page.route("**/api/config", lambda route: route.fulfill(json=LANDED))
-    page.route("**/api/cleanup", lambda route: route.fulfill(
-        json={"results": [{"id": i, "status": "gone"} for i in route.request.post_data_json["ids"]], "standing": []}))
+    exists(site)
     build_two(site, page)
     title(page, "It's in your cloud")
     assert saved(page) != "{}"
@@ -294,6 +302,55 @@ def test_remove_everything_clears_the_saved_list(site, page):
     title(page, "All cleared away")
     expect(bar(page)).to_have_count(0)
     assert saved(page) == "{}"
+    assert [c[1:4] for c in site.changes() if "delete" in c] == [["pubsub", "topics", "delete"], ["storage", "buckets", "delete"]]
+
+
+def test_one_that_stays_says_why_and_the_button_works_again(site, page):
+    exists(site)
+    build_two(site, page)
+    title(page, "It's in your cloud")
+    site.refuses_delete = "demo-photos"
+    button(page, "Remove everything").click()
+    button(page, "Yes, remove them").click()
+    expect(page.locator("#card")).to_contain_text("1 piece is still there. The list says why.")
+    expect(standing(page)).to_contain_text("It still has files I didn't put there")
+    site.refuses_delete = ""
+    button(page, "Remove everything").click()
+    button(page, "Yes, remove them").click()
+    title(page, "All cleared away")
+
+
+def test_a_list_that_changed_in_another_tab_removes_nothing(site, page, context):
+    exists(site)
+    build_two(site, page)
+    title(page, "It's in your cloud")
+    button(page, "Remove everything").click()
+    other = context.new_page()
+    other.goto("/build")
+    button(other, "Next: describe it").click()
+    site.answers = [plan(step("s1", "pubsub.create_topic", topic="demo-more"))]
+    send(other, "one more topic")
+    title(other, "Here's the plan")
+    button(other, "Yes, build it").click()
+    title(other, "It's in your cloud")
+    before = len(site.changes())
+    button(page, "Yes, remove them").click()
+    expect(page.locator("#card")).to_contain_text("The list of pieces changed.")
+    expect(standing(page).locator("li")).to_have_count(3)
+    assert len(site.changes()) == before
+
+
+def test_a_password_that_is_too_short_keeps_the_yes_off(site, page):
+    site.answers = [plan(step("s1", "cloud_sql.create_instance", instance="demo-sql"))]
+    get_plan(page, "a database server")
+    page.locator(".tick input").check()
+    box = page.locator(".secret input")
+    box.fill("short")
+    expect(page.locator(".secret")).to_contain_text("Use at least 8 characters.")
+    expect(page.locator("#card .btn.main")).to_be_disabled()
+    box.fill("long-enough-1")
+    expect(page.locator(".secret")).not_to_contain_text("Use at least 8 characters.")
+    expect(page.locator("#card .btn.main")).to_be_enabled()
 
 
 def test_leaving_with_pieces_running_asks_first(site, page):

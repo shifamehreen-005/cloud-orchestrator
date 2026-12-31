@@ -496,6 +496,10 @@ def execute_plan(
             dry_run=run_ctx.dry_run,
         )
 
+    if not run_ctx.dry_run and (wrong := secret_box.first_problem(parsed.steps, typed)):
+        # Before the first step, so that no paid server is made for a password that will fail.
+        return _failed_summary(plan_hash=plan_hash, error=f"{wrong} Nothing was built.", secrets=secrets)
+
     try:
         discover()
     except Exception as exc:  # noqa: BLE001

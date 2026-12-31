@@ -29,9 +29,9 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field, SecretStr
+from pydantic import BaseModel, Field, SecretStr, StrictBool, field_validator
 
-from orchestrator_core import built, notes, secrecy, secret_box
+from orchestrator_core import built, clean_up, ledger, notes, pieces, secrecy, secret_box
 from orchestrator_core.console import console_url
 from orchestrator_core.events import Event, subscribe
 from orchestrator_core.plain_words import type_name
@@ -63,6 +63,7 @@ DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8080
 EVENT_HISTORY = 500
 PLAN_CHANGED = "The plan changed. Please check it again."
+LIST_CHANGED = "The list of pieces changed. Check it, then press Remove everything again."
 KEY_IN_MESSAGE = "That looks like a key. Keys go on the Connect step."
 KEY_HEADERS = ("x-gemini-key", "x-gcp-token")
 MAX_MESSAGE = 8000
@@ -84,6 +85,21 @@ class ChatIn(BaseModel):
     plan_hash: Optional[str] = Field(default=None, max_length=100)
     # Passwords from the boxes on that plan: step id -> field -> value. Never part of the message.
     secrets: Optional[dict[str, dict[str, Annotated[SecretStr, Field(max_length=MAX_SECRET)]]]] = Field(default=None, max_length=40)
+
+
+class CleanupIn(BaseModel):
+    """The yes to remove. It names each piece and the exact list that was on screen."""
+
+    ids: list[Annotated[str, Field(max_length=100)]] = Field(min_length=1, max_length=500)
+    confirm: StrictBool
+    list_hash: str = Field(max_length=100)
+
+    @field_validator("confirm")
+    @classmethod
+    def _is_yes(cls, value: bool) -> bool:
+        if not value:
+            raise ValueError("not confirmed")
+        return value
 
 
 class ChatBackend(Protocol):
@@ -126,12 +142,6 @@ def _prefix_of(state: Mapping[str, Any]) -> str:
 def _region_of(state: Mapping[str, Any]) -> str:
     plan = _plan_dict(state)
     return str(plan.get("region") or os.environ.get("GOOGLE_CLOUD_LOCATION") or "")
-
-
-def cleanup_command(prefix: str) -> str:
-    if not prefix:
-        return ""
-    return f"python scripts/cleanup.py --prefix {prefix}"
 
 
 def _action_meta(action_name: str) -> dict[str, str]:
@@ -416,19 +426,31 @@ class AdkChatBackend:
 
     async def withdraw(self) -> None:
         """The plan on the session no longer waits for a yes."""
+        from cloud_orchestrator.agents import consent
+
+        await self._note({consent.WAITING: None})
+
+    async def _note(self, change: dict[str, Any]) -> None:
         if self._runner is None or not self._session_id:
             return
         from google.adk.events import Event as AdkEvent
         from google.adk.events import EventActions
 
-        from cloud_orchestrator.agents import consent
-
         sessions = self._runner.session_service
         session = await sessions.get_session(app_name=self._app_name, user_id=USER_ID, session_id=self._session_id)
         if session is not None:
             await sessions.append_event(
-                session, AdkEvent(author="orchestrator", actions=EventActions(state_delta={consent.WAITING: None}))
+                session, AdkEvent(author="orchestrator", actions=EventActions(state_delta=change))
             )
+
+    async def forget(self, results: list[clean_up.Result]) -> None:
+        """What was cleaned up is not "built in this chat" any more."""
+        gone = [
+            {"action": action, "resource": r.piece.name, "status": "deleted"}
+            for r in results
+            if r.status == "gone" and (action := pieces.KINDS[r.piece.action].delete)
+        ]
+        await self._note({"created_resources": built.after((await self.state()).get("created_resources") or [], gone)})
 
     async def state(self) -> dict[str, Any]:
         if self._before_turn is not None:
@@ -452,6 +474,7 @@ class AppState:
         self.lock = asyncio.Lock()
         self.messages: list[dict[str, str]] = []
         self.busy = False  # A turn is running, so no plan can get a yes.
+        self.ledger = ledger.Ledger(ledger.default_path())  # What this session really made.
 
 
 def _diagram(session_state: Mapping[str, Any], history: list[dict[str, Any]], busy: bool) -> dict[str, Any]:
@@ -464,13 +487,15 @@ def build_snapshot(
     hub: EventHub,
     messages: list[dict[str, str]],
     busy: bool = False,
+    book: Optional[ledger.Ledger] = None,
 ) -> dict[str, Any]:
     from cloud_orchestrator.agents.orchestrator.conversation import chat_note
     from cloud_orchestrator.agents.orchestrator.plan_view import no_plan, plan_view
 
     secrets = secrecy.collect(state)
     history = hub.history()
-    prefix = _prefix_of(state)
+    book = book or ledger.Ledger()
+    items = book.pieces
     safe_messages = [
         {"role": item.get("role", ""), "text": str(scrub(item.get("text", ""), secrets))}
         for item in messages
@@ -478,15 +503,14 @@ def build_snapshot(
     snap = {
         "project": _project_of(state),
         "region": _region_of(state),
-        "name_prefix": prefix,
+        "name_prefix": _prefix_of(state),
         "messages": safe_messages,
         "progress": progress_items(history),
         "results": resource_cards(state, history),
-        "cleanup": {
-            "prefix": prefix,
-            "command": cleanup_command(prefix),
-            "script": "scripts/cleanup.sh --prefix " + prefix if prefix else "",
-        },
+        "standing": clean_up.standing(book, str(state.get("reply_language") or "en")),
+        "standing_hash": ledger.list_hash(items),
+        # The saved list is on this computer, so a visitor online has no use for the command.
+        "cleanup": {"command": clean_up.COMMAND if items and book.path else ""},
         "diagram": _diagram(state, history, busy),
         "needs_clarification": bool(state.get("needs_clarification")),
         "guard_status": state.get("guard_status") or "",
@@ -588,7 +612,7 @@ def create_app(
     @app.get("/api/snapshot")
     async def snapshot() -> dict[str, Any]:
         session_state = await chat.state()
-        return build_snapshot(session_state, hub, state.messages, state.busy)
+        return build_snapshot(session_state, hub, state.messages, state.busy, state.ledger)
 
     @app.post("/api/session/reset")
     async def reset_session() -> dict[str, Any]:
@@ -596,8 +620,42 @@ def create_app(
             await chat.reset()
             state.messages.clear()
             hub.clear()
+            state.ledger = ledger.Ledger(ledger.default_path())
         session_state = await chat.state()
-        return build_snapshot(session_state, hub, state.messages)
+        return build_snapshot(session_state, hub, state.messages, book=state.ledger)
+
+    @app.post("/api/cleanup")
+    async def remove_pieces(body: CleanupIn) -> Any:
+        """Removes pieces from this session's list. The yes must name them and the list it was given for."""
+        def refuse(code: str, status: int) -> JSONResponse:
+            return JSONResponse({"error": {"code": code, "message": LIST_CHANGED}}, status_code=status)
+
+        async with state.lock:  # No build can add to the list, and no second clean-up can start.
+            book = state.ledger
+            items = book.pieces
+            if set(body.ids) - {piece.id for piece in items}:
+                return refuse("unknown_piece", 400)
+            if body.list_hash != ledger.list_hash(items):
+                return refuse("list_changed", 409)
+            language = str((await chat.state()).get("reply_language") or "en")
+            state.busy = True
+            try:
+                results = await asyncio.to_thread(clean_up.clean_up, book, body.ids, language)
+            finally:
+                state.busy = False
+            if forget := getattr(chat, "forget", None):
+                await forget(results)
+            return scrub({
+                "results": [
+                    {
+                        "id": r.piece.id, "status": r.status, "outcome": r.outcome, "message": r.message,
+                        "console_url": console_url(r.piece.action, r.piece.name, r.piece.project, r.piece.region),
+                    }
+                    for r in results
+                ],
+                "standing": clean_up.standing(book, language),
+                "standing_hash": ledger.list_hash(book.pieces),
+            })
 
     @app.post("/api/chat")
     async def chat_turn(body: ChatIn, request: Request) -> Any:
@@ -615,18 +673,21 @@ def create_app(
             from_button = body.plan_id is not None or body.plan_hash is not None
             is_yes = consent.reads_as_yes(text, before)
             if (from_button or is_yes) and not consent.is_waiting(before, body.plan_id or "", body.plan_hash or ""):
-                snap = build_snapshot(before, hub, state.messages)
+                snap = build_snapshot(before, hub, state.messages, book=state.ledger)
                 return {**snap, "reply": PLAN_CHANGED, "plan_changed": True}
             logger.info("chat turn chars=%s", len(text))
             typed = None
             if is_yes and secret_box.wanted(consent.waiting_plan(before).steps):
                 sent = {step: {k: v.get_secret_value() for k, v in fields.items()} for step, fields in (body.secrets or {}).items()}
                 typed = secret_box.only_wanted(consent.waiting_plan(before).steps, sent)
+                if wrong := secret_box.first_problem(consent.waiting_plan(before).steps, typed, str(before.get("reply_language") or "en")):
+                    return JSONResponse({"error": {"code": "bad_password", "message": f"{wrong} Nothing was built."}}, status_code=400)
             # The turn wipes `typed`, so the values to hide in its answer are kept here until it is sent.
             hide = tuple(value for fields in (typed or {}).values() for value in fields.values())
             state.busy, failed = True, False
             try:
-                reply = await (chat.send(text) if typed is None else chat.send(text, typed))
+                with ledger.using(state.ledger):
+                    reply = await (chat.send(text) if typed is None else chat.send(text, typed))
             except Exception as exc:
                 logger.info("chat turn failed: %s", type(exc).__name__)
                 failed = True
@@ -644,7 +705,7 @@ def create_app(
             # Read the same way as the agents did: a bare answer can be a password too.
             state.messages.append({"role": "user", "text": str(scrub(secrecy.hide_typed(text, before), secrets))})
             state.messages.append({"role": "assistant", "text": safe_reply})
-            snap = build_snapshot(session_state, hub, state.messages)
+            snap = build_snapshot(session_state, hub, state.messages, book=state.ledger)
             return {**scrub(snap, hide), "reply": safe_reply, "failed": failed}
 
     @app.get("/dag")

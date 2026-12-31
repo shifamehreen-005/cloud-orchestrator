@@ -7,6 +7,8 @@ own model declares secret (SecretStr) can receive it, by step id and field name.
 
 from __future__ import annotations
 
+import sys
+import unicodedata
 from contextlib import contextmanager
 from contextvars import ContextVar
 from getpass import getpass
@@ -16,6 +18,34 @@ from orchestrator_core.registry import secret_fields
 
 Typed = dict[str, dict[str, str]]  # step id -> field -> value
 _typed: ContextVar[Optional[Typed]] = ContextVar("typed_secrets", default=None)
+
+
+# Our own floor for a database that can be reached over a network. Google has no fixed rule: a server
+# can have a password policy, but a new one has none until its owner turns it on.
+# https://cloud.google.com/sql/docs/postgres/built-in-authentication#instance_password_policies
+MIN_LENGTH = {"cloud_sql.create_instance": 8, "cloud_sql.create_user": 8}
+
+
+def problem(action: str, value: str, language: str = "en") -> str:
+    """Why this password would fail, or "". Never repeats it."""
+    shortest = MIN_LENGTH.get(action)
+    if not shortest:
+        return ""
+    if any(unicodedata.category(letter) == "Cc" for letter in value):
+        return "It has a character that can't be used in a password." if language != "es" else "Tiene un carácter que no se puede usar en una contraseña."
+    if len(value) < shortest:
+        return f"Use at least {shortest} characters." if language != "es" else f"Usa al menos {shortest} caracteres."
+    return ""
+
+
+def first_problem(steps: Iterable[Any], sent: Optional[Typed], language: str = "en") -> str:
+    """The first typed password of this plan that would fail, or "". An empty box is not checked here."""
+    for step in steps:
+        for value in ((sent or {}).get(step.id) or {}).values():
+            if wrong := problem(step.action, value, language):
+                start = "A password won't work." if language != "es" else "Una contraseña no va a funcionar."
+                return f"{start} {wrong}"
+    return ""
 
 
 @contextmanager
@@ -68,5 +98,11 @@ def ask_in_terminal(message: str, state: Any, read: Optional[Callable[[str], str
     sent: dict[str, dict[str, str]] = {}
     for step_id, field in wanted(plan.steps):
         label = f"{secret_label(field, language)} ({resource_from_step(by_id[step_id].model_dump())}): "
-        sent.setdefault(step_id, {})[field] = (read or getpass)(label)
+        for _try in range(3):
+            value = (read or getpass)(label)
+            wrong = problem(by_id[step_id].action, value, language)
+            if not value or not wrong:
+                break
+            print(wrong, file=sys.stderr)
+        sent.setdefault(step_id, {})[field] = value
     return only_wanted(plan.steps, sent)

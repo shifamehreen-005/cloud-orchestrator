@@ -10,7 +10,7 @@ from typing import Any, Callable, Optional
 
 from pydantic import BaseModel, Field, SecretStr
 
-from orchestrator_core import runner, validate
+from orchestrator_core import runner, secret_box, validate
 from orchestrator_core.registry import Cost, Maturity, RunContext, action
 from orchestrator_core.results import ActionResult, Status, redact
 from orchestrator_core.services._existing import Check, compare, different, parsed
@@ -144,10 +144,8 @@ def _db_version(value: str) -> str:
 
 def _password(value: SecretStr) -> str:
     secret = _secret_text(value)
-    if not secret or len(secret) < 8:
-        raise ValidationError("password must be at least 8 characters")
-    if "\x00" in secret or "\n" in secret or "\r" in secret:
-        raise ValidationError("password contains a control character")
+    if wrong := secret_box.problem("cloud_sql.create_user", secret):  # The same rule for both.
+        raise ValidationError(f"password: {wrong}")
     return secret
 
 

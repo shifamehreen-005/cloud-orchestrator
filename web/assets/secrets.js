@@ -22,8 +22,15 @@ export function strongPassword(random = (array) => crypto.getRandomValues(array)
   }
 }
 
-/** Every box a plan needs, as [step id, field, label]. */
-export const wanted = (pieces) => pieces.flatMap((p) => (p.secrets || []).map((x) => [p.id, x.field, x.label]));
+/** Every box a plan needs, as [step id, field, label, shortest length]. */
+export const wanted = (pieces) => pieces.flatMap((p) => (p.secrets || []).map((x) => [p.id, x.field, x.label, x.min_length || 0]));
+
+/** What is wrong with a password, or "". The server checks the same before anything is built. */
+export function problem(value, shortest = 0) {
+  if (!value || !shortest) return "";
+  if (/\p{Cc}/u.test(value)) return "It has a character that can't be used in a password.";
+  return [...value].length < shortest ? `Use at least ${shortest} characters.` : "";
+}
 
 export function createBoxes() {
   const values = new Map();
@@ -40,7 +47,7 @@ export function createBoxes() {
       values.clear();
       return had;
     },
-    filled: (pieces) => wanted(pieces).every(([step, field]) => get(step, field).trim() !== ""),
+    filled: (pieces) => wanted(pieces).every(([step, field, , shortest]) => get(step, field).trim() !== "" && !problem(get(step, field), shortest)),
     /** What goes with the yes, or null when this plan needs no password. */
     values(pieces) {
       const all = {};

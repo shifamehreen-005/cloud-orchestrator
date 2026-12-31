@@ -121,7 +121,7 @@ def test_chat_returns_reply_and_redacts_password():
         blob = json.dumps(body)
         assert PASSWORD not in blob
         assert "***" in body["reply"]
-        assert body["cleanup"]["command"] == "python scripts/cleanup.py --prefix dorm"
+        assert body["cleanup"]["command"] == ""  # Nothing was built, so there is nothing to clean up.
         assert body["name_prefix"] == "dorm"
 
 

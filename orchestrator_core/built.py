@@ -49,7 +49,8 @@ def _dry(item: Mapping[str, Any]) -> bool:
 def _kind(action: str) -> tuple[str, str]:
     """storage.create_bucket and storage.delete_bucket are about the same kind of piece."""
     service, _, verb = action.partition(".")
-    return service, "job" if action == "dataflow.launch_flex_template" else verb.rsplit("_", 1)[-1]
+    same = {"dataflow.launch_flex_template": "job", "storage.upload_blob": "file"}
+    return service, same.get(action) or verb.rsplit("_", 1)[-1]
 
 
 def _same_name(a: str, b: str) -> bool:

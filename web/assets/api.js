@@ -61,7 +61,8 @@ export function createApi(keys, fetcher = (...args) => fetch(...args)) {
     reset: () => call("/api/session/reset", { method: "POST" }),
     checkKey: () => call("/api/key/check", { method: "POST", optional: true }),
     checkGcp: () => call("/api/gcp/check", { method: "POST", optional: true }),
-    cleanup: (ids) => call("/api/cleanup", { method: "POST", body: { ids, confirm: true }, optional: true }),
+    /** The yes to remove names the pieces and the list they were on. The server refuses it for any other list. */
+    cleanup: (ids, listHash) => call("/api/cleanup", { method: "POST", body: { ids, confirm: true, list_hash: listHash }, optional: true }),
     /** Sent as the tab closes, so nobody waits for the answer. */
     end() {
       Promise.resolve(fetcher("/api/session/end", { method: "POST", headers: { ...keys.headers() }, keepalive: true })).catch(() => {});

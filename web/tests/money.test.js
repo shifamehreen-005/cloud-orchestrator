@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  BUDGET, DONE_NOTE, MONEY_NOTE, NO_BILLING, doneNote, moneyLines, WALLETS, afterCleanup, barText, cardLine, costText,
+  BUDGET, DONE_NOTE, MONEY_NOTE, NO_BILLING, doneNote, moneyLines, WALLETS, afterCleanup, barText, leftoverText, cardLine, costText,
   WAS_BUILT, isBillingBlock, mayBuild, mergeStanding, needsTick, safeConsoleUrl, safeGoogleUrl, standingFrom, tickText,
 } from "../assets/money.js";
 
@@ -185,4 +185,22 @@ test("each grant has its own tick, and the shared tick leaves it out", () => {
   assert.equal(mayBuild([sam, vm], true, new Set(["s1"])), true);
   assert.equal(mayBuild([sam, { ...sam, id: "s3" }], true, new Set(["s1"])), false);
   assert.equal(tickText([sam, vm]), "I agree. Server can cost money.");
+});
+
+test("what is left is said truly: Google still busy, or by hand", () => {
+  assert.equal(leftoverText([]), "");
+  assert.equal(leftoverText([{ outcome: "asked" }]), "Google is still removing 1 piece. Press Remove everything again in a few minutes to check.");
+  assert.equal(leftoverText([{ outcome: "asked" }, { outcome: "failed" }]), "2 pieces are still there. The list says why.");
+  assert.equal(leftoverText([{ outcome: "left" }]), "1 piece is still there. The list says why.");
+});
+
+test("a piece remembers what became of it", () => {
+  const [left] = afterCleanup([{ id: "1", name: "a" }], { results: [{ id: "1", status: "failed", outcome: "asked", message: "Soon." }], standing: [{ id: "1", name: "a", note: "" }] });
+  assert.equal(left.outcome, "asked");
+  assert.equal(left.note, "Soon.");
+});
+
+test("the server's list still shows what the user must know", () => {
+  const card = { action: "compute.create_vm", resource: "vm", status: "created", note: "Connect with: x" };
+  assert.equal(standingFrom({ standing: [{ id: "1", action: card.action, name: "vm" }], results: [card] })[0].tell, "Connect with: x");
 });

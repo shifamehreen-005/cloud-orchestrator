@@ -7,11 +7,11 @@ import { KEY_WARNING } from "./keyshape.js";
 import { keys } from "./keys.js";
 import {
   BUDGET, MONEY_NOTE, NO_BILLING, WALLETS, WALLET_QUESTION, WALLET_TITLE,
-  afterCleanup, cardLine, costText, doneNote, isBillingBlock, mayBuild, mergeStanding, moneyLines, needsTick, ownApproval, readyPieces, safeConsoleUrl, sameName, tickText,
+  afterCleanup, cardLine, costText, doneNote, isBillingBlock, leftoverText, mayBuild, mergeStanding, moneyLines, needsTick, ownApproval, readyPieces, safeConsoleUrl, sameName, tickText,
 } from "./money.js";
 import { running } from "./running.js";
 import { IDEAS, SAMPLE_COST } from "./sample.js";
-import { createBoxes, strongPassword, wanted } from "./secrets.js";
+import { createBoxes, problem as passwordProblem, strongPassword, wanted } from "./secrets.js";
 import {
   COLORS, STEP_NAMES, blockSpots, buildTitle, cloudTitle, describe, isYes, keepBuilt, landing, planKey, planPieces,
   progressLine, shortName, stepStates, stillWorking, turnOutcome,
@@ -358,13 +358,14 @@ function drawCheck() {
 }
 
 /** One box for one password. `changed` runs after every change. */
-function passwordBox([step, field, label], changed) {
+function passwordBox([step, field, label, shortest], changed) {
   const name = S.pieces.find((p) => p.id === step)?.name;
   const id = `secret-${step}-${field}`;
   const made = h("p", { class: "small", role: "status" });
+  const wrong = h("p", { class: "small", role: "status" }, passwordProblem(passwords.get(step, field), shortest));
   const input = h("input", {
     id, type: "password", autocomplete: "off", autocapitalize: "off", spellcheck: "false", value: passwords.get(step, field),
-    oninput: () => { made.replaceChildren(); passwords.set(step, field, input.value); changed(); },
+    oninput: () => { made.replaceChildren(); passwords.set(step, field, input.value); wrong.textContent = passwordProblem(input.value, shortest); changed(); },
   });
   const look = button("", "Show", () => reveal(input.type === "password"));
   const reveal = (on) => {
@@ -375,6 +376,7 @@ function passwordBox([step, field, label], changed) {
     const value = strongPassword();
     input.value = value;
     passwords.set(step, field, value);
+    wrong.textContent = "";
     reveal(true);
     const copy = button("link", "Copy", async () => {
       copy.textContent = await navigator.clipboard.writeText(input.value).then(() => "Copied", () => "Select it and copy it");
@@ -384,7 +386,7 @@ function passwordBox([step, field, label], changed) {
   };
   return h("div", { class: "box info secret" },
     h("label", { class: "name", for: id }, label, name && h("span", { class: "small soft" }, ` for ${name}`)),
-    h("div", { class: "field" }, input, look),
+    h("div", { class: "field" }, input, look), wrong,
     button("link", "Make a strong one for me", make), made);
 }
 /** Empties the password boxes, on the page too. True when one had something in it. */
@@ -478,7 +480,7 @@ function drawCloud() {
         list.length > 0 && redLine(doneNote(canRemove).strong, sample ? doneNote(canRemove).sample : doneNote(canRemove).text),
         h("div", { class: "row" },
           button("main", list.length ? "Add something else" : "Change something", () => goTo(DESCRIBE)),
-          canRemove && removable.length > 0 && h("button", { type: "button", id: "remove-all", class: "btn red", onclick: () => { S.asking = "remove"; draw(); focusOn(".sure"); } }, "Remove everything"),
+          canRemove && removable.length > 0 && h("button", { type: "button", id: "remove-all", class: "btn red", onclick: () => { S.asking = "remove"; S.agreed = S.snap?.standing_hash || ""; draw(); focusOn(".sure"); } }, "Remove everything"),
           !sample && button("link", "Start over", askStartOver)),
         S.asking === "over" && overBox(),
       ],
@@ -498,12 +500,13 @@ async function remove() {
   }
   work("worker", "Removing your pieces");
   try {
-    const answer = await api.cleanup(ids);
+    const answer = await api.cleanup(ids, S.agreed); // The list that was on screen when the question was asked.
     if (answer) {
       const left = afterCleanup(before, answer);
       running.set(left);
+      S.snap = { ...S.snap, standing: answer.standing, standing_hash: answer.standing_hash };
       S.cleared = before.length;
-      if (left.length) S.notice = `${pieceCount(left.length)} still there. Use the links to remove ${left.length === 1 ? "it" : "them"} in Google Cloud.`;
+      S.notice = leftoverText(left);
     } else {
       S.notice = "Nothing was removed. Use the links to delete each piece in Google Cloud.";
       running.set(before.map((p) => ({ ...p, can_remove: false })));
@@ -511,6 +514,8 @@ async function remove() {
   } catch (error) {
     fail(error);
     if (error.code === "offline") S.error = { text: "We lost touch with the server, so we can't tell what was removed. Check each piece in Google Cloud." };
+    const now = await api.snapshot().catch(() => null);
+    if (now) takeSnapshot(now);
   }
   rest();
   draw(true);

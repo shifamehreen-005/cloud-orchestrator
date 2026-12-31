@@ -7,7 +7,7 @@ from typing import Any
 from cloud_orchestrator.agents import consent
 from cloud_orchestrator.agents.orchestrator.blocked import blocked_words, warning_words
 from cloud_orchestrator.agents.planner_agent import session as sess
-from orchestrator_core import costs, plan_facts
+from orchestrator_core import costs, plan_facts, secret_box
 from orchestrator_core.messages import resource_from_step
 from orchestrator_core.plain_words import purpose, step_note, type_name
 from orchestrator_core.registry import get, secret_fields
@@ -39,6 +39,7 @@ def plan_view(state: Any) -> dict[str, Any]:
         found = get(step.action)
         name = resource_from_step(step.model_dump())
         note = step_note(step.action, language)
+        shortest = secret_box.MIN_LENGTH.get(step.action)
         why = purpose(step.action, language, whys.get(step.id, ""))
         steps.append(
             {
@@ -54,7 +55,8 @@ def plan_view(state: Any) -> dict[str, Any]:
                 "approval": consent.approval_text(step, language),
                 "grant": {"who": people[step.id], "text": plan_facts.grant_text(step, language)} if step.id in people else None,
                 "secrets": [
-                    {"field": field, "label": plan_facts.secret_label(field, language)} for field in secret_fields(step.action)
+                    {"field": field, "label": plan_facts.secret_label(field, language), **({"min_length": shortest} if shortest else {})}
+                    for field in secret_fields(step.action)
                 ],
             }
         )

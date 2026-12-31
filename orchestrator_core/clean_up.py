@@ -17,6 +17,7 @@ from typing import Any, Iterable, Mapping, Optional
 
 from orchestrator_core import pieces, runner
 from orchestrator_core.console import console_url
+from orchestrator_core.events import emit
 from orchestrator_core.ledger import Ledger, Piece, parent_id
 from orchestrator_core.plain_words import type_name
 from orchestrator_core.registry import RunContext, discover, get
@@ -208,6 +209,7 @@ def clean_up(book: Ledger, ids: Iterable[str], language: str = "en") -> list[Res
         if holder or _by_hand(piece, held):
             done[piece.id] = Result(piece, "by_hand", _words("by_hand", language))
             continue
+        emit("info", "worker", _t(language, f"Removing {piece.name}", f"Quitando {piece.name}"))
         done[piece.id] = _remove(piece, language)
         if done[piece.id].status == "gone":
             book.drop([piece.id])

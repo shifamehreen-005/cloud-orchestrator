@@ -118,7 +118,7 @@ def test_config_answers_whatever_happens_to_the_chat(monkeypatch):
         assert page.get("/api/config").json() == {
             "public": False, "needs_key": False, "needs_gcp": False,
             "limits": {"message": 8000},
-            "features": {"cleanup": False, "keys": False, "google": False},
+            "features": {"cleanup": True, "keys": False, "google": False},
         }
 
 
@@ -128,12 +128,12 @@ def test_online_config_asks_for_the_visitors_own_accounts(monkeypatch):
     assert (config["public"], config["needs_key"], config["needs_gcp"]) == (True, True, True)
 
 
-@pytest.mark.parametrize("route, feature", [("/api/cleanup", "cleanup"), ("/api/key/check", "keys"), ("/api/gcp/check", "google")])
+@pytest.mark.parametrize("route, feature", [("/api/key/check", "keys"), ("/api/gcp/check", "google")])
 def test_a_feature_is_on_when_its_route_exists(monkeypatch, route, feature):
     page = client(monkeypatch)
     page.app.post(route)(lambda: {})
     features = page.get("/api/config").json()["features"]
-    assert [name for name, on in features.items() if on] == [feature]
+    assert [name for name, on in features.items() if on] == ["cleanup", feature]
 
 
 # --- plain errors ---

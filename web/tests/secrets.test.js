@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createBoxes, strongPassword } from "../assets/secrets.js";
+import { createBoxes, problem, strongPassword } from "../assets/secrets.js";
 
 const PIECES = [
   { id: "s1", name: "demo-login", secrets: [{ field: "value", label: "Password or secret" }] },
@@ -65,4 +65,17 @@ test("blank is not a password, and a plan without secrets needs none", () => {
   assert.equal(boxes.filled(PIECES), false);
   assert.equal(boxes.filled([PIECES[1]]), true);
   assert.equal(boxes.values([PIECES[1]]), null);
+});
+
+const SQL = [{ id: "s3", secrets: [{ field: "root_password", label: "Main password", min_length: 8 }] }];
+
+test("a password that is too short can't go with the yes", () => {
+  const boxes = createBoxes();
+  const type = (value) => { boxes.set("s3", "root_password", value); return [boxes.filled(SQL), problem(value, 8)]; };
+  assert.deepEqual(type(""), [false, ""]); // Nothing typed yet is not a mistake.
+  assert.deepEqual(type("short-7"), [false, "Use at least 8 characters."]);
+  assert.deepEqual(type("long-en8"), [true, ""]);
+  assert.deepEqual(type("\u{1F600}".repeat(4)), [false, "Use at least 8 characters."]); // Four characters, not eight.
+  assert.deepEqual(type("DummyPass\t123"), [false, "It has a character that can't be used in a password."]);
+  assert.equal(problem(strongPassword(), 8), "");
 });

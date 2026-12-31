@@ -41,10 +41,10 @@ test("a server saying session_gone with 404 is an error, not a missing route", a
   await assert.rejects(api.cleanup(["1"]), { code: "session_gone" });
 });
 
-test("cleanup always sends confirm", async () => {
+test("cleanup sends confirm and the mark of the list on screen", async () => {
   const { api, calls } = setup(reply(200, { results: [] }));
-  await api.cleanup(["1", "2"]);
-  assert.deepEqual(JSON.parse(calls[0].init.body), { ids: ["1", "2"], confirm: true });
+  await api.cleanup(["1", "2"], "abc");
+  assert.deepEqual(JSON.parse(calls[0].init.body), { ids: ["1", "2"], confirm: true, list_hash: "abc" });
 });
 
 test("paused billing uses the owner's words and link", () => {

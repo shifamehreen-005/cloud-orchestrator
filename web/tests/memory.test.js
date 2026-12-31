@@ -83,3 +83,12 @@ test("a ready piece never goes back to waiting", () => {
   assert.deepEqual(keepBuilt(was, was.map(() => ({ state: "ready" }))).map((s) => s.state), Array(5).fill("ready"));
   assert.deepEqual(keepBuilt([{ state: "waiting" }], [{ state: "skipped" }]).map((s) => s.state), ["skipped"]);
 });
+
+test("something you already had is never counted as built here", () => {
+  const ready = { ...photos, can_remove: true, note: "" };
+  const card = { action: photos.action, resource: photos.name, status: "exists_owned" };
+  assert.deepEqual(mergeStanding([ready], { standing: [], results: [card] }), []);
+  // One we remember from before a restart is ours, whatever the server finds now.
+  assert.equal(mergeStanding([{ ...photos, can_remove: false }], { standing: [], results: [card] }).length, 1);
+  assert.equal(mergeStanding([ready], { standing: [], results: [{ ...card, status: "created" }] }).length, 1);
+});

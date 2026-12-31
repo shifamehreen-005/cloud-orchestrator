@@ -130,8 +130,11 @@ function deletedLast(service, name, progress) {
 
 /** Pieces from this session that still exist. */
 export function standingFrom(snap) {
-  if (Array.isArray(snap?.standing)) return snap.standing;
   const results = Array.isArray(snap?.results) ? snap.results : [];
+  const tell = (r) => r?.note || (r?.outcome === "asked" ? "Asked for, not finished yet." : "");
+  if (Array.isArray(snap?.standing)) {
+    return snap.standing.map((p) => ({ ...p, tell: tell(results.find((r) => r.action === p.action && r.resource === p.name)) }));
+  }
   const service = (r) => String(r.action).split(".")[0];
   const deleted = new Set(results.filter(wentAway).map((r) => `${service(r)}:${r.resource}`));
   const took = tookAlong(results);
@@ -147,7 +150,7 @@ export function standingFrom(snap) {
       cost: r.cost,
       console_url: r.console_url,
       can_remove: true,
-      tell: r.note || (r.outcome === "asked" ? "Asked for, not finished yet." : ""),
+      tell: tell(r),
     }));
 }
 
@@ -165,8 +168,11 @@ export function mergeStanding(known, snap) {
   const results = Array.isArray(snap?.results) ? snap.results : [];
   const deleted = results.filter((r) => wentAway(r) && r.resource);
   const took = tookAlong(results);
+  // The server lists only what it made, so a piece that was there before this build is not ours.
+  const before = Array.isArray(snap?.standing) ? results.filter((r) => ["exists_owned", "updated", "ok"].includes(r.status)) : [];
   const kept = known
     .filter((p) => !now.some((x) => same(x, p)))
+    .filter((p) => p.can_remove === false || !before.some((r) => r.action === p.action && r.resource && sameName(r.resource, p.name)))
     .filter((p) => !deleted.some((r) => service(r.action) === service(p.action) && sameName(r.resource, p.name)))
     .filter((p) => !took.has(`${p.action}:${p.name}`))
     .map((p) => ({ ...p, can_remove: false, note: p.note || WAS_BUILT }));
@@ -191,10 +197,18 @@ export function afterCleanup(pieces, answer) {
       const next = { ...p, ...listed.get(String(p.id)) };
       if (!r || r.status === "gone") return { ...next, note: "We couldn't confirm this one is gone." };
       next.note = r.message || (r.status === "by_hand" ? "Remove this one in Google Cloud." : "We couldn't remove this one.");
+      next.outcome = r.outcome || "";
       if (r.console_url) next.console_url = r.console_url;
       if (r.status === "by_hand") next.can_remove = false;
       return next;
     });
+}
+
+/** What to say about the pieces a clean-up did not take away. */
+export function leftoverText(left) {
+  if (!left.length) return "";
+  if (left.every((p) => p.outcome === "asked")) return `Google is still removing ${plural(left.length, "piece")}. Press Remove everything again in a few minutes to check.`;
+  return `${plural(left.length, "piece")} ${left.length === 1 ? "is" : "are"} still there. The list says why.`;
 }
 
 export const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
