@@ -203,6 +203,9 @@ a.btn.main:hover { color: #fff; }
 .lines .ready { background: #d9f3e8; }
 .lines .building { background: #fff0c9; }
 .lines .failed, .lines .unknown { background: #ffe0d3; }
+.secret .btn.link { min-height: 44px; margin-top: 6px; padding: 0; }
+.secret p.small .btn.link { margin: 0 0 0 8px; }
+.card .secret label.name { margin-top: 0; }
 .tick { display: flex; gap: 12px; align-items: center; margin-top: 18px; font-weight: 700; }
 .tick input { width: 24px; height: 24px; margin: 0; accent-color: #a92f12; }
 .card .cardline { margin-top: 14px; font-weight: 600; }

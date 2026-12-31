@@ -411,8 +411,20 @@ _ASKS_FOR_PRODUCT = re.compile(
 _EXAMPLES = re.compile(r"\s*\((?:such as|for example|e\.g\.|like|como|por ejemplo)[^)]*\)", re.I)
 
 
+# "What password should I store?" The plan has a box for it. "Should people log in with a password?" is a real question.
+_PASSWORD_ASKED = re.compile(
+    r"\b(?:what|which|type|give|enter|provide|send|share|tell|need|choose|qué|cuál|dime|dame|escribe|indica|necesito)\b(?:(?!\b(?:called|named?|nombre|llam\w+)\b)[^?.])*"
+    r"\b(?:password|passphrase|secret(?: value)?|pin|credentials?|api key|token|contraseña|clave|secreto)\b(?!\s+(?:be\s+)?(?:called|named?)\b|\s+(?:is )?for\b)",
+    re.I,
+)
+
+
 def asks_region(question: str) -> bool:
     return bool(_REGION_ASKED.search(question))
+
+
+def _asks_password(question: str) -> bool:
+    return bool(_PASSWORD_ASKED.search(question)) and not re.search(r"\b(?:called|named?|nombre|llam\w+)\b", question, re.I)
 
 
 def _said(word: str, conversation: str) -> bool:
@@ -424,7 +436,7 @@ def plain_questions(
 ) -> tuple[list[str], bool]:
     """Questions a beginner can answer, and whether one asked for a product name.
 
-    Region and names have safe defaults, so those questions are dropped.
+    Region and names have safe defaults, and a password has its own box, so those questions are dropped.
     """
     kept: list[str] = []
     asked_product = said_truth = False
@@ -434,6 +446,8 @@ def plain_questions(
             continue
         if asks_region(question):
             asked_product = asked_product or _names_product(question, conversation)
+            continue
+        if _asks_password(question):
             continue
         if _PREFIX_ASKED.search(question) and not _said("prefi", conversation):
             continue
@@ -573,11 +587,19 @@ def keys_go_elsewhere(language: str) -> str:
     )
 
 
-def type_it_again(language: str) -> str:
+def not_in_the_chat(language: str) -> str:
     return _t(
         language,
-        "I no longer have the password or secret you typed. Please type it again.",
-        "Ya no tengo la contraseña o el secreto que escribiste. Escríbelo de nuevo, por favor.",
+        "Don't type passwords in the chat. You'll get a box for it on the plan.",
+        "No escribas contraseñas en el chat. Tendrás una casilla para eso en el plan.",
+    )
+
+
+def no_password_here(name: str, language: str) -> str:
+    return _t(
+        language,
+        f"I can't put a password or key in the settings of `{name}`. Ask for it without one, and add it yourself in Google Cloud.",
+        f"No puedo poner una contraseña o clave en los ajustes de `{name}`. Pídelo sin ella y agrégala tú en Google Cloud.",
     )
 
 

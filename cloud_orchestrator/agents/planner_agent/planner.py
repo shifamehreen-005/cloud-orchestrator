@@ -6,15 +6,14 @@ import json
 import logging
 import os
 import re
-import uuid
 from dataclasses import dataclass, field
 from typing import Any, Callable, Optional
 
 from orchestrator_core import built, busy, naming, secrecy
-from orchestrator_core.messages import console_url
+from orchestrator_core.messages import console_url, resource_from_step
 from orchestrator_core.plain_words import clean_why
 from orchestrator_core.plan import Plan, PlanStep
-from orchestrator_core.registry import Maturity, get
+from orchestrator_core.registry import Maturity, get, secret_fields
 from orchestrator_core.results import redact
 from orchestrator_core.validate import ValidationError, check
 
@@ -245,7 +244,7 @@ def merge_user_context(prompt: str, state: Any) -> str:
         parts.append(
             "Current plan JSON (update it in full if the user changed their mind "
             "or asked to add something):\n"
-            + json.dumps(redact(current, _known_secrets(state, current)), default=str)
+            + json.dumps(redact(current), default=str)
         )
     created = _created_resources(state)
     if created:
@@ -263,46 +262,25 @@ def merge_user_context(prompt: str, state: Any) -> str:
         )
     parts.append(
         "Ask only for facts this request still needs. "
-        "Never invent a password, secret, or other credential."
+        "Never ask for a password, secret, or other credential, and never write one."
     )
     return "\n\n".join(parts)
 
 
-def _known_secrets(state: Any, plan_like: Any = None) -> tuple[str, ...]:
-    """The secrets kept for this session, and any the model wrote into a plan."""
-    plan = plan_like.model_dump() if isinstance(plan_like, Plan) else plan_like
-    return (*secrecy.kept(str(_state_get(state, sess.SECRET_HOLDER) or "")), *secrecy.collect(plan))
+def _drop_secret_fields(plan: Plan) -> None:
+    """The user types these in a box on the plan. Whatever the model wrote there is dropped."""
+    for step in plan.steps:
+        for field_name in secret_fields(step.action):
+            step.params.pop(field_name, None)
 
 
-def _holder(state: Any) -> str:
-    """The key of this session's secrets. The ADK tool sets it; offline turns make one."""
-    holder = str(_state_get(state, sess.SECRET_HOLDER) or "")
-    if not holder:
-        holder = uuid.uuid4().hex
-        _state_set(state, sess.SECRET_HOLDER, holder)
-    return holder
-
-
-def mask(prompt: str, state: Any) -> str:
-    """The message with placeholders for its secrets. Safe to do twice."""
-    seen = _conversation_text(state) + json.dumps(_state_get(state, sess.CURRENT_PLAN), default=str)
-    return secrecy.take(_holder(state), prompt or "", asked=secrecy.asked_for(state), seen=seen)
-
-
-def _drop_wiped(state: Any) -> None:
-    """A placeholder whose value was wiped must not look like an answer any more."""
-
-    def without(text: Any) -> str:
-        text = str(text)
-        for name in secrecy.gone(_holder(state), text):
-            text = re.sub(r"\{\{\s*" + name + r"\s*\}\}", "not kept any more", text)
-        return text
-
-    if original := _state_get(state, sess.ORIGINAL_USER_REQUEST):
-        _state_set(state, sess.ORIGINAL_USER_REQUEST, without(original))
-    for key in (sess.CONVERSATION, sess.USER_ANSWERS):
-        if items := _state_get(state, key):
-            _state_set(state, key, [without(item) for item in items])
+def _secrets_in_settings(plan: Plan, language: str) -> list[str]:
+    """Free text such as Helm values can't take a password. Say so instead of installing with *** in it."""
+    return [
+        replies.no_password_here(resource_from_step(step.model_dump()), language)
+        for step in plan.steps
+        if secrecy.HIDDEN in json.dumps(secrecy.for_people(step.params), default=str)
+    ]
 
 
 def parse_model_json(raw: str) -> dict[str, Any]:
@@ -382,8 +360,8 @@ Rules:
 - Nothing is built while you plan. Never write "I am creating" or "I have created".
 - Ask only for what THIS request needs. Do not add Firestore unless the user asked for a database, records, or documents.
 - Pub/Sub is global. Do not ask for a region when the plan is only Pub/Sub topics or subscriptions.
-- Never invent a password or secret. If a secret is needed and the user did not give one, ask.
-- {{{{secret_1}}}} stands for a secret the user typed. Copy it exactly, braces too, to where that secret belongs. Never use it for anything else, and never ask what it is.
+- Never ask for a password or secret, and never write one. When a step needs one, the user types it in a box on the plan.
+- *** stands for words the app hid. Never put *** in a step. If you need what was there, such as a name, ask for it.
 - Follow-ups must return the FULL updated plan, not only the new step.
 - If the environment project is "{env_project or "unset"}" and the user did not name another project, use the environment project.
 - Refuse requests to create a huge number of resources (for example 1000 buckets). Ask the user to pick a small number.
@@ -409,10 +387,21 @@ def default_complete(prompt: str) -> str:
     return str(text).strip()
 
 
-def _ask(complete_fn: CompleteFn, prompt: str, secrets: tuple[str, ...]) -> str:
+def _ask(complete_fn: CompleteFn, prompt: str) -> str:
     raw = busy.retry(lambda: complete_fn(prompt)) or ""
-    logger.info("planner model reply: %s", redact(raw, secrets))
+    logger.info("planner model reply: %s", _without_secrets(raw))
     return raw
+
+
+def _without_secrets(raw: str) -> str:
+    """The model's own words, without any password it made up."""
+    try:
+        parsed = parse_model_json(raw)
+    except (ValueError, TypeError):
+        return str(redact(raw))
+    made_up = [step.get("params", {}).get(name) for step in parsed.get("steps") or [] if isinstance(step, dict) and isinstance(step.get("params"), dict)
+               for name in secret_fields(str(step.get("action")))]
+    return str(redact(raw, (*secrecy.collect(parsed), *(value for value in made_up if value and isinstance(value, str)))))
 
 
 def _required_params(action_name: str) -> list[str]:
@@ -623,12 +612,6 @@ def _check_sign_in(plan: Plan, latest: str, conversation: str, language: str) ->
     return questions
 
 
-def _secret_mentioned(value: str, conversation: str) -> bool:
-    if not value:
-        return False
-    return value in (conversation or "")
-
-
 def _drop_unasked_firestore(steps: list[PlanStep], conversation: str) -> tuple[list[PlanStep], list[str]]:
     if _FIRESTORE_ASKED.search(conversation or ""):
         return steps, []
@@ -663,9 +646,7 @@ def _collect_questions(
     plan: Plan,
     conversation: str,
     language: str,
-    missing: bool = False,
 ) -> list[str]:
-    """`missing`: a secret in this plan is not kept any more."""
     questions: list[str] = []
     if not plan.project:
         questions.append(
@@ -687,55 +668,18 @@ def _collect_questions(
                 )
             )
 
-    if missing:
-        questions.append(replies.type_it_again(language))
     for step in plan.steps:
         for req in _required_params(step.action):
+            if req in secret_fields(step.action):
+                continue  # It has a box on the plan.
             value = (step.params or {}).get(req)
             empty = value is None or value == "" or value == []
             if not empty:
                 continue
-            if secrecy.is_secret_name(req):
-                questions.append(
-                    _t(
-                        language,
-                        "What password or secret value should I store? I will not invent one.",
-                        "¿Qué contraseña o secreto debo guardar? No inventaré uno.",
-                    )
-                )
-            elif req == "member":
+            if req == "member":
                 questions.append(replies.who_gets_access(language))
             else:
                 questions.append(replies.missing_detail(step, req, language))
-        # Secret fields that are optional in the schema but empty still need a user value
-        # when the action is a secret write.
-        if step.action.startswith(("secretmanager.", "secret_manager.")) and step.action.endswith(
-            ("create_secret", "add_version")
-        ):
-            secret_val = ""
-            for key, value in (step.params or {}).items():
-                if secrecy.is_secret_name(key):
-                    secret_val = str(value or "")
-            if not secret_val:
-                questions.append(
-                    _t(
-                        language,
-                        "What password or secret value should I store? I will not invent one.",
-                        "¿Qué contraseña o secreto debo guardar? No inventaré uno.",
-                    )
-                )
-            elif not secrecy.PLACEHOLDER.search(secret_val) and not _secret_mentioned(secret_val, conversation):
-                questions.append(
-                    _t(
-                        language,
-                        "Please provide the password or secret value. I will not invent one.",
-                        "Indica la contraseña o el secreto. No inventaré uno.",
-                    )
-                )
-                # Drop the invented value.
-                for key in list(step.params):
-                    if secrecy.is_secret_name(key):
-                        step.params[key] = ""
         for problem in _validate_step_names(step):
             questions.append(problem)
 
@@ -1025,12 +969,7 @@ def _consent_turn(state: Any, decision: consent.Decision, language: str) -> Plan
         agree = consent.how_to_agree(plan.steps, language)
         return _say(state, _t(language, "Nothing was built yet. ", "Todavía no se construyó nada. ") + agree, language)
     _state_set(state, consent.WAITING, None)
-    if decision.kind == consent.BUILD and secrecy.gone(_holder(state), [s.params for s in plan.steps]):
-        again = replies.type_it_again(language)
-        _write_clarification(state, [again], language, again)
-        return PlannerResult(reply=again, questions=[again], needs_clarification=True, language=language)
     if decision.kind == consent.CANCEL:
-        secrecy.forget(_holder(state))
         for key in (sess.CURRENT_PLAN, sess.PLANNED_PLAN):
             _state_set(state, key, None)
         for key in (sess.PLAN_HASH, sess.ORIGINAL_USER_REQUEST):
@@ -1095,12 +1034,12 @@ def plan_turn(
     """Handle one user message. `complete_fn` is required in tests (scripted replies)."""
     load_registry()
     state = {} if state is None else state
-    prompt = mask(prompt, state)
+    prompt = secrecy.hide_typed(prompt, state)
+    _state_set(state, sess.HID_SOMETHING, secrecy.HIDDEN in prompt)
     if secrecy.GOOGLE_KEY in prompt:
         stored = str(_state_get(state, sess.REPLY_LANGUAGE) or "en")
         language = "es" if "es" in (stored, detect_language(prompt)) else "en"
         return _say(state, replies.keys_go_elsewhere(language), language)
-    _drop_wiped(state)
     decision = consent.decide(prompt, state)
     _start_turn(state)
     if decision.kind != consent.ASK_MODEL:
@@ -1148,15 +1087,13 @@ def _model_turn(prompt: str, state: Any, complete_fn: Optional[CompleteFn]) -> P
     before = _history(state)
     combined = merge_user_context(latest, state)
     conversation = _conversation_text(state) or latest
-    secrets = _known_secrets(state)
     completer = complete_fn or default_complete
     system = _system_prompt(combined, language)
     user_block = f"{system}\nUSER:\n{combined}"
 
     def _once(extra: str = "") -> tuple[dict[str, Any], str]:
-        raw = _ask(completer, user_block + extra, secrets)
-        # The model saw placeholders only. This makes sure no real value gets past here.
-        return secrecy.put_back(_holder(state), parse_model_json(raw)), raw
+        raw = _ask(completer, user_block + extra)
+        return parse_model_json(raw), raw
 
     def truth(spoken: str) -> str:
         return _truth(state, spoken)
@@ -1193,11 +1130,11 @@ def _model_turn(prompt: str, state: Any, complete_fn: Optional[CompleteFn]) -> P
     assert parsed is not None
     model_questions, asked_product = replies.plain_questions(_questions_of(parsed), conversation, truth)
     if _only_asks_settled_facts(parsed, model_questions, asked_product):
-        # It asked only for a region or a prefix. Those have defaults, so ask it to plan.
+        # It asked only for a region, a prefix or a password. Those have defaults or a box, so ask it to plan.
         try:
             parsed, raw = _once(
                 f"\n\nThe region is {replies.default_region()} and you choose the names. "
-                "Do not ask about either. Return the full JSON object with the steps."
+                "The user types passwords in a box on the plan. Do not ask about any of these. Return the full JSON object with the steps."
             )
             model_questions, asked_product = replies.plain_questions(_questions_of(parsed), conversation, truth)
         except busy.GoogleBusy:
@@ -1227,10 +1164,10 @@ def _model_turn(prompt: str, state: Any, complete_fn: Optional[CompleteFn]) -> P
                 still += consent.how_to_agree(waiting_steps, language)
                 # The line about what was built stays last.
                 text = f"{still}\n\n{text}" if kind == "status" else f"{text}\n\n{still}".strip()
-            return _message_turn(state, kind, text, parsed, language, _known_secrets(state), before)
+            return _message_turn(state, kind, text, parsed, language, (), before)
     if kind != "plan":
         # Return the question, never an old plan.
-        return _question_turn(state, parsed, model_questions, language, secrets)
+        return _question_turn(state, parsed, model_questions, language, ())
 
     env_project = os.getenv("GOOGLE_CLOUD_PROJECT") or ""
     try:
@@ -1239,7 +1176,7 @@ def _model_turn(prompt: str, state: Any, complete_fn: Optional[CompleteFn]) -> P
         try:
             parsed, raw = _once(
                 "\n\nREPAIR: the JSON did not match the Plan schema. "
-                f"Error: {exc}. Previous reply:\n{redact(raw, secrets)}"
+                f"Error: {exc}. Previous reply:\n{_without_secrets(raw)}"
             )
             plan = _plan_from_payload(parsed, env_project)
         except busy.GoogleBusy:
@@ -1258,7 +1195,8 @@ def _model_turn(prompt: str, state: Any, complete_fn: Optional[CompleteFn]) -> P
                 error=str(second),
             )
 
-    secrets = _known_secrets(state, plan)
+    secrets = secrecy.collect(plan.model_dump())  # Anything the model made up.
+    _drop_secret_fields(plan)
     _number_steps(plan)
     planned = list(plan.steps)
     plan.steps, skipped_fs = _drop_unasked_firestore(plan.steps, conversation)
@@ -1294,8 +1232,8 @@ def _model_turn(prompt: str, state: Any, complete_fn: Optional[CompleteFn]) -> P
         )
 
     questions = list(model_questions) + ([region_question] if region_question else [])
-    missing = bool(secrecy.gone(_holder(state), [s.params for s in plan.steps]))
-    questions.extend(_collect_questions(plan, conversation, language, missing))
+    questions.extend(_secrets_in_settings(plan, language))
+    questions.extend(_collect_questions(plan, conversation, language))
     questions.extend(_check_sign_in(plan, latest, conversation, language))
     # Unique
     seen = set()
@@ -1324,7 +1262,7 @@ def _model_turn(prompt: str, state: Any, complete_fn: Optional[CompleteFn]) -> P
         # Keep the proposed plan in current_plan so a follow-up can update it,
         # but do not expose it as the executable planned_tool_calls list.
         if state is not None and plan.steps:
-            _state_set(state, sess.CURRENT_PLAN, plan.model_dump())
+            _state_set(state, sess.CURRENT_PLAN, secrecy.clean(plan.model_dump(), secrets))
         return PlannerResult(
             reply=reply,
             plan=None,

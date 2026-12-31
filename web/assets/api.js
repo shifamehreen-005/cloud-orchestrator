@@ -49,10 +49,13 @@ export function createApi(keys, fetcher = (...args) => fetch(...args)) {
   return {
     config: () => call("/api/config", { optional: true }),
     snapshot: () => call("/api/snapshot", { optional: true }),
-    /** `plan` is the plan on screen, and only a yes sends it. The server refuses a yes for any other plan. */
-    async chat(message, plan) {
+    /**
+     * `plan` is the plan on screen, and only a yes sends it. The server refuses a yes for any other plan.
+     * `secrets` are the passwords for that plan, by step and field. They are never part of the message.
+     */
+    async chat(message, plan, secrets) {
       if (keys.isIn(message)) throw apiError("key_in_message", KEY_WARNING);
-      const which = plan ? { plan_id: plan.plan_id, plan_hash: plan.plan_hash } : {};
+      const which = plan ? { plan_id: plan.plan_id, plan_hash: plan.plan_hash, ...(secrets ? { secrets } : {}) } : {};
       return call("/api/chat", { method: "POST", body: { message, ...which } });
     },
     reset: () => call("/api/session/reset", { method: "POST" }),

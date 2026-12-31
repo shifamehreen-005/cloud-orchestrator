@@ -10,7 +10,7 @@ from cloud_orchestrator.agents.planner_agent import session as sess
 from orchestrator_core import costs, plan_facts
 from orchestrator_core.messages import resource_from_step
 from orchestrator_core.plain_words import purpose, step_note, type_name
-from orchestrator_core.registry import get
+from orchestrator_core.registry import get, secret_fields
 
 
 def waiting_reasons(state: Any) -> list[str]:
@@ -51,6 +51,9 @@ def plan_view(state: Any) -> dict[str, Any]:
                 "removes": costs.removes(step.action),
                 "facts": plan_facts.facts(step.action, step.params, language, name),
                 "approval": consent.approval_text(step, language),
+                "secrets": [
+                    {"field": field, "label": plan_facts.secret_label(field, language)} for field in secret_fields(step.action)
+                ],
             }
         )
     blocked = None

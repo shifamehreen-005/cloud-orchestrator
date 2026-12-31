@@ -11,7 +11,7 @@ from types import SimpleNamespace
 from typing import Any, Callable, Optional
 
 from orchestrator_core import notes as result_notes
-from orchestrator_core import secrecy
+from orchestrator_core import secrecy, secret_box
 from orchestrator_core.events import emit
 from orchestrator_core.messages import (
     check_it_card,
@@ -29,8 +29,9 @@ from orchestrator_core.results import redact
 
 from cloud_orchestrator.agents import consent
 from cloud_orchestrator.agents.orchestrator.blocked import blocked_words, warning_words
+from cloud_orchestrator.agents.planner_agent import replies
 from cloud_orchestrator.agents.planner_agent import session as sess
-from cloud_orchestrator.agents.planner_agent.planner import detect_language, mask, plan_turn
+from cloud_orchestrator.agents.planner_agent.planner import detect_language, plan_turn
 
 CompleteFn = Callable[[str], str]
 
@@ -59,9 +60,9 @@ def _language(state: Any, user_text: str = "") -> str:
 
 
 def _secrets_from_state(state: Any) -> tuple[str, ...]:
-    """Secrets to hide in the reply: the kept ones, and any the model wrote into the plan."""
+    """Secrets to hide in the reply: the ones typed in a box this turn, and any the model wrote into the plan."""
     plan = _get(state, sess.CURRENT_PLAN) or _get(state, sess.PLANNED_PLAN) or {}
-    return (*secrecy.kept(str(_get(state, sess.SECRET_HOLDER) or "")), *secrecy.collect(plan))
+    return (*secret_box.known(), *secrecy.collect(plan))
 
 
 def _user_text(state: Any, latest: str = "") -> str:
@@ -104,8 +105,17 @@ def _really_ran(summary: Any) -> bool:
     return isinstance(summary, dict) and summary.get("executed") is True and not summary.get("dry_run")
 
 
+def chat_note(state: Any) -> str:
+    """One fixed line when something in the last message was hidden, else ""."""
+    return replies.not_in_the_chat(_language(state)) if _get(state, sess.HID_SOMETHING) else ""
+
+
 def reply_from_state(state: Any, latest: str = "") -> str:
     """Build the one user-visible Markdown reply from session state."""
+    return "\n\n".join(part for part in (chat_note(state), _reply(state, latest)) if part)
+
+
+def _reply(state: Any, latest: str) -> str:
     language = _language(state, latest)
     secrets = _secrets_from_state(state)
     user_text = _user_text(state, latest)
@@ -271,11 +281,15 @@ def run_turn(
     complete_fn: Optional[CompleteFn] = None,
     *,
     run_helpers: bool = True,
+    secrets: Optional[secret_box.Typed] = None,
 ) -> str:
     """Plan one turn offline, optionally check and build, then speak once."""
-    if state is None:
-        state = {}
-    user_text = mask(user_text, state)
+    with secret_box.holding(secrets):
+        return _run_turn(user_text, {} if state is None else state, complete_fn, run_helpers)
+
+
+def _run_turn(user_text: str, state: dict[str, Any], complete_fn: Optional[CompleteFn], run_helpers: bool) -> str:
+    user_text = secrecy.hide_typed(user_text, state)
     language = detect_language(
         " ".join([user_text, str(state.get(sess.ORIGINAL_USER_REQUEST) or "")])
     )

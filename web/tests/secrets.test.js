@@ -1,0 +1,68 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createBoxes, strongPassword } from "../assets/secrets.js";
+
+const PIECES = [
+  { id: "s1", name: "demo-login", secrets: [{ field: "value", label: "Password or secret" }] },
+  { id: "s2", name: "demo-photos", secrets: [] },
+  { id: "s3", name: "demo-sql", secrets: [{ field: "root_password", label: "Main password" }] },
+];
+
+test("a made-up password is long, mixed and different every time", () => {
+  const made = new Set();
+  for (let i = 0; i < 300; i += 1) {
+    const value = strongPassword();
+    assert.match(value, /^[A-Za-z][A-Za-z0-9_-]{23}$/);
+    for (const kind of [/[a-z]/, /[A-Z]/, /[0-9]/, /[_-]/]) assert.match(value, kind);
+    made.add(value);
+  }
+  assert.equal(made.size, 300);
+});
+
+test("it comes from the browser's own secure numbers, and never from Math.random", () => {
+  const real = Math.random;
+  let asked = 0;
+  Math.random = () => assert.fail("Math.random is not for passwords");
+  try {
+    strongPassword((array) => { asked += 1; return crypto.getRandomValues(array); });
+  } finally {
+    Math.random = real;
+  }
+  assert.ok(asked > 0);
+});
+
+test("every letter is as likely as the next", () => {
+  const seen = new Map();
+  for (let i = 0; i < 2000; i += 1) for (const letter of strongPassword().slice(1)) seen.set(letter, (seen.get(letter) || 0) + 1);
+  const letters = [...seen].filter(([c]) => /[a-z]/i.test(c)).map(([, n]) => n);
+  assert.ok(Math.max(...letters) < 1.4 * Math.min(...letters));
+});
+
+test("values are named by step and field, and only for this plan", () => {
+  const boxes = createBoxes();
+  boxes.set("s1", "value", "DummyPass-123");
+  assert.equal(boxes.filled(PIECES), false);
+  boxes.set("s3", "root_password", "DummyPass-456");
+  boxes.set("s9", "value", "left over");
+  assert.equal(boxes.filled(PIECES), true);
+  assert.deepEqual(boxes.values(PIECES), { s1: { value: "DummyPass-123" }, s3: { root_password: "DummyPass-456" } });
+});
+
+test("clearing forgets everything and says if there was something", () => {
+  const boxes = createBoxes();
+  assert.equal(boxes.clear(), false);
+  boxes.set("s1", "value", "DummyPass-123");
+  assert.equal(boxes.clear(), true);
+  assert.equal(boxes.get("s1", "value"), "");
+  assert.equal(boxes.filled(PIECES), false);
+  assert.doesNotMatch(JSON.stringify(boxes), /Dummy/);
+});
+
+test("blank is not a password, and a plan without secrets needs none", () => {
+  const boxes = createBoxes();
+  boxes.set("s1", "value", "   ");
+  boxes.set("s3", "root_password", "x");
+  assert.equal(boxes.filled(PIECES), false);
+  assert.equal(boxes.filled([PIECES[1]]), true);
+  assert.equal(boxes.values([PIECES[1]]), null);
+});

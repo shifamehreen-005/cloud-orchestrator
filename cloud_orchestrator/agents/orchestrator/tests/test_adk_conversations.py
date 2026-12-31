@@ -139,12 +139,13 @@ class AdkSession:
         )
         self.session_id = session.id
 
-    async def send(self, text: str) -> str:
+    async def send(self, text: str, secrets=None) -> str:
         return await run_chat_turn(
             self.runner,
             user_id="tester",
             session_id=self.session_id,
             text=text,
+            secrets=secrets,
         )
 
     async def state(self) -> dict[str, Any]:
@@ -181,6 +182,7 @@ def test_dorm_flow_questions_then_yes_creates_eight(monkeypatch):
                     "Which region should I use?",
                     "What name prefix should I use?",
                     "What password should I store?",
+                    "Who will use it?",
                 ],
                 reply="I need the region, prefix, and password.",
             ),
@@ -195,7 +197,7 @@ def test_dorm_flow_questions_then_yes_creates_eight(monkeypatch):
         shown = await chat.send(DORM_ANSWERS)
         assert "Step s6 needs its own approval" in shown
         assert "### Plan" in shown and not (await chat.state()).get(sess.WORKER_RESULTS)
-        second = await chat.send("yes, I approve s6")
+        second = await chat.send("yes, I approve s6", {"s7": {"value": PASSWORD}})
         return first, second, await chat.state()
 
     with fake_runner(strict=False) as cloud:
@@ -205,7 +207,7 @@ def test_dorm_flow_questions_then_yes_creates_eight(monkeypatch):
     _assert_user_voice(second)
     assert "region" not in first.lower()
     assert "prefix" not in first.lower()
-    assert "password" in first.lower()
+    assert "Who will use it?" in first and "password" not in first.lower()
     assert "### Results" in second
     assert f"{PREFIX}-photos" in second
     assert state.get(sess.WORKER_SUMMARY, {}).get("success") is True
@@ -274,10 +276,10 @@ def test_answers_spread_over_four_messages(monkeypatch):
     _prepare(
         monkeypatch,
         [
-            _plan(region="", name_prefix="", questions=["Which region should I use?", "What name prefix should I use?", "What password should I store?"]),
-            _plan(region="", name_prefix="", questions=["Which region should I use?", "What name prefix should I use?", "What password should I store?"]),
-            _plan(region="", name_prefix="", questions=["What name prefix should I use?", "What password should I store?"]),
-            _plan(region="", name_prefix="", questions=["What password should I store?"]),
+            _plan(region="", name_prefix="", questions=["Which region should I use?", "What name prefix should I use?", "What password should I store?", "Who will use it?"]),
+            _plan(region="", name_prefix="", questions=["Which region should I use?", "What name prefix should I use?", "What password should I store?", "Who will use it?"]),
+            _plan(region="", name_prefix="", questions=["What name prefix should I use?", "What password should I store?", "Who will use it?"]),
+            _plan(region="", name_prefix="", questions=["What password should I store?", "How many items?"]),
             _plan(steps=DORM_STEPS, reply="Plan ready."),
         ],
     )

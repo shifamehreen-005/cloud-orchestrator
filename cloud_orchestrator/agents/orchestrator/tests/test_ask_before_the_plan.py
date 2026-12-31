@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from orchestrator_core import plan_facts, secrecy
+from orchestrator_core import plan_facts
 
 from cloud_orchestrator.agents.orchestrator.plan_view import plan_view
 from cloud_orchestrator.agents.orchestrator.tests.test_consent import VM, Chat, _env, plan, step  # noqa: F401
@@ -12,18 +12,12 @@ from cloud_orchestrator.agents.planner_agent import session as sess
 
 ASK = "Where will the database user `demo-app` sign in from?"
 ASK_ES = "¿Desde dónde entrará el usuario `demo-app`?"
-SERVER = step("cloud_sql.create_instance", instance="demo-sql", root_password="{{secret_1}}", database_version="MYSQL_8_0")
+SERVER = step("cloud_sql.create_instance", instance="demo-sql", database_version="MYSQL_8_0")
 SAID = "a mysql database with a user. the password is DummyPass-123"
 
 
-@pytest.fixture(autouse=True)
-def _wipe():
-    yield
-    secrecy.forget_everything()
-
-
 def user(**params):
-    return step("cloud_sql.create_user", "s2", instance="demo-sql", username="demo-app", password="{{secret_1}}", **params)
+    return step("cloud_sql.create_user", "s2", instance="demo-sql", username="demo-app", **params)
 
 
 def host_in(chat: Chat):

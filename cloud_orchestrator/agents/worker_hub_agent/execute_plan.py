@@ -19,7 +19,7 @@ import time
 from collections import Counter, defaultdict, deque
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
-from typing import Any, Callable, Mapping, Optional
+from typing import Any, Mapping, Optional
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 if str(_REPO_ROOT) not in sys.path:
@@ -27,11 +27,11 @@ if str(_REPO_ROOT) not in sys.path:
 
 from pydantic import ValidationError
 
-from orchestrator_core import built, naming, plan_facts, runner, secrecy, validate
+from orchestrator_core import built, naming, plan_facts, runner, secrecy, secret_box, validate
 from orchestrator_core.events import emit
 from orchestrator_core.messages import already_gone, resource_from_step
 from orchestrator_core.plan import Plan, PlanStep
-from orchestrator_core.registry import Action, RunContext, discover, get
+from orchestrator_core.registry import Action, RunContext, discover, get, secret_fields
 from orchestrator_core.results import ActionResult, Status, redact
 
 logger = logging.getLogger("worker_hub.execute_plan")
@@ -384,34 +384,18 @@ def missing_apis(apis: list[str], project: str) -> list[str]:
     return [api for api in apis if api not in enabled]
 
 
-def _parse_params(action: Action, step: PlanStep):
-    return action.params.model_validate(step.params)
+NOT_TYPED = "The password box was empty, so this was not run."
+NO_BOX = "Open the local page to type the password. This was not run."
 
 
-def _with_secrets(
-    action: Action, step: PlanStep, reveal: Optional[Callable[[dict[str, Any]], dict[str, Any]]]
-) -> tuple[Any, tuple[str, ...], Optional[ActionResult]]:
-    """The step's parameters with the real secrets, those secrets, and a failure if it cannot run."""
-
-    def failed(message: str) -> ActionResult:
-        return ActionResult(step.action, Status.FAILED, message=message)
-
-    try:
-        if reveal is None:
-            raise secrecy.Gone("A password or secret is no longer kept. Type it again.")
-        names = dict.fromkeys(secrecy.placeholders(step.params))
-        hidden = tuple(str(reveal({"secret": "{{" + name + "}}"})["secret"]) for name in names)
-        real = reveal(step.params)
-        params = action.params.model_validate(real)
-    except secrecy.Gone as exc:
-        return None, (), failed(str(exc))
-    except ValidationError as exc:
-        fields = ", ".join(str(error["loc"][0]) for error in exc.errors() if error["loc"])
-        return None, hidden, failed(f"The password or secret does not fit this step ({fields}).")
-    if plan_facts.risks(step.action, real) != plan_facts.risks(step.action, step.params):
-        # The user agreed to a plan that did not show this.
-        return None, hidden, failed("A hidden value changes what this step does. It was not run.")
-    return params, hidden, None
+def _parse_params(action: Action, step: PlanStep, typed: Optional[secret_box.Typed]) -> tuple[Any, str]:
+    """The step's parameters, and why it can't run, or "". A secret comes from its box and nowhere else."""
+    fields = secret_fields(action.name)
+    values = (typed or {}).get(step.id) or {}
+    if any(not values.get(field) for field in fields):
+        return None, NO_BOX if typed is None else NOT_TYPED
+    params = {key: value for key, value in step.params.items() if key not in fields}
+    return action.params.model_validate({**params, **{field: values[field] for field in fields}}), ""
 
 
 def _tell_start(step: PlanStep, secrets: tuple[str, ...]) -> None:
@@ -481,11 +465,11 @@ def execute_plan(
     *,
     approved: Optional[list[str]] = None,
     dry_run: Optional[bool] = None,
-    reveal: Optional[Callable[[dict[str, Any]], dict[str, Any]]] = None,
+    typed: Optional[secret_box.Typed] = None,
 ) -> dict[str, Any]:
     """Parse, validate, and optionally execute a Plan.
 
-    `reveal` puts the real secrets in place of {{secret_1}}, just before a step runs.
+    `typed` holds the passwords from the boxes on the plan. None means this chat has no box.
     Returns a redacted summary dict. Never raises to the caller.
     """
     secrets: tuple[str, ...] = ()
@@ -494,7 +478,7 @@ def execute_plan(
     except (ValidationError, ValueError, json.JSONDecodeError, TypeError) as exc:
         return _failed_summary(error=f"invalid plan: {exc}")
 
-    secrets = secrecy.collect(parsed.model_dump())
+    secrets = (*secrecy.collect(parsed.model_dump()), *(v for fields in (typed or {}).values() for v in fields.values()))
     plan_hash = parsed.plan_hash()
 
     try:
@@ -557,7 +541,7 @@ def execute_plan(
             )
             continue
         try:
-            params = _parse_params(action, step)
+            params, problem = _parse_params(action, step, typed)
         except ValidationError as exc:
             work.append(
                 (
@@ -567,6 +551,9 @@ def execute_plan(
                     ActionResult(step.action, Status.FAILED, message=str(exc)),
                 )
             )
+            continue
+        if problem and not run_ctx.dry_run:
+            work.append((step, action, None, ActionResult(step.action, Status.FAILED, resource_from_step(step.model_dump()), message=problem)))
             continue
         # Checked before any API is turned on.
         needs_approval = action.needs_approval or bool(plan_facts.risks(step.action, step.params))
@@ -676,18 +663,10 @@ def execute_plan(
             by_id_result[step.id] = known
             _tell_end(step, known, secrets)
             continue
-        assert action is not None and params is not None
+        assert action is not None
         executed_any = True
         started = time.time()
         _tell_start(step, secrets)
-        if secrecy.placeholders(step.params):
-            params, hidden, problem = _with_secrets(action, step, reveal)
-            secrets = (*secrets, *hidden)
-            if problem is not None:
-                results.append(problem)
-                by_id_result[step.id] = problem
-                _tell_end(step, problem, secrets, started)
-                continue
         # Handlers know their action, not the step id. The approval counts for this step only.
         approved_here = {step.id, step.action} if _approved_for(step, run_ctx) else set()
         outcome = _run_handler(action, params, replace(run_ctx, approved=frozenset(approved_here)), secrets)

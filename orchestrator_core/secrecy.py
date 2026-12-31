@@ -1,9 +1,8 @@
-"""The one place that decides what a secret is, hides it, and keeps the real value.
+"""The one place that decides what a secret is, and hides it. It never keeps one.
 
 - `is_secret_name` judges a setting's name, `clean` hides secrets in any data or text.
-- `take` swaps the secrets in a typed message for placeholders such as {{secret_1}}.
-  The real values stay in this process, per session, until `forget`. `fill` puts them
-  back just before a command runs. They are never logged and never saved.
+- `hide_typed` throws away the secrets in a chat message. Nothing can bring them back.
+  A real password enters through a box on the plan instead: see secret_box.py.
 - `show` is the stricter form for a plan on screen: when it is not sure, it returns None.
 """
 
@@ -11,16 +10,19 @@ from __future__ import annotations
 
 import base64
 import json
+import os
 import re
-import threading
-import time
 import unicodedata
-from typing import Any, Iterable, Mapping
+from difflib import SequenceMatcher
+from typing import Any, Callable, Iterable, Mapping
 from urllib.parse import quote
+
+from orchestrator_core import naming
+from orchestrator_core.ordinary_words import WORDS
+from orchestrator_core.registry import get, secret_fields
 
 HIDDEN = "***"
 GOOGLE_KEY = "{{google_key}}"  # Stands where a Google key was. The key itself is not kept.
-PLACEHOLDER = re.compile(r"\{\{\s*(secret_\d+)\s*\}\}")
 
 # --- Names ------------------------------------------------------------------
 
@@ -88,6 +90,10 @@ _URL_QUERY = re.compile(r"[?&](?P<id>[\w.-]+)=(?P<v>[^&\s#\"'`]+)")
 _BEARER = re.compile(r"\bbearer\s+(?P<v>[^\s\"'`,;]+)", re.I)
 _AUTH_HEADER = re.compile(r"\bauthorization\W{1,4}(?:basic|digest|token)\s+(?P<v>[^\s\"'`,;]+)", re.I)
 
+_MYSQL = re.compile(r"\b(?:mysql|mariadb)\w*\b[^\n]{0,200}?\s-p(?P<v>\S+)", re.I)
+
+_LOGIN_PAIR = re.compile(r"[\w.+'-]+@[\w-]+(?:\.[\w-]+)+[:|](?P<v>[^\s/]\S*)")  # sam@example.com:value
+
 _VALUE = r"""(?:"(?P<dq>(?:[^"\\]|\\.)*)"|'(?P<sq>[^'\n]*)'|`(?P<bq>[^`\n]*)`|“(?P<cq>[^”\n]*)”|(?P<raw>\S+))"""
 _PASS = r"(?:pass[ -]?words?|pass[ -]?phrase|pass[ -]?code|passwd|pwd|contrase[ñn]as?)"
 _NOUN = (
@@ -144,8 +150,8 @@ _STRIP = "\"'`“”‘’([{<"
 
 def _bare(raw: str) -> str:
     """A word without the punctuation of the sentence around it."""
-    if held := re.match(r"\{\{ ?\w+ ?\}\}", raw):
-        return held.group(0)
+    if raw.startswith(GOOGLE_KEY):
+        return GOOGLE_KEY
     text = raw.lstrip(_STRIP)
     while text:
         last = text[-1]
@@ -158,7 +164,7 @@ def _bare(raw: str) -> str:
 
 
 def _is_masked(value: str) -> bool:
-    return value in ("", HIDDEN, GOOGLE_KEY) or bool(PLACEHOLDER.fullmatch(value))
+    return value in ("", HIDDEN, GOOGLE_KEY)
 
 
 def looks_secret(value: str) -> bool:
@@ -199,8 +205,6 @@ def _raw_span(match: re.Match, whole: str) -> tuple[int, int] | None:
         raw = cut.group(1)
     if raw.endswith(":") and "://" not in raw:
         return None  # The next label, not a value.
-    if PLACEHOLDER.match(raw):
-        return None
     value = _bare(raw)
     begin = start + raw.find(value)
     return (begin, begin + len(value)) if value else None
@@ -290,6 +294,9 @@ def _spans(text: str, asked: str = "", typed: bool = False) -> list[tuple[int, i
     for m in _BEFORE.finditer(text):
         if (span := _raw_span(m, text)) and looks_secret(value := text[slice(*span)]) and not _is_name(value):
             add(*span)
+    if typed:
+        for m in (*_MYSQL.finditer(text), *_LOGIN_PAIR.finditer(text)):
+            add(*m.span("v"))
     if typed and re.search(rf"\b{_NOUN}\b", text, re.I):
         for m in re.finditer(r"\S+", text):
             value = _bare(m.group(0))
@@ -318,7 +325,7 @@ def _add_said(text: str, span: tuple[int, int], m: re.Match, add: Any, *, colon:
 
 
 def _add_answer(text: str, add: Any, *, only: bool) -> None:
-    """The reply to "What password should I store?" often has no label at all."""
+    """The reply to a question about a password often has no label at all."""
     words = [(m.start(), m.group(0)) for m in re.finditer(r"\S+", text)]
     plain = [_bare(w) for _, w in words]
     if only and len(words) == 1 and plain[0].lower() not in _STOP:
@@ -371,7 +378,7 @@ def _hide_known(text: str, known: Iterable[str]) -> str:
 
 
 def clean(obj: Any, known: Iterable[str] = ()) -> Any:
-    """A copy with every secret, and every string in `known`, replaced by ***. Placeholders stay."""
+    """A copy with every secret, and every string in `known`, replaced by ***."""
     known = tuple(known)
     if isinstance(obj, Mapping):
         about_secret = any(is_secret_name(obj.get(k) or "", sure=True) for k in ("name", "key") if isinstance(obj.get(k), str))
@@ -401,20 +408,16 @@ def clean(obj: Any, known: Iterable[str] = ()) -> Any:
 
 
 def for_people(obj: Any, known: Iterable[str] = ()) -> Any:
-    """`clean`, with *** in place of placeholders too. For the chat, the page and the terminal."""
-    if isinstance(obj, Mapping) or isinstance(obj, (list, tuple)) or isinstance(obj, str):
-        return _no_placeholders(clean(obj, known))
-    return clean(obj, known)
+    """`clean`, with *** where a Google key was too. For the chat, the page and the terminal."""
+    return _no_marks(clean(obj, known))
 
 
-def _no_placeholders(obj: Any) -> Any:
+def _no_marks(obj: Any) -> Any:
     if isinstance(obj, Mapping):
-        return {k: _no_placeholders(v) for k, v in obj.items()}
+        return {k: _no_marks(v) for k, v in obj.items()}
     if isinstance(obj, (list, tuple)):
-        return type(obj)(_no_placeholders(v) for v in obj)
-    if isinstance(obj, str) and "{{" in obj:
-        return PLACEHOLDER.sub(HIDDEN, obj.replace(GOOGLE_KEY, HIDDEN))
-    return obj
+        return type(obj)(_no_marks(v) for v in obj)
+    return obj.replace(GOOGLE_KEY, HIDDEN) if isinstance(obj, str) else obj
 
 
 def collect(obj: Any) -> tuple[str, ...]:
@@ -431,7 +434,7 @@ def collect(obj: Any) -> tuple[str, ...]:
             for inner in value:
                 walk(inner, secret)
         elif isinstance(value, str):
-            if secret and not PLACEHOLDER.search(value):
+            if secret:
                 found.append(value)
             for start, end, _google in _spans(value):
                 if looks_secret(value[start:end]):
@@ -499,44 +502,93 @@ def _structure_is_clean(value: str, text: str) -> bool:
     return not any(re.search(rf"(?<!\w){re.escape(word)}(?!\w)", text) for word in left)
 
 
-# --- Keeping the real values ------------------------------------------------
+# --- What people type -------------------------------------------------------
 
-_IDLE_SECONDS = 3600
-
-
-class Gone(Exception):
-    """A placeholder has no value any more, so the user must type it again."""
-
-
-class _Held:
-    __slots__ = ("values", "last", "used")
-
-    def __init__(self) -> None:
-        self.values: dict[str, str] = {}
-        self.last = 0  # Never goes back, so an old placeholder cannot get a new value.
-        self.used = time.monotonic()
-
-    def __repr__(self) -> str:
-        return f"<{len(self.values)} secrets>"
+# A message with one of these is read word by word. "pass" and "key" too: hiding too much is fine.
+_TALKS_OF_ONE = re.compile(
+    r"(?<![\w-])(?:pass|pass[ _-]?(?:words?|phrases?|codes?|wds?|keys?)|p/?wd?s?|pswd|psw|pins?|(?:log|sign)(?:s|ged|ging|ed|ing)?[ -]?(?:in|on)s?|"
+    r"user ?names?|(?:api[ _-]?)?keys?|secrets?|tokens?|creds?|credentials?|contrasen(?:i?as?)|claves?|llaves?|secretos?|"
+    r"credencial(?:es)?|inici\w* (?:de )?sesion|palabras? de paso)(?![\w-])"
+)
+_CALLED = re.compile(r"(?:called|named|llamad[oa]s?)")
+_ITSELF = re.compile(r"(?:pass\w*|p/?wd?|pin|contrasena\w*|claves?)")  # "My password is called ..." is not a name.
+_EMAIL = re.compile(r"[\w.+'-]+@[\w-]+(?:\.[\w-]+)+")
+_REGION = re.compile(
+    r"(?:us|europe|asia|australia|northamerica|southamerica|me|africa)-"
+    r"(?:north|south|central|east|west|northeast|northwest|southeast|southwest)\d{1,2}(?:-[a-f])?"
+)
+_PLAIN_VALUE = re.compile(r"s?\d{1,2}|\d{1,3}(?:gb|mb|tb)|(?:\d{1,3}\.){3}\d{1,3}(?:/\d{1,2})?|[\W_]*")
+_EDGES = _STRIP + "\"'`”’»)]}>.,;:!?¿¡…*«"
 
 
-_held: dict[str, _Held] = {}
-_lock = threading.RLock()
+def _folded(text: str) -> str:
+    """Lower case, without accents, wide letters or characters that can't be seen."""
+    plain = unicodedata.normalize("NFKD", text)
+    return "".join(c for c in plain if not unicodedata.combining(c) and unicodedata.category(c) != "Cf").lower()
 
 
-def _of(session: str) -> _Held:
-    now = time.monotonic()
-    for held in _held.values():
-        if now - held.used > _IDLE_SECONDS:
-            held.values.clear()
-    held = _held.setdefault(session, _Held())
-    held.used = now
-    return held
+def talks_of_a_password(text: str) -> bool:
+    """True when a message mentions a password, PIN, login or key, in English or Spanish, also misspelled."""
+    folded = _folded(text)
+    if _TALKS_OF_ONE.search(folded):
+        return True
+    for word in set(re.findall(r"\w+", folded)):
+        near = {"p": "password", "c": "contrasena"}.get(word[0])
+        if near and 7 <= len(word) <= 12 and SequenceMatcher(None, word, near).ratio() >= 0.85:
+            return True
+    return any(is_secret_name(name, sure=True) for name in set(re.findall(r"[^\W\d]\w{2,60}", text)))
+
+
+def _known_names(state: Mapping[str, Any]) -> set[str]:
+    """Names this chat already shows: the project, its pieces and who gets access."""
+    plans = [plan for key in ("planned_plan", "current_plan") if isinstance(plan := state.get(key), Mapping)]
+    names = [os.environ.get("GOOGLE_CLOUD_PROJECT"), naming.env_prefix(), *(plan.get("project") for plan in plans)]
+    for step in (step for plan in plans for step in plan.get("steps") or []):
+        params = step.get("params") or {}
+        names += [v for k, v in params.items() if naming.is_name_param(str(step.get("action")), k)]
+        names.append(str(params.get("member") or "").partition(":")[2])
+    names += [piece.get("resource") for piece in state.get("created_resources") or [] if isinstance(piece, Mapping)]
+    return {name.lower() for name in names if isinstance(name, str) and name}
+
+
+def _is_ordinary(word: str, names: Iterable[str]) -> bool:
+    folded = re.sub(r"['’]s?$", "", _folded(word)).replace("’", "'")
+    return bool(
+        _is_masked(word) or folded in WORDS or word.lower() in names or _EMAIL.fullmatch(word)
+        or _REGION.fullmatch(folded) or _PLAIN_VALUE.fullmatch(folded) or get(word)
+    )
+
+
+def _hide_chunk(chunk: str, hide: Callable[[str], bool]) -> str:
+    """One word with the signs around it. A label such as `password:` stays."""
+    core = chunk.strip(_EDGES)
+    if not core or GOOGLE_KEY in chunk or not hide(core):
+        return chunk
+    if label := re.match(r"\W*([^:=]+)(?:=>|[:=])+(?=.)", chunk):
+        name = label[1]
+        if talks_of_a_password(name) or _EMAIL.fullmatch(name):
+            return label[0] + HIDDEN
+    if len(parts := re.split(r"[,;/()]+", core)) > 1 and not any(part and hide(part) for part in parts):
+        return chunk
+    return chunk[:len(chunk) - len(chunk.lstrip("¿¡"))] + HIDDEN + chunk[len(chunk.rstrip(".,;:?")):]
+
+
+def _hide_words(text: str, hide: Callable[[str], bool]) -> str:
+    out: list[str] = []
+    before: list[str] = []
+    for piece in re.split(r"(\s+)", text):
+        if not piece or piece.isspace():
+            out.append(piece)
+            continue
+        is_name = bool(before and _CALLED.fullmatch(before[-1])) and not any(map(_ITSELF.fullmatch, before[-4:-1]))
+        out.append(piece if is_name else _hide_chunk(piece, hide))
+        before.append(_folded(piece.strip(_EDGES)))
+    return re.sub(r"\*\*\*(?:[ \t]+\*\*\*(?!\w))+", HIDDEN, "".join(out))
 
 
 def asked_for(state: Any) -> str:
     """ "only" when the last question was about a secret, "also" when it was one of several, else ""."""
-    if state is None or not state.get("needs_clarification"):
+    if not state or not state.get("needs_clarification"):
         return ""
     questions = [str(q) for q in state.get("clarification_questions") or []]
     about = [
@@ -547,96 +599,30 @@ def asked_for(state: Any) -> str:
     return ("only" if len(questions) == 1 else "also") if about else ""
 
 
-def take(session: str, text: str, *, asked: str = "", seen: str = "") -> str:
-    """The message with a placeholder for each secret. A Google key is dropped, not kept.
+def _waits_for_a_box(state: Mapping[str, Any]) -> bool:
+    plan = state.get("planned_plan") if state.get("waiting_plan") else None
+    return isinstance(plan, Mapping) and any(secret_fields(str(step.get("action"))) for step in plan.get("steps") or [])
 
-    `seen` is older text of this session. Its placeholder numbers are not used again.
+
+def hide_typed(text: str, state: Any = None) -> str:
+    """The message as everything else may see it. What is hidden here is gone.
+
+    When it mentions a password, only ordinary words, names the chat knows, addresses and regions stay.
     """
-    spans = _spans(text or "", asked, typed=True)
-    if not spans:
-        return text
-    if any(google for *_, google in spans):
-        return _swap(text, spans, lambda _value, google: GOOGLE_KEY if google else HIDDEN)
-    with _lock:
-        held = _of(session)
-        held.last = max([held.last, *(int(p[7:]) for p in PLACEHOLDER.findall(seen))])
-        names: dict[str, str] = {value: name for name, value in held.values.items()}
-        for start, end, _google in spans:
-            value = text[start:end]
-            if value not in names:
-                held.last += 1
-                names[value] = f"secret_{held.last}"
-                held.values[names[value]] = value
-        return _swap(text, spans, lambda value, _google: "{{" + names[value] + "}}")
+    text, state = text or "", state or {}
+    asked = asked_for(state)
+    spans = _spans(text, asked, typed=True)
+    if not spans and holds_key(text):
+        return GOOGLE_KEY  # Broken up by the paste, so nobody can say where it ends.
+    text = _swap(text, spans, lambda _value, google: GOOGLE_KEY if google else HIDDEN)
+    names = _known_names(state)
 
+    def unusual(word: str) -> bool:
+        return not _is_ordinary(word, names)
 
-def placeholders(obj: Any) -> list[str]:
-    """The names of the placeholders in nested data."""
-    if isinstance(obj, Mapping):
-        return [name for value in obj.values() for name in placeholders(value)]
-    if isinstance(obj, (list, tuple)):
-        return [name for value in obj for name in placeholders(value)]
-    return PLACEHOLDER.findall(obj) if isinstance(obj, str) else []
-
-
-def gone(session: str, obj: Any) -> list[str]:
-    """The placeholders in `obj` that have no value."""
-    with _lock:
-        values = _of(session).values
-        return [name for name in placeholders(obj) if name not in values]
-
-
-def fill(session: str, obj: Any, key: str = "") -> Any:
-    """A copy with the real values. Raises Gone when one is missing."""
-    if isinstance(obj, Mapping):
-        return {k: fill(session, v, str(k)) for k, v in obj.items()}
-    if isinstance(obj, (list, tuple)):
-        return type(obj)(fill(session, v, key) for v in obj)
-    if not isinstance(obj, str) or not PLACEHOLDER.search(obj):
-        return obj
-    if gone(session, obj):
-        raise Gone("A password or secret is no longer kept. Type it again.")
-    with _lock:
-        values = dict(_of(session).values)
-    if "yaml" in key.lower():
-        # A value alone after its label is quoted, so its own signs do not change the YAML.
-        alone = rf"(?m)(?<=: ){PLACEHOLDER.pattern}(?=[ \t]*$)"
-        obj = re.sub(alone, lambda m: v if "\n" in (v := values[m[1]]) else json.dumps(v, ensure_ascii=False), obj)
-    return PLACEHOLDER.sub(lambda m: values[m[1]], obj)
-
-
-def put_back(session: str, obj: Any, key: str = "") -> Any:
-    """A copy with placeholders where a kept value turns up. The model should never have seen one."""
-    if isinstance(obj, Mapping):
-        return {k: put_back(session, v, str(k)) for k, v in obj.items()}
-    if isinstance(obj, (list, tuple)):
-        return type(obj)(put_back(session, v, key) for v in obj)
-    if not isinstance(obj, str):
-        return obj
-    with _lock:
-        values = dict(_of(session).values)
-    for name, value in sorted(values.items(), key=lambda item: -len(item[1])):
-        if looks_secret(value) or (obj == value and is_secret_name(key)):
-            obj = obj.replace(value, "{{" + name + "}}")
-    return obj
-
-
-def kept(session: str) -> tuple[str, ...]:
-    with _lock:
-        return tuple(_of(session).values.values())
-
-
-def forget(session: str, names: Iterable[str] | None = None) -> None:
-    """Wipe these values of a session, or all of them."""
-    with _lock:
-        if session not in _held:
-            return
-        values = _held[session].values
-        for name in list(values) if names is None else list(names):
-            values.pop(name, None)
-
-
-def forget_everything() -> None:
-    with _lock:
-        for held in _held.values():
-            held.values.clear()
+    if asked == "only" or talks_of_a_password(text):
+        return _hide_words(text, unusual)
+    if _waits_for_a_box(state):
+        alone = len(text.split()) == 1
+        return _hide_words(text, lambda word: unusual(word) and (alone or looks_secret(word)))
+    return text

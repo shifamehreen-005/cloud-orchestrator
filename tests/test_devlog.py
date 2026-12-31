@@ -241,14 +241,14 @@ def test_the_worker_says_each_piece_as_it_happens(monkeypatch):
         "create_resources": True,
         "steps": [
             {"id": "s3", "action": "storage.create_bucket", "params": {"bucket": "demo-photos"}},
-            {"id": "s4", "action": "secret_manager.create_secret", "params": {"secret_id": "demo-login", "value": PASSWORD}},
+            {"id": "s4", "action": "secret_manager.create_secret", "params": {"secret_id": "demo-login"}},
         ],
     }
     seen: list[events.Event] = []
     unsub = events.subscribe(seen.append)
     try:
         with fake_runner():
-            execute_plan(plan)
+            execute_plan(plan, typed={"s4": {"value": PASSWORD}})
             execute_plan(plan, dry_run=True)
     finally:
         unsub()

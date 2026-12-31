@@ -11,6 +11,7 @@ import {
 } from "./money.js";
 import { running } from "./running.js";
 import { IDEAS, SAMPLE_COST } from "./sample.js";
+import { createBoxes, strongPassword, wanted } from "./secrets.js";
 import {
   COLORS, STEP_NAMES, blockSpots, buildTitle, cloudTitle, describe, isYes, keepBuilt, landing, planKey, planPieces,
   progressLine, shortName, stepStates, stillWorking, turnOutcome,
@@ -20,6 +21,7 @@ const CONNECT = 0, DESCRIBE = 1, CHECK = 2, BUILD = 3, CLOUD = 4;
 const FREE_PAGE = "https://cloud.google.com/free";
 const EXAMPLE_BLOCKS = ["photos", "records", "alerts"];
 const api = createApi(keys);
+const passwords = createBoxes(); // What is typed on the plan. Never put in S, which is shown and kept.
 
 // Kept while the tab is open, so visiting another page and coming back loses nothing.
 const fresh = () => ({
@@ -328,7 +330,9 @@ function drawCheck() {
   const problem = sample ? null : planProblem(S.plan);
   const canAgree = sample || Boolean(S.plan?.agree_text);
   const n = S.pieces.length;
-  const yes = button("main", S.pieces.some(ownApproval) ? "Yes, go ahead" : n === 1 ? "Yes, build it" : `Yes, build these ${n}`, build, !mayBuild(S.pieces, S.ticked));
+  const ready = () => mayBuild(S.pieces, S.ticked) && (Boolean(sample) || passwords.filled(S.pieces));
+  const update = () => { yes.disabled = !ready(); };
+  const yes = button("main", S.pieces.some(ownApproval) ? "Yes, go ahead" : n === 1 ? "Yes, build it" : `Yes, build these ${n}`, build, !ready());
   return [
     h("h1", null, problem ? "This plan can't be built yet" : "Here's the plan"),
     h("p", null, pieceCount(n), projectName() && !sample && [", in ", h("strong", null, projectName())], "."),
@@ -342,22 +346,61 @@ function drawCheck() {
     ),
     canAgree && !sample && (S.plan?.warnings || []).map((text) => h("p", { class: "box bad", role: "alert" }, spans(parseSpans(text)))),
     line && (paid ? redLine("", spans(parseSpans(line))) : h("p", { class: "box" }, spans(parseSpans(line)), " ", out(FREE_PAGE, "See Google's free limits"))),
+    canAgree && !sample && wanted(S.pieces).map((want) => passwordBox(want, update)),
     !canAgree && !problem && h("p", { class: "box info" }, "This plan isn't waiting for a yes any more. Ask for it again if you still want it."),
     canAgree && needsTick(S.pieces) && h("label", { class: "tick" },
-      h("input", { type: "checkbox", checked: S.ticked, onchange: (e) => { S.ticked = e.target.checked; yes.disabled = !mayBuild(S.pieces, S.ticked); } }), plainText(tickText(S.pieces))),
+      h("input", { type: "checkbox", checked: S.ticked, onchange: (e) => { S.ticked = e.target.checked; update(); } }), plainText(tickText(S.pieces))),
     !sample && cardLine(wallet) && h("p", { class: "cardline" }, cardLine(wallet)),
     h("div", { class: "row" }, canAgree && yes, button(canAgree ? "" : "main", "Change something", () => goTo(DESCRIBE))),
   ];
 }
 
+/** One box for one password. `changed` runs after every change. */
+function passwordBox([step, field, label], changed) {
+  const name = S.pieces.find((p) => p.id === step)?.name;
+  const id = `secret-${step}-${field}`;
+  const made = h("p", { class: "small", role: "status" });
+  const input = h("input", {
+    id, type: "password", autocomplete: "off", autocapitalize: "off", spellcheck: "false", value: passwords.get(step, field),
+    oninput: () => { made.replaceChildren(); passwords.set(step, field, input.value); changed(); },
+  });
+  const look = button("", "Show", () => reveal(input.type === "password"));
+  const reveal = (on) => {
+    input.type = on ? "text" : "password";
+    look.textContent = on ? "Hide" : "Show";
+  };
+  const make = () => {
+    const value = strongPassword();
+    input.value = value;
+    passwords.set(step, field, value);
+    reveal(true);
+    const copy = button("link", "Copy", async () => {
+      copy.textContent = await navigator.clipboard.writeText(input.value).then(() => "Copied", () => "Select it and copy it");
+    });
+    made.replaceChildren("Save it now. We don't keep it. ", copy);
+    changed();
+  };
+  return h("div", { class: "box info secret" },
+    h("label", { class: "name", for: id }, label, name && h("span", { class: "small soft" }, ` for ${name}`)),
+    h("div", { class: "field" }, input, look),
+    button("link", "Make a strong one for me", make), made);
+}
+/** Empties the password boxes, on the page too. True when one had something in it. */
+function emptyPasswords() {
+  document.querySelectorAll(".secret input").forEach((box) => { box.value = ""; });
+  return passwords.clear();
+}
+
 function build() {
-  if (S.busy || !mayBuild(S.pieces, S.ticked) || !(sample || S.plan?.agree_text)) return;
+  if (S.busy || !(sample || passwords.filled(S.pieces)) || !mayBuild(S.pieces, S.ticked) || !(sample || S.plan?.agree_text)) return;
   S.stopped = null;
   S.states = S.pieces.map(() => ({ state: "waiting" }));
   landed = 0;
   S.step = BUILD;
   if (sample) return sampleBuild();
-  turn(S.plan.agree_text, S.plan);
+  const secrets = passwords.values(S.pieces);
+  emptyPasswords();
+  turn(S.plan.agree_text, S.plan, secrets);
 }
 
 // ---- 4. Build ----
@@ -555,13 +598,16 @@ function takeSnapshot(snap) {
 
 /** Puts this snapshot's plan on screen. The yes button approves this plan and no other. */
 function showPlan(snap) {
-  if (snap?.plan_id !== S.plan?.plan_id) S.ticked = false;
+  if (snap?.plan_id !== S.plan?.plan_id) {
+    S.ticked = false;
+    emptyPasswords();
+  }
   S.plan = snap;
   S.pieces = planPieces(snap);
 }
 
-/** One message. `plan` is set for a yes: the plan on screen when the button was pressed. */
-async function turn(message, plan) {
+/** One message. `plan` is set for a yes: the plan on screen when the button was pressed. `secrets` are its passwords. */
+async function turn(message, plan, secrets) {
   const building = Boolean(plan);
   if (!building) S.plan = null; // Asking for something takes back the plan that was waiting.
   const before = planKey(S.snap);
@@ -578,8 +624,9 @@ async function turn(message, plan) {
   if (!building) document.getElementById("live")?.scrollIntoView({ block: "nearest" });
   let snap = null;
   try {
-    snap = await api.chat(message, plan);
+    snap = await api.chat(message, plan, secrets);
     takeSnapshot(snap);
+    if (!building) asServerSaw(snap);
   } catch (error) {
     fail(error);
     if (!building) {
@@ -606,6 +653,13 @@ async function turn(message, plan) {
     document.getElementById("ask")?.focus();
     say(plainText(S.error?.text || S.chat[S.chat.length - 1]?.text));
   }
+}
+
+/** Our bubble shows what the server kept: *** where it threw a password away. */
+function asServerSaw(snap) {
+  const mine = S.chat[S.chat.length - 1];
+  const kept = (snap.messages || []).filter((m) => m.role === "user").pop();
+  if (mine?.me && kept) mine.text = String(kept.text);
 }
 
 function land(snap, before, building) {
@@ -641,6 +695,7 @@ function land(snap, before, building) {
   }
   if (outcome === "plan") {
     S.chat.push({ text: "The plan is ready. You can still ask me to change it." });
+    S.notice = snap.chat_note || "";
     S.step = CHECK;
     S.far = Math.max(S.far, CHECK);
   } else {
@@ -741,6 +796,7 @@ function sampleBuild() {
 function goTo(step) {
   if (step === CONNECT && sample) leaveSample();
   if (step !== CONNECT) emptyBoxes();
+  emptyPasswords();
   S.step = step;
   S.far = Math.max(S.far, step);
   S.asking = "";
@@ -755,12 +811,20 @@ addEventListener("pagehide", () => {
   if (config?.public || keys.hasGemini() || keys.hasGcp()) api.end();
   keys.clear();
   emptyBoxes();
+  emptyPasswords();
 });
 addEventListener("pageshow", (event) => { if (event.persisted) draw(); });
 for (const kind of ["pointerdown", "keydown"]) addEventListener(kind, () => { idleCheck(); keys.touch(); }, { capture: true, passive: true });
 function idleCheck() {
   const typed = keys.isIdle() && emptyBoxes();
-  if (!keys.expireIfIdle() && !typed) return;
+  const emptied = keys.isIdle() && emptyPasswords();
+  if (!keys.expireIfIdle() && !typed) {
+    if (emptied) {
+      S.notice = "The password box was emptied after 30 minutes. Type it again.";
+      draw();
+    }
+    return;
+  }
   projects = null;
   S.far = CONNECT;
   if (!sample) S.step = CONNECT;
@@ -832,5 +896,5 @@ export function mount() {
       goTo(CLOUD);
     } else if (!sample || S.step === CONNECT) draw();
   });
-  return emptyBoxes; // Runs when the visitor goes to another page.
+  return () => { emptyBoxes(); emptyPasswords(); }; // Runs when the visitor goes to another page.
 }

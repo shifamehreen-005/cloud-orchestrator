@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from orchestrator_core.registry import Action, Maturity, all_actions, discover
+from orchestrator_core.registry import Action, Maturity, all_actions, discover, secret_fields
 
 # Names a user might say for a service prefix.
 _SERVICE_ALIASES: dict[str, tuple[str, ...]] = {
@@ -74,6 +74,10 @@ def action_menu(user_text: str = "") -> list[dict[str, Any]]:
             schema = action.params.model_json_schema()
         except Exception:
             schema = {"title": getattr(action.params, "__name__", "Params")}
+        # The user types these in a box on the plan, so the model does not hear of them.
+        for name in secret_fields(action.name):
+            schema.get("properties", {}).pop(name, None)
+            schema["required"] = [key for key in schema.get("required") or [] if key != name]
         menu.append(
             {
                 "name": action.name,

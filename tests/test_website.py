@@ -95,8 +95,8 @@ def test_only_the_yes_button_sends_an_approval():
     steps = (ASSETS / "steps.js").read_text(encoding="utf-8")
     assert "PLAN_ONLY_NOTE" not in build + steps
     assert build.count("api.chat(") == 1
-    assert re.findall(r"\bturn\((.+), S\.plan\);", build) == ["S.plan.agree_text"]
-    assert re.findall(r"^ +turn\((.+)\);", build, re.M) == ["text, null", "S.plan.agree_text, S.plan"]
+    assert re.findall(r"\bturn\((.+), S\.plan, secrets\);", build) == ["S.plan.agree_text"]
+    assert re.findall(r"^ +turn\((.+)\);", build, re.M) == ["text, null", "S.plan.agree_text, S.plan, secrets"]
     known = set(re.search(r'YES_WORDS = new Set\("([^"]+)"', steps).group(1).split())
     said = re.findall(r"[a-z]+", re.sub(r"\(\?:|\?", " ", f"{consent._YES} {consent._POLITE}"))
     # "approved?" and "costs?" have an optional last letter.

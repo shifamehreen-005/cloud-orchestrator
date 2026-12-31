@@ -12,7 +12,7 @@ import re
 from typing import Any, Mapping
 
 from orchestrator_core import naming, secrecy
-from orchestrator_core.registry import get
+from orchestrator_core.registry import get, secret_fields
 
 PLACES = frozenset({"location", "region", "location_id", "cloud_run_region", "dest_location"})
 HARMLESS = frozenset({"description", "use_partitioned_tables"})
@@ -86,15 +86,34 @@ def _real_params(action: str, params: Mapping[str, Any] | None) -> dict[str, Any
     registered = get(action)
     if registered is None:
         return given
+    missing = [name for name in secret_fields(action) if name not in given]
     try:
-        return registered.params.model_validate(given).model_dump(by_alias=True)
+        real = registered.params.model_validate({**given, **dict.fromkeys(missing, "not typed yet")}).model_dump(by_alias=True)
+        return {key: value for key, value in real.items() if key not in missing}
     except ValueError:
         return given
 
 
+_SECRET_LABELS = {
+    "value": ("Password or secret", "Contraseña o secreto"),
+    "root_password": ("Main password, at least 8 characters", "Contraseña principal, de al menos 8 caracteres"),
+    "password": ("Password, at least 8 characters", "Contraseña, de al menos 8 caracteres"),
+}
+
+
+def secret_label(field: str, language: str = "en") -> str:
+    """The name of a password box."""
+    known = _SECRET_LABELS.get(field)
+    return known[language == "es"] if known else _label(field, language)
+
+
 def _sentences(action: str, params: Any, language: str, shown: str) -> list[tuple[str, bool]]:
     left = _real_params(action, params)
-    out: list[tuple[str, bool]] = []
+    out: list[tuple[str, bool]] = [
+        (_t(language, "You type its password in a box when you say yes, never in the chat.",
+            "Su contraseña se escribe en una casilla al decir que sí, nunca en el chat."), False)
+        for _name in secret_fields(action)
+    ]
 
     if action == "storage.set_public_read":
         out.append((_t(language, "Anyone on the internet can open every file in it.",

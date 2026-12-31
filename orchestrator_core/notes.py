@@ -153,6 +153,9 @@ _SPANISH: list[tuple[re.Pattern, _Say]] = [
         (r"The gcloud tool here is too old to set a wait before records are deleted\.", "La herramienta gcloud de aquí es muy antigua para fijar una espera antes de borrar."),
         (r"Update it with: (.*)\.", lambda m: f"Actualízala con: {m[1]}."),
         (r"Or ask for no wait\.", "O pide que no haya espera."),
+        (r"The password box was empty, so this was not run\.", "No se escribió nada en la casilla, así que esto no se ejecutó."),
+        (r"Open the local page to type the password\.", "Abre la página local para escribir la contraseña."),
+        (r"This was not run\.", "Esto no se ejecutó."),
         (r"blocked by dependency .*", "No se empezó, porque falló una pieza que necesita."),
     )
 ]

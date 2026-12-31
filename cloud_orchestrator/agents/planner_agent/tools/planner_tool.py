@@ -15,7 +15,6 @@ if str(_REPO_ROOT) not in sys.path:
 from google.adk.tools import FunctionTool
 from google.adk.tools.tool_context import ToolContext
 
-from cloud_orchestrator.adk_runtime import session_holder
 from cloud_orchestrator.agents.planner_agent import session as sess
 from cloud_orchestrator.agents.planner_agent.planner import plan_turn, visualize_plan
 
@@ -48,8 +47,6 @@ def build_tool_plan(prompt: str, tool_context: Optional[ToolContext] = None) -> 
         return state.get(sess.PLAN_TURN_RESULT)
     # `prompt` can be reworded by a model. A yes must come from what the user typed.
     message = prompt if tool_context is None else _typed_message(tool_context)
-    if (session := getattr(tool_context, "session", None)) is not None and hasattr(session, "app_name"):
-        state[sess.SECRET_HOLDER] = session_holder(session)
     result = plan_turn(message, state=state).as_tool_dict()
     if turn_id:
         state[sess.PLAN_TURN_ID] = turn_id

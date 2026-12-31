@@ -23,16 +23,16 @@ import time
 import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any, AsyncIterator, Callable, Mapping, Optional, Protocol
+from typing import Annotated, Any, AsyncIterator, Callable, Mapping, Optional, Protocol
 from urllib.parse import quote
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, SecretStr
 
-from orchestrator_core import built, notes, secrecy
+from orchestrator_core import built, notes, secrecy, secret_box
 from orchestrator_core.events import Event, subscribe
 from orchestrator_core.plain_words import type_name
 from orchestrator_core.registry import discover, get
@@ -62,12 +62,12 @@ USER_ID = "local-user"
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8080
 EVENT_HISTORY = 500
-SHOWN = "shown-messages"  # Holds nothing: wiped as soon as the message is masked.
 CONSOLE = "https://console.cloud.google.com"
 PLAN_CHANGED = "The plan changed. Please check it again."
 KEY_IN_MESSAGE = "That looks like a key. Keys go on the Connect step."
 KEY_HEADERS = ("x-gemini-key", "x-gcp-token")
 MAX_MESSAGE = 8000
+MAX_SECRET = 65536  # The most that Secret Manager takes.
 TOO_LONG = f"That message is too long. Keep it under {MAX_MESSAGE:,} characters."
 # A feature is there when its route is. The pages read this and say "coming soon" for the rest.
 FEATURES = {"cleanup": "/api/cleanup", "keys": "/api/key/check", "google": "/api/gcp/check"}
@@ -147,6 +147,8 @@ class ChatIn(BaseModel):
     # Which plan was on screen when the yes button was pressed. Only a yes needs them.
     plan_id: Optional[str] = Field(default=None, max_length=100)
     plan_hash: Optional[str] = Field(default=None, max_length=100)
+    # Passwords from the boxes on that plan: step id -> field -> value. Never part of the message.
+    secrets: Optional[dict[str, dict[str, Annotated[SecretStr, Field(max_length=MAX_SECRET)]]]] = Field(default=None, max_length=40)
 
 
 class ChatBackend(Protocol):
@@ -154,7 +156,7 @@ class ChatBackend(Protocol):
 
     async def reset(self) -> None: ...
 
-    async def send(self, text: str) -> str: ...
+    async def send(self, text: str, secrets: Optional[secret_box.Typed] = None) -> str: ...
 
     async def state(self) -> dict[str, Any]: ...
 
@@ -464,17 +466,8 @@ class AdkChatBackend:
 
     async def reset(self) -> None:
         self._ensure_runner()
-        self._forget_secrets()
         self._session_id = ""
         await self._create_session()
-
-    async def close(self) -> None:
-        self._forget_secrets()
-
-    def _forget_secrets(self) -> None:
-        from cloud_orchestrator.adk_runtime import holder_key
-
-        secrecy.forget(holder_key(self._app_name, USER_ID, self._session_id))
 
     async def _create_session(self) -> None:
         assert self._runner is not None
@@ -485,12 +478,12 @@ class AdkChatBackend:
             session_id=self._session_id,
         )
 
-    async def send(self, text: str) -> str:
+    async def send(self, text: str, secrets: Optional[secret_box.Typed] = None) -> str:
         await self.start()
         assert self._runner is not None
         from cloud_orchestrator.adk_runtime import run_chat_turn
 
-        turn = run_chat_turn(self._runner, user_id=USER_ID, session_id=self._session_id, text=text)
+        turn = run_chat_turn(self._runner, user_id=USER_ID, session_id=self._session_id, text=text, secrets=secrets)
         self._before_turn = await self.state()
         try:
             # The agents' tools block while gcloud runs. On this loop they would also hold
@@ -545,6 +538,7 @@ def build_snapshot(
     messages: list[dict[str, str]],
     busy: bool = False,
 ) -> dict[str, Any]:
+    from cloud_orchestrator.agents.orchestrator.conversation import chat_note
     from cloud_orchestrator.agents.orchestrator.plan_view import no_plan, plan_view
 
     secrets = secrecy.collect(state)
@@ -572,6 +566,7 @@ def build_snapshot(
         "empty": not messages and not history,
         "examples": list(EXAMPLE_PROMPTS),
         "busy": busy,
+        "chat_note": chat_note(state),
         **(no_plan() if busy else plan_view(state)),
     }
     return scrub(snap, secrets)
@@ -615,8 +610,6 @@ def create_app(
             logger.info("chat backend start deferred: %s", type(exc).__name__)
         yield
         hub.stop()
-        if close := getattr(chat, "close", None):
-            await close()
 
     # No /docs page: it would load its scripts from another site.
     app = FastAPI(title="Cloud Orchestrator", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
@@ -698,10 +691,15 @@ def create_app(
                 snap = build_snapshot(before, hub, state.messages)
                 return {**snap, "reply": PLAN_CHANGED, "plan_changed": True}
             logger.info("chat turn chars=%s", len(text))
-            asked = secrecy.asked_for(before)
+            typed = None
+            if is_yes and secret_box.wanted(consent.waiting_plan(before).steps):
+                sent = {step: {k: v.get_secret_value() for k, v in fields.items()} for step, fields in (body.secrets or {}).items()}
+                typed = secret_box.only_wanted(consent.waiting_plan(before).steps, sent)
+            # The turn wipes `typed`, so the values to hide in its answer are kept here until it is sent.
+            hide = tuple(value for fields in (typed or {}).values() for value in fields.values())
             state.busy, failed = True, False
             try:
-                reply = await chat.send(text)
+                reply = await (chat.send(text) if typed is None else chat.send(text, typed))
             except Exception as exc:
                 logger.info("chat turn failed: %s", type(exc).__name__)
                 failed = True
@@ -714,15 +712,13 @@ def create_app(
             if not is_yes and not planned and consent.waiting_plan(session_state) and (off := getattr(chat, "withdraw", None)):
                 await off()  # A change was asked for but never planned, so the old plan must not stay open.
                 session_state = await chat.state()
-            secrets = secrecy.collect(session_state)
+            secrets = (*hide, *secrecy.collect(session_state))
             safe_reply = str(scrub(reply or "", secrets) or "")
             # Read the same way as the agents did: a bare answer can be a password too.
-            shown = secrecy.take(SHOWN, text, asked=asked)
-            secrecy.forget(SHOWN)
-            state.messages.append({"role": "user", "text": str(scrub(shown, secrets))})
+            state.messages.append({"role": "user", "text": str(scrub(secrecy.hide_typed(text, before), secrets))})
             state.messages.append({"role": "assistant", "text": safe_reply})
             snap = build_snapshot(session_state, hub, state.messages)
-            return {**snap, "reply": safe_reply, "failed": failed}
+            return {**scrub(snap, hide), "reply": safe_reply, "failed": failed}
 
     @app.get("/dag")
     async def dag() -> dict[str, Any]:

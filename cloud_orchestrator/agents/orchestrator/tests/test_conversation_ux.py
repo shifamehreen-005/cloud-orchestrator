@@ -158,7 +158,7 @@ def test_dorm_flow_asks_then_builds_results_card(monkeypatch):
                     "Which region should I use?",
                     "What name prefix should I use?",
                     "What password should I store?",
-                    "Which extra unused question should be dropped?",
+                    "Who will use it?",
                 ],
                 "approved": [],
                 "reply": "I need the region, prefix, and password.",
@@ -185,10 +185,10 @@ def test_dorm_flow_asks_then_builds_results_card(monkeypatch):
             _assert_user_voice(first)
             assert "region" not in first.lower()
             assert "prefix" not in first.lower()
-            assert "password" in first.lower()
+            assert "Who will use it?" in first and "password" not in first.lower()
             assert first.count("?") <= 3 or first.lower().count("which") + first.lower().count("what") <= 4
             numbered = [line for line in first.splitlines() if line[:2] in {"1.", "2.", "3.", "4."}]
-            assert 1 <= len(numbered) <= 3
+            assert len(numbered) <= 3
             assert "4." not in first
             assert runner.commands == []
 
@@ -196,7 +196,7 @@ def test_dorm_flow_asks_then_builds_results_card(monkeypatch):
             _assert_user_voice(planned)
             assert "### Plan" in planned
             assert not state.get(sess.WORKER_RESULTS)
-            second = run_turn("yes, I approve s6", state=state, complete_fn=model)
+            second = run_turn("yes, I approve s6", state=state, complete_fn=model, secrets={"s7": {"value": PASSWORD}})
             _assert_user_voice(second)
             assert "### Results" in second
             assert f"{PREFIX}-photos" in second
@@ -314,28 +314,28 @@ def test_four_message_answers_do_not_reask(monkeypatch):
     model = Scripted(
         [
             {
-                "questions": ["Which region should I use?", "What name prefix should I use?", "What password should I store?"],
+                "questions": ["Which region should I use?", "What name prefix should I use?", "What password should I store?", "Who will use it?"],
                 "steps": [],
                 "project": PROJECT,
                 "reply": "Need details.",
                 "language": "en",
             },
             {
-                "questions": ["Which region should I use?", "What name prefix should I use?", "What password should I store?"],
+                "questions": ["Which region should I use?", "What name prefix should I use?", "What password should I store?", "Who will use it?"],
                 "steps": [],
                 "project": PROJECT,
                 "reply": "Need details.",
                 "language": "en",
             },
             {
-                "questions": ["What name prefix should I use?", "What password should I store?"],
+                "questions": ["What name prefix should I use?", "What password should I store?", "Who will use it?"],
                 "steps": [],
                 "project": PROJECT,
                 "reply": "Need details.",
                 "language": "en",
             },
             {
-                "questions": ["What password should I store?"],
+                "questions": ["What password should I store?", "How many items?"],
                 "steps": [],
                 "project": PROJECT,
                 "reply": "Need a password.",

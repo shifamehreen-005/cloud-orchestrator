@@ -18,7 +18,7 @@ from orchestrator_core.costs import cost_line, removes, tier, tier_label
 from orchestrator_core.plain_words import message_note, purpose, type_name
 from orchestrator_core.plan_facts import facts
 from orchestrator_core.results import redact
-from orchestrator_core.secrecy import PLACEHOLDER, for_people
+from orchestrator_core.secrecy import for_people
 
 CONSOLE = "https://console.cloud.google.com"
 MAX_QUESTIONS = 3
@@ -230,7 +230,7 @@ def _already_answered(topic: str, conversation: str) -> bool:
     if topic == "prefix":
         return bool(re.search(r"\b(prefix|prefijo)\b", lowered))
     if topic == "password":
-        return bool(PLACEHOLDER.search(text)) or redact(text) != text
+        return redact(text) != text
     if topic == "project":
         return bool(re.search(r"\bproject\s+[a-z][a-z0-9-]{4,28}[a-z0-9]\b", lowered))
     return False
@@ -323,6 +323,7 @@ def resource_from_step(step: Mapping[str, Any]) -> str:
         "connector",
         "network",
         "sink",
+        "release",
         "cluster",
         "cluster_name",
         "role",

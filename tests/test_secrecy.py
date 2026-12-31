@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import re
 import time
 from pathlib import Path
 
@@ -35,34 +34,30 @@ SAID = [
 
 
 @pytest.mark.parametrize("form", SAID)
-def test_every_way_of_saying_it_is_hidden_and_given_back(form):
+def test_every_way_of_saying_it_is_hidden(form):
     text = form.format(S)
-    masked = secrecy.take("t-said", text)
-    assert S not in masked and "{{secret_" in masked
-    assert secrecy.fill("t-said", masked) == text
+    hidden = secrecy.hide_typed(text)
+    assert S not in hidden and secrecy.HIDDEN in hidden
     assert S not in secrecy.clean(text) and secrecy.HIDDEN in secrecy.clean(text)
-    assert secrecy.take("t-said", masked) == masked
-    assert secrecy.clean(masked) == masked
+    assert secrecy.hide_typed(hidden) == hidden
 
 
 @pytest.mark.parametrize("form", ["password: {}", "my password is {}", "password={}", "contraseña es {}", "the admin login is {}"])
-@pytest.mark.parametrize("word", ["sunshine", "correct horse battery staple", "Tr0ub4dor&3", "p@ss,w0rd!", "123456"])
+@pytest.mark.parametrize("word", ["sunshine", "horse battery staple", "Tr0ub4dor&3", "p@ss,w0rd!", "123456"])
 def test_ordinary_words_can_be_passwords_after_a_label(form, word):
-    masked = secrecy.take("t-word", form.format(word))
-    assert masked == form.format(re.search(r"\{\{.*\}\}", masked).group(0))
+    assert secrecy.hide_typed(form.format(word)) == form.format("***")
 
 
 @pytest.mark.parametrize("key", OTHER)
 def test_known_kinds_of_key_need_no_label(key):
-    assert key not in secrecy.take("t-key", f"here you go {key} thanks")
+    assert key not in secrecy.hide_typed(f"here you go {key} thanks")
     assert secrecy.clean(f"see {key}") == "see ***"
 
 
 @pytest.mark.parametrize("key", GOOGLE)
-def test_a_google_key_is_never_kept(key):
-    masked = secrecy.take("t-google", f"my key is {key}, password: {S}")
-    assert secrecy.GOOGLE_KEY in masked and key not in masked and S not in masked
-    assert secrecy.kept("t-google") == ()
+def test_a_google_key_leaves_a_mark(key):
+    hidden = secrecy.hide_typed(f"my key is {key}, password: {S}")
+    assert secrecy.GOOGLE_KEY in hidden and key not in hidden and S not in hidden
 
 
 ORDINARY = [
@@ -85,8 +80,7 @@ ORDINARY = [
 
 
 @pytest.mark.parametrize("text", ORDINARY)
-def test_ordinary_messages_do_not_change(text):
-    assert secrecy.take("t-ordinary", text) == text
+def test_ordinary_text_is_not_cleaned(text):
     assert secrecy.clean(text) == text
 
 
@@ -125,46 +119,6 @@ def test_a_known_value_is_hidden_in_every_shape():
     cleaned = secrecy.clean(text, (odd,))
     assert "ss w" not in cleaned and "ss%20" not in cleaned
     assert secrecy.clean("a demo is in demonstration", ("demo",)) == "a *** is in demonstration"
-
-
-def test_the_answer_to_the_question_about_a_password():
-    state = {"needs_clarification": True, "clarification_questions": ["What password should I store?"]}
-    asked = secrecy.asked_for(state)
-    for answer in (S, "sunshine", "it's sunshine", "correct horse battery staple"):
-        assert secrecy.take("t-asked", answer, asked=asked).split()[-1].startswith("{{secret_")
-    for answer in ("yes", "no", "make one up", "I don't have one", "what is a bucket"):
-        assert secrecy.take("t-asked", answer, asked=asked) == answer
-    state["clarification_questions"].append("Which project?")
-    text = secrecy.take("t-asked", f"demo-project-12 and {S}", asked=secrecy.asked_for(state))
-    assert text.startswith("demo-project-12 and {{secret_")
-    assert not secrecy.asked_for({"needs_clarification": True, "clarification_questions": ["What should the secret be called?"]})
-
-
-def test_values_are_wiped_and_numbers_are_not_used_again():
-    first = secrecy.take("t-wipe", f"password: {S}")
-    assert secrecy.take("t-wipe", f"password={S}") == "password={{secret_1}}"
-    assert secrecy.gone("t-other", first) == ["secret_1"]
-    secrecy.forget("t-wipe")
-    with pytest.raises(secrecy.Gone):
-        secrecy.fill("t-wipe", first)
-    assert secrecy.take("t-wipe", "password: Another-9") == "password: {{secret_2}}"
-    assert secrecy.take("t-wipe-2", "password: Another-9", seen="password: {{secret_7}}") == "password: {{secret_8}}"
-
-
-def test_idle_values_are_wiped(monkeypatch):
-    text = secrecy.take("t-idle", f"password: {S}")
-    later = time.monotonic() + secrecy._IDLE_SECONDS + 1
-    monkeypatch.setattr(secrecy.time, "monotonic", lambda: later)
-    assert secrecy.gone("t-idle", text) == ["secret_1"]
-
-
-def test_a_filled_yaml_value_stays_one_value():
-    import yaml
-
-    masked = secrecy.take("t-yaml", 'password "a: b #1"')
-    name = re.search(r"\{\{.*\}\}", masked).group(0)
-    filled = secrecy.fill("t-yaml", {"values_yaml": f"auth:\n  password: {name}\n  user: sam"})
-    assert yaml.safe_load(filled["values_yaml"]) == {"auth": {"password": "a: b #1", "user": "sam"}}
 
 
 @pytest.mark.parametrize(

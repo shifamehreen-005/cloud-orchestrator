@@ -61,31 +61,35 @@ async def _run_turns(prompts: list[str]) -> int:
 
     from cloud_orchestrator.adk_runtime import make_runner
     from cloud_orchestrator.agents.orchestrator.agent import root_agent
+    from orchestrator_core import secrecy, secret_box
 
     runner = make_runner(root_agent, "cloud_orchestrator")
     session = await runner.session_service.create_session(
         app_name="cloud_orchestrator", user_id="smoke"
     )
 
+    state: dict = {}
     for prompt in prompts:
-        print(f"\n--- user ---\n{prompt}\n")
+        print(f"\n--- user ---\n{secrecy.hide_typed(prompt, state)}\n")
+        typed = secret_box.ask_in_terminal(prompt, state)
         message = types.Content(role="user", parts=[types.Part(text=prompt)])
-        async for event in runner.run_async(
-            user_id="smoke", session_id=session.id, new_message=message
-        ):
-            author = getattr(event, "author", "?")
-            parts = (getattr(event.content, "parts", None) or []) if event.content else []
-            for part in parts:
-                if getattr(part, "function_call", None):
-                    call = part.function_call
-                    print(f"[{author}] -> tool {call.name}({dict(call.args or {})})")
-                if getattr(part, "function_response", None):
-                    response = part.function_response
-                    print(f"[{author}] <- {response.name} returned {response.response}")
-                if getattr(part, "text", None):
-                    print(f"[{author}] {part.text}")
-            if getattr(event, "error_message", None):
-                print(f"[{author}] ERROR {event.error_code}: {event.error_message}")
+        with secret_box.holding(typed or {}):
+            async for event in runner.run_async(
+                user_id="smoke", session_id=session.id, new_message=message
+            ):
+                author = getattr(event, "author", "?")
+                parts = (getattr(event.content, "parts", None) or []) if event.content else []
+                for part in parts:
+                    if getattr(part, "function_call", None):
+                        call = part.function_call
+                        print(f"[{author}] -> tool {call.name}({dict(call.args or {})})")
+                    if getattr(part, "function_response", None):
+                        response = part.function_response
+                        print(f"[{author}] <- {response.name} returned {response.response}")
+                    if getattr(part, "text", None):
+                        print(f"[{author}] {part.text}")
+                if getattr(event, "error_message", None):
+                    print(f"[{author}] ERROR {event.error_code}: {event.error_message}")
 
         final = await runner.session_service.get_session(
             app_name="cloud_orchestrator", user_id="smoke", session_id=session.id

@@ -74,3 +74,18 @@ test("a message with a key in it is never sent", async () => {
   }
   assert.equal(calls.length, 0);
 });
+
+test("passwords go in their own field, next to the plan they are for, and only with a yes", async () => {
+  const sent = [];
+  const api = createApi(createKeys(), async (path, init) => {
+    sent.push([path, JSON.parse(init.body)]);
+    return new Response("{}", { status: 200 });
+  });
+  const plan = { plan_id: "p1", plan_hash: "h1" };
+  await api.chat("yes", plan, { s1: { value: "DummyPass-123" } });
+  await api.chat("hello", null, { s1: { value: "DummyPass-123" } });
+  assert.deepEqual(sent, [
+    ["/api/chat", { message: "yes", plan_id: "p1", plan_hash: "h1", secrets: { s1: { value: "DummyPass-123" } } }],
+    ["/api/chat", { message: "hello" }],
+  ]);
+});

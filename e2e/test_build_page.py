@@ -498,3 +498,97 @@ def test_a_build_that_breaks_off_does_not_claim_to_know(site, page):
     title(page, "We're not sure it started")
     expect(page.locator("#card .lines")).to_contain_text("Not sure. Check Google Cloud")
     expect(page.locator("#card")).not_to_contain_text("**")
+
+
+# --- the password box ---
+
+SAFE = step("s1", "secret_manager.create_secret", secret_id="demo-login")
+TYPED = "DummyPass-123"
+
+
+def box(page):
+    return page.get_by_label("Password or secret")
+
+
+def saved_values(site):
+    return [call["stdin"] for call in site.cloud.calls if call["args"][1:3] == ["secrets", "create"]]
+
+
+def test_the_password_goes_from_the_box_to_the_command_and_nowhere_else(site, page):
+    site.answers = [plan(SAFE, {**PHOTOS, "id": "s2"})]
+    sent, heard = [], []
+    page.on("request", lambda request: sent.append((request.url, request.post_data or "")))
+    page.on("console", lambda message: heard.append(message.text))
+    get_plan(page, "a safe place for a password, and photos")
+    expect(button(page, "Yes, build these 2")).to_be_disabled()
+    box(page).fill(TYPED)
+    expect(box(page)).to_have_attribute("type", "password")
+    button(page, "Show").click()
+    expect(box(page)).to_have_attribute("type", "text")
+    button(page, "Hide").click()
+    yes(page, "Yes, build these 2")
+    title(page, "It's in your cloud")
+    assert saved_values(site) == [TYPED]
+    bodies = [json.loads(body) for _, body in sent if TYPED in body]
+    assert len(bodies) == 1 and TYPED not in bodies[0]["message"]
+    assert bodies[0]["secrets"] == {"s1": {"value": TYPED}} and bodies[0]["plan_id"]
+    assert not any(TYPED in url for url, _ in sent)
+    assert TYPED not in page.content() + saved(page) + "".join(heard)
+    assert TYPED not in page.evaluate("JSON.stringify({...localStorage}) + document.cookie + location.href")
+    assert TYPED not in page.request.get("/api/snapshot").text()
+    page.get_by_role("button", name="Check", exact=True).click()
+    assert page.locator("#card input[type=password]").evaluate_all("(all) => all.map((x) => x.value).join('')") == ""
+
+
+def test_a_made_up_password_is_shown_once_with_a_warning(site, page):
+    site.answers = [plan(SAFE)]
+    get_plan(page, "a safe place for a password")
+    button(page, "Make a strong one for me").click()
+    expect(page.locator(".secret")).to_contain_text("Save it now. We don't keep it.")
+    made = box(page).input_value()
+    assert len(made) == 24
+    page.evaluate("navigator.clipboard.writeText = (text) => { window.copied = text; return Promise.resolve(); }")
+    button(page, "Copy").click()
+    assert page.evaluate("window.copied") == made
+    expect(button(page, "Copied")).to_be_visible()
+    yes(page, "Yes, build it")
+    title(page, "It's in your cloud")
+    assert saved_values(site) == [made]
+    assert made not in page.content()
+
+
+def test_the_box_is_emptied_when_you_leave_the_plan(site, page):
+    site.answers = [plan(SAFE), plan({**SAFE, "params": {"secret_id": "demo-other"}})]
+    get_plan(page, "a safe place for a password")
+    box(page).fill(TYPED)
+    button(page, "Change something").click()
+    page.get_by_role("button", name="Check", exact=True).click()
+    expect(box(page)).to_have_value("")
+    box(page).fill(TYPED)
+    button(page, "Change something").click()
+    send(page, "name it other")
+    title(page, "Here's the plan")
+    expect(box(page)).to_have_value("")
+    box(page).fill(TYPED)
+    page.evaluate("dispatchEvent(new PageTransitionEvent('pagehide'))")
+    expect(box(page)).to_have_value("")
+
+
+def test_an_idle_box_is_emptied(site, page):
+    site.answers = [plan(SAFE)]
+    page.clock.install()
+    get_plan(page, "a safe place for a password")
+    box(page).fill(TYPED)
+    page.clock.fast_forward(31 * 60 * 1000)
+    expect(page.locator("#card")).to_contain_text("The password box was emptied after 30 minutes. Type it again.")
+    expect(box(page)).to_have_value("")
+    expect(button(page, "Yes, build it")).to_be_disabled()
+
+
+def test_a_password_typed_in_the_chat_is_not_kept(site, page):
+    site.answers = [plan(SAFE)]
+    get_plan(page, "keep this, my password is sunshine99")
+    expect(page.locator("#card")).to_contain_text("Don't type passwords in the chat. You'll get a box for it on the plan.")
+    button(page, "Change something").click()
+    expect(page.locator(".chat")).to_contain_text("my password is ***")
+    assert "sunshine99" not in page.content() + saved(page)

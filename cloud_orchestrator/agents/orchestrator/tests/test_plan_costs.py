@@ -73,7 +73,7 @@ def test_a_waiting_plan_is_described_in_plain_words():
     assert bucket == {
         "id": "s1", "label": "Storage bucket", "name": "demo-photos", "why": "Keeps photos and other files",
         "cost": "free", "cost_text": "usually $0 for a small test", "destructive": False,
-        "removes": False, "facts": [], "approval": "",
+        "removes": False, "facts": [], "approval": "", "secrets": [],
     }
     assert (vm["cost"], vm["destructive"], vm["name"]) == ("paid", False, "demo-vm")
     assert (old["cost"], old["destructive"]) == ("free", True)

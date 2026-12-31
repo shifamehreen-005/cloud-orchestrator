@@ -102,6 +102,7 @@ export function planPieces(snap) {
         removes: Boolean(p.removes),
         facts: Array.isArray(p.facts) ? p.facts : [],
         approval: p.approval || "",
+        secrets: Array.isArray(p.secrets) ? p.secrets : [],
       };
     });
   }

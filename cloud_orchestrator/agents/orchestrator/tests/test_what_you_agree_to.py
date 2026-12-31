@@ -300,7 +300,7 @@ def _built() -> Chat:
         {"kind": "not_supported", "service": "Spanner", "manual_steps": ["Open the page."], "reply": CLAIM},
         {"kind": "question", "questions": [f"{CLAIM} What is it for?"]},
         {"kind": "question", "questions": ["What is it for?"], "reply": CLAIM},
-        {"kind": "plan", "reply": CLAIM, "steps": [step("secret_manager.create_secret", secret_id="demo-key")]},
+        {"kind": "plan", "reply": CLAIM, "steps": [step("cloud_sql.create_user", instance="demo-sql")]},
     ],
     ids=["answer", "not_supported", "in_question", "in_reply", "missing_detail"],
 )

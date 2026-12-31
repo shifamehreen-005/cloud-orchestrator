@@ -10,7 +10,6 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from orchestrator_core import secrecy
 from orchestrator_core.registry import discover
 from orchestrator_core.testing import fake_runner
 
@@ -201,6 +200,7 @@ def test_dorm_request_end_to_end_offline(monkeypatch):
                     "Which region should I use?",
                     "What name prefix should I use?",
                     "What password should I store?",
+                    "Who will use it?",
                 ],
                 "approved": [],
                 "reply": "I need the region, prefix, and password.",
@@ -233,7 +233,7 @@ def test_dorm_request_end_to_end_offline(monkeypatch):
         asked = " ".join(first.questions).lower() + " " + first.reply.lower()
         assert "region" not in asked
         assert "prefix" not in asked
-        assert "password" in asked
+        assert "who will use it" in asked and "password" not in asked
         assert runner.commands == []
 
         second = plan_turn(DORM_ANSWERS, state=state, complete_fn=model)
@@ -252,7 +252,7 @@ def test_dorm_request_end_to_end_offline(monkeypatch):
         assert str(report.get("status") or "").upper() != "BLOCK", report
 
         summary = execute_plan(
-            state[sess.PLANNED_PLAN], reveal=lambda params: secrecy.fill(state[sess.SECRET_HOLDER], params)
+            state[sess.PLANNED_PLAN], typed={"s7": {"value": PASSWORD}}
         )
         reply = format_worker_reply(summary)
         outputs.extend([json.dumps(summary, default=str), reply])

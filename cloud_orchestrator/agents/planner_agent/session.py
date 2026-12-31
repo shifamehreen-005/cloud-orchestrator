@@ -23,8 +23,7 @@ PENDING_DELETE_OFFERS = "pending_delete_offers"
 PLAN_NOTES = "plan_notes"  # Pieces that code left out, and how to add them.
 STEP_WHYS = "step_whys"  # Step id to the model's short reason, already cleaned.
 
-# Which secrets of orchestrator_core/secrecy.py belong to this session. Not a secret itself.
-SECRET_HOLDER = "secret_holder"
+HID_SOMETHING = "hid_something"  # True when words in the last message were hidden and thrown away.
 
 # Written by the worker (or a test double). Planner only reads them.
 CREATED_RESOURCES = "created_resources"

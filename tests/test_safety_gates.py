@@ -18,7 +18,7 @@ from cloud_orchestrator.agents.planner_agent import session as sess
 from cloud_orchestrator.agents.planner_agent.planner import plan_turn
 from cloud_orchestrator.agents.worker_hub_agent import hub as worker_agent
 from cloud_orchestrator.agents.worker_hub_agent.execute_plan import execute_plan
-from orchestrator_core import runner, secrecy
+from orchestrator_core import runner
 from orchestrator_core.registry import discover
 from orchestrator_core.testing import fake_runner
 
@@ -341,10 +341,9 @@ def test_planner_tool_result_hides_the_secret_but_keeps_its_name():
     assert not result.needs_clarification
     assert "DummyPass-123" not in shown
     assert "demo-key" in shown
-    # The session holds a placeholder. The worker gets the real value from memory.
-    params = state[sess.PLANNED_PLAN]["steps"][0]["params"]
-    assert params["value"] == "{{secret_1}}" and "DummyPass-123" not in json.dumps(state)
-    assert secrecy.fill(state[sess.SECRET_HOLDER], params)["value"] == "DummyPass-123"
+    # The session holds nothing of it. The user types it in the box on the plan.
+    assert state[sess.PLANNED_PLAN]["steps"][0]["params"] == {"secret_id": "demo-key"}
+    assert "DummyPass-123" not in json.dumps(state)
 
 
 # 8: Windows .cmd launchers

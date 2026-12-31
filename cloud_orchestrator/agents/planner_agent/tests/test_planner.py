@@ -129,6 +129,7 @@ def test_dorm_flow_asks_then_plans_without_creating_buckets():
                     "Which region should I use?",
                     "What name prefix should I use?",
                     "What password should I store?",
+                    "Who will use it?",
                 ],
                 "approved": [],
                 "reply": "I need the region, prefix, and password.",
@@ -148,8 +149,8 @@ def test_dorm_flow_asks_then_plans_without_creating_buckets():
         assert first.plan is None
         assert first.questions
         assert state[sess.PLANNED_TOOL_CALLS] == []
-        # Region and prefix have defaults, so only the password is asked for.
-        assert first.questions == ["What password should I store?"]
+        # Region and prefix have defaults, and a password has its own box on the plan.
+        assert first.questions == ["Who will use it?"]
         assert "region" not in first.reply.lower()
 
         second = plan_turn(
@@ -223,7 +224,7 @@ def test_four_message_answers_accumulate():
         [
             {"questions": ["Who will use it?"], "steps": [], "project": "demo-project", "reply": "who?", "language": "en"},
             {"questions": ["How many items?"], "steps": [], "project": "demo-project", "reply": "how many?", "language": "en"},
-            {"questions": ["What password?"], "steps": [], "project": "demo-project", "reply": "password?", "language": "en"},
+            {"questions": ["What password?", "Where is it?"], "steps": [], "project": "demo-project", "reply": "password?", "language": "en"},
             _plan(steps=DORM_STEPS),
         ]
     )
@@ -239,38 +240,17 @@ def test_four_message_answers_accumulate():
     assert "prefix dorm" in model.prompts[-1]
 
 
-def test_missing_password_asks_and_does_not_invent():
+@pytest.mark.parametrize("wrote", ["", "Invented-999"])
+def test_a_password_is_never_asked_for_or_taken_from_the_model(wrote):
     state: dict[str, Any] = {}
     steps = [
-        {"id": "s1", "action": "secret_manager.create_secret", "params": {"secret_id": "app-secret", "value": ""}, "depends_on": []}
+        {"id": "s1", "action": "secret_manager.create_secret", "params": {"secret_id": "app-secret", "value": wrote}, "depends_on": []}
     ]
     model = Scripted([_plan(region="", steps=steps)])
-    result = plan_turn(
-        "Store the app password in Secret Manager. Plan only.",
-        state=state,
-        complete_fn=model,
-    )
-    assert result.needs_clarification
-    assert result.plan is None
-    assert any("password" in q.lower() or "secret" in q.lower() for q in result.questions)
-    assert "DummyPass" not in result.reply
-    assert state[sess.PLANNED_TOOL_CALLS] == []
-
-
-def test_invented_password_is_rejected():
-    state: dict[str, Any] = {}
-    steps = [
-        {
-            "id": "s1",
-            "action": "secret_manager.create_secret",
-            "params": {"secret_id": "app-secret", "value": "Invented-999"},
-            "depends_on": [],
-        }
-    ]
-    model = Scripted([_plan(region="", steps=steps)])
-    result = plan_turn("Store a secret for the app. Plan only.", state=state, complete_fn=model)
-    assert result.needs_clarification
-    assert "Invented-999" not in result.reply
+    result = plan_turn("Store the app password in Secret Manager. Plan only.", state=state, complete_fn=model)
+    assert not result.needs_clarification
+    assert result.plan.steps[0].params == {"secret_id": "app-secret"}
+    assert "Invented-999" not in result.reply + json.dumps(state)
 
 
 def test_change_of_mind_renames_and_offers_delete_if_created():

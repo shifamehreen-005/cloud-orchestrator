@@ -6,7 +6,6 @@ import asyncio
 import io
 import json
 import logging
-import re
 import sys
 from dataclasses import replace
 
@@ -17,11 +16,11 @@ import cloud_orchestrator.fake_llm as fake_llm
 from cloud_orchestrator.agents import consent
 from cloud_orchestrator.agents.orchestrator.agent import app as web_app
 from cloud_orchestrator.agents.orchestrator.agent import build_workflow
-from cloud_orchestrator.agents.orchestrator.tests.test_consent import Chat, _env, plan, step  # noqa: F401
+from cloud_orchestrator.agents.orchestrator.tests.test_consent import BUCKET, Chat, _env, plan, step  # noqa: F401
 from cloud_orchestrator.agents.orchestrator.tests.test_conversation_ux import _happy_cloud
 from cloud_orchestrator.agents.planner_agent import session as sess
 from cloud_orchestrator.agents.worker_hub_agent.execute_plan import execute_plan
-from orchestrator_core import devlog, events, secrecy, server
+from orchestrator_core import devlog, events, secrecy, secret_box, server
 from orchestrator_core.registry import all_actions
 from orchestrator_core.testing import fake_runner
 
@@ -30,6 +29,7 @@ S = "DummyPass-123"
 GOOGLE = "AI" + "zaSy" + "Dummy0" * 5
 KEY_BLOCK = "-----BEGIN " + "PRIVATE KEY-----\nRHVtbXkw\n-----END " + "PRIVATE KEY-----"
 SAVE = "save this in secret manager. "
+IN_CHAT = "Don't type passwords in the chat. You'll get a box for it on the plan."
 
 
 class Page:
@@ -39,7 +39,7 @@ class Page:
         self.prompts: list[str] = []
         self.answers: list = []
         self.shown: dict = {}
-        self.terminal, self.seen, self.replies = io.StringIO(), [], []
+        self.terminal, self.seen, self.replies, self.answered = io.StringIO(), [], [], []
         self.caplog = caplog
         caplog.set_level(logging.DEBUG)
         monkeypatch.setattr(fake_llm, "complete_json", self._model)
@@ -55,7 +55,8 @@ class Page:
         answer = self.answers.pop(0)
         return json.dumps(answer(prompt) if callable(answer) else answer)
 
-    def say(self, text: str, answer=None) -> dict:
+    def say(self, text: str, answer=None, secrets=None) -> dict:
+        """`secrets` is what was typed in the boxes on the plan. It goes with the yes."""
         self.answers = [] if answer is None else [answer]
         with fake_runner() as self.cloud:
             _happy_cloud(self.cloud)
@@ -64,9 +65,12 @@ class Page:
                 reply = self.client.portal.call(self.backend.send, text)
                 body = {**self.client.get("/api/snapshot").json(), "reply": reply}
             else:
-                on_screen = {k: self.shown[k] for k in ("plan_id", "plan_hash") if text == "yes"}
+                on_screen = {k: self.shown[k] for k in ("plan_id", "plan_hash") if text == self.shown.get("agree_text")}
+                if secrets is not None:
+                    on_screen["secrets"] = secrets
                 body = self.client.post("/api/chat", json={"message": text, **on_screen}).json()
         self.shown = body
+        self.answered.append(json.dumps(body))
         self.replies.append(body["reply"])
         return body
 
@@ -86,7 +90,9 @@ class Page:
             "terminal": self.caplog.text,
             "reply": "\n".join(self.replies),
             "snapshot": self.client.get("/api/snapshot").text,
+            "answers to the page": "\n".join(self.answered),
             "dag": self.client.get("/dag").text,
+            "gcloud arguments": json.dumps([call["args"] for call in self.cloud.calls]),
         }
 
     def assert_nowhere(self, *secrets: str) -> None:
@@ -105,13 +111,7 @@ def page(monkeypatch, caplog):
     devlog.uninstall()
 
 
-def last_placeholder(prompt: str) -> str:
-    """What a model that follows the prompt does: copy the placeholder out of the user's message."""
-    return re.findall(r"\{\{secret_\d+\}\}", prompt.split("\nUSER:\n")[1])[-1]
-
-
-def keep_it(prompt: str) -> dict:
-    return plan(step("secret_manager.create_secret", secret_id="demo-login", value=last_placeholder(prompt)))
+SAVE_IT = plan(step("secret_manager.create_secret", secret_id="demo-login"))
 
 
 FORMS = [
@@ -122,37 +122,167 @@ FORMS = [
 
 
 @pytest.mark.parametrize("form, secret", [*((f, S) for f in FORMS), ("here: {}", KEY_BLOCK), ("here: {}", "gh" + "p_" + "Dummy0" * 6)])
-def test_a_typed_secret_reaches_only_the_command(page, form, secret):
-    page.say(SAVE + form.format(secret), keep_it)
+def test_a_password_typed_in_the_chat_is_thrown_away(page, form, secret):
+    body = page.say(SAVE + form.format(secret), SAVE_IT)
+    note = "No escribas contraseñas en el chat. Tendrás una casilla para eso en el plan." if "contraseña" in form else IN_CHAT
+    assert body["chat_note"] in (note, IN_CHAT) and body["reply"].startswith(body["chat_note"])
     page.assert_nowhere(secret)
-    body = page.say("yes")
+    body = page.say(body["agree_text"])
+    assert body["results"][0]["status"] == "failed"
+    assert not any(secret in str(call) for call in page.cloud.calls)
+    page.assert_nowhere(secret)
+
+
+@pytest.mark.parametrize("secret", [S, "sunshine", 'pa"ss wörd/9', "correct horse battery"])
+def test_a_password_from_the_box_reaches_only_the_command(page, secret):
+    body = page.say("keep my database password safe", SAVE_IT)
+    assert body["plan_steps"][0]["secrets"] == [{"field": "value", "label": "Password or secret"}]
+    body = page.say("yes", secrets={"s1": {"value": secret}})
     assert body["results"][0]["status"] == "created", body["reply"]
-    assert any(secret in str(call.get("stdin")) for call in page.cloud.calls)
+    assert [c["stdin"] for c in page.cloud.calls if secret in str(c.get("stdin"))] == [secret]
     page.assert_nowhere(secret)
-    assert secret not in "".join(secrecy.kept(key)[0] for key in secrecy._held if secrecy.kept(key))
+    assert secret_box.typed() is None
 
 
-def test_values_are_wiped_on_reset_and_at_the_end(page):
-    before = set(secrecy._held)  # Other tests in this process may have left chats open.
+def test_two_passwords_go_to_their_own_step(page):
+    two = plan(step("secret_manager.create_secret", secret_id="demo-a"), step("secret_manager.create_secret", "s2", secret_id="demo-b"))
+    page.say("two safes for passwords", two)
+    page.say("yes", secrets={"s2": {"value": "Second-22"}, "s1": {"value": "First-11"}})
+    saved = {c["args"][3]: c["stdin"] for c in page.cloud.calls if c["args"][1:3] == ["secrets", "create"]}
+    assert saved == {"demo-a": "First-11", "demo-b": "Second-22"}
+    page.assert_nowhere("First-11", "Second-22")
 
-    def mine() -> str:
-        return next(k for k in secrecy._held if k not in before and S in secrecy.kept(k))
 
-    page.say(f"password: {S}", keep_it)
-    key = mine()
-    page.client.post("/api/session/reset")
-    assert secrecy.kept(key) == ()
-    page.say(f"password: {S}", keep_it)
-    key = mine()
-    page.client.__exit__(None, None, None)
-    assert secrecy.kept(key) == ()
-    page.client.__enter__()
+@pytest.mark.parametrize("sent", [None, {}, {"s1": {}}, {"s1": {"value": ""}}, {"s1": {"value": "   "}}, {"s9": {"value": S}}, {"s1": {"secret_id": S}}])
+def test_without_a_value_the_step_does_not_run_and_says_so(page, sent):
+    page.say("keep my password, and my photos", plan(step("secret_manager.create_secret", secret_id="demo-login"), {**BUCKET, "id": "s2"}))
+    body = page.say("yes", secrets=sent)
+    done = {r["resource"] or r["action"]: r["status"] for r in body["results"]}
+    assert done["demo-photos"] == "created" and "failed" in done.values()
+    assert "The password box was empty, so this was not run." in body["reply"]
+    assert not any("secrets" in c for c in page.cloud.commands)
+    page.assert_nowhere(S)
+
+
+def test_the_box_is_only_for_fields_the_action_calls_secret(page):
+    """A value for any other setting is dropped, whatever the page sends."""
+    page.say("a place for photos", plan(BUCKET))
+    body = page.say("yes", secrets={"s1": {"bucket": "demo-kitty99", "location": "kitty99"}})
+    assert [r["resource"] for r in body["results"]] == ["demo-photos"]
+    page.assert_nowhere("kitty99")
+
+
+def test_a_value_with_no_yes_goes_nowhere(page):
+    page.say("keep my password", SAVE_IT)
+    page.say("what is a secret", {"kind": "answer", "reply": "It hides a value."}, secrets={"s1": {"value": S}})
+    page.assert_nowhere(S)
+
+
+def test_a_box_that_is_too_full_is_refused_without_repeating_it(page):
+    page.say("keep my password", SAVE_IT)
+    on_screen = {k: page.shown[k] for k in ("plan_id", "plan_hash")}
+    answer = page.client.post("/api/chat", json={"message": "yes", **on_screen, "secrets": {"s1": {"value": "kitty" * 20000}}})
+    assert answer.status_code == 422 and "kitty" not in answer.text
+
+
+@pytest.mark.parametrize("wrote", ["{{secret_1}}", "Invented-999", "***"])
+def test_what_the_model_puts_in_a_secret_field_is_dropped(page, wrote):
+    body = page.say("keep my password", plan(step("secret_manager.create_secret", secret_id="demo-login", value=wrote)))
+    assert wrote not in page.session() or wrote == "***"
+    assert "value" not in body["diagram"]["plan"]["steps"][0]["params"]
+    body = page.say("yes", secrets={})
+    assert body["results"][0]["status"] == "failed"
+
+
+def test_no_placeholder_is_turned_back_into_a_value(page):
+    """The reviewer's case: the model writes {{secret_1}} in a name, a message or a label."""
+    page.say("keep my password, and send a message", plan(
+        step("secret_manager.create_secret", secret_id="demo-login"), step("pubsub.publish", "s2", topic="demo-t", message="hi {{secret_1}}")))
+    page.say("yes", secrets={"s1": {"value": S}})
+    page.assert_nowhere(S)
+
+
+@pytest.mark.parametrize("settings", [
+    {"values_yaml": "adminPassword: modelmade99"}, {"values_yaml": "adminPassword: '***'"},
+    {"values_yaml": "a: 1", "repo_url": "https://bob:pw12345@charts.example/x"},
+])
+def test_a_secret_in_free_text_is_not_supported(page, settings):
+    body = page.say("install grafana on gke with some admin login", plan(
+        step("gke.helm_install", cluster="demo-c", release="demo-g", chart="grafana", **settings)))
+    assert "I can't put a password or key in the settings of `demo-g`." in body["reply"]
+    assert body["agree_text"] == ""
+    page.assert_nowhere("modelmade99", "pw12345")
+
+
+def test_the_model_is_never_told_about_secret_fields(page):
+    page.say("keep my password in secret manager", SAVE_IT)
+    menu = page.prompts[0]
+    assert "{{secret" not in menu and '"root_password"' not in menu and "SecretStr" not in menu
+    assert '"writeOnly"' not in menu
+
+
+def test_a_question_for_a_password_is_not_passed_on(page):
+    body = page.say("keep my password", {**SAVE_IT, "questions": ["What password should I store?"]})
+    assert body["plan_steps"] and "What password" not in body["reply"]
+
+
+def test_adk_web_has_no_box_so_it_points_to_the_page():
+    chat = Chat()
+    chat.say("keep my password, and my photos", plan(step("secret_manager.create_secret", secret_id="demo-login"), {**BUCKET, "id": "s2"}))
+    reply = chat.say("yes")
+    assert "Open the local page to type the password" in reply
+    assert not any("secrets" in c for c in chat.changes) and any("demo-photos" in str(c) for c in chat.changes)
+
+
+def test_it_is_said_in_spanish():
+    chat = Chat()
+    reply = chat.say("¿puedes guardar mi contraseña? es kitty99", SAVE_IT)
+    assert "No escribas contraseñas en el chat. Tendrás una casilla para eso en el plan." in reply
+    assert "Su contraseña se escribe en una casilla al decir que sí" in reply
+    assert "Abre la página local para escribir la contraseña" in chat.say("sí")
+
+
+def test_the_terminal_asks_without_showing_it(page, capsys):
+    """Our own terminal chat: getpass after the yes, once for each box."""
+    asked: list[str] = []
+    page.say("keep my password", SAVE_IT)
+    state = page.client.portal.call(page.backend.state)
+
+    def read(prompt: str) -> str:
+        asked.append(prompt)
+        return S
+
+    assert secret_box.ask_in_terminal("what is a secret", state, read) is None and asked == []
+    typed = secret_box.ask_in_terminal("yes", state, read)
+    assert typed == {"s1": {"value": S}} and "demo-login" in asked[0]
+    with fake_runner() as page.cloud:
+        _happy_cloud(page.cloud)
+        page.replies.append(page.client.portal.call(page.backend.send, "yes", typed))
+    assert any(S == c.get("stdin") for c in page.cloud.calls)
+    page.assert_nowhere(S)
+    assert S not in "".join(capsys.readouterr())
+
+
+def test_our_terminal_chat_reads_it_with_getpass(monkeypatch, capsys):
+    import asyncio
+
+    import cloud_orchestrator.fake_llm as fake_llm
+    from scripts import live_smoke
+
+    monkeypatch.setenv("FAKE_LLM", "1")
+    monkeypatch.setattr(fake_llm, "complete_json", lambda _prompt: json.dumps(SAVE_IT))
+    monkeypatch.setattr(secret_box, "getpass", lambda _prompt: S)
+    with fake_runner() as cloud:
+        _happy_cloud(cloud)
+        asyncio.run(live_smoke._run_turns(["keep my password, it is sunshine99", "yes"]))
+    assert [c["stdin"] for c in cloud.calls if c["args"][1:3] == ["secrets", "create"]] == [S]
+    printed = "".join(capsys.readouterr())
+    assert "keep my password, it is ***" in printed and S not in printed and "sunshine99" not in printed
 
 
 def test_the_page_shows_the_message_without_the_secret(page):
-    body = page.say(f"my password is {S}", keep_it)
+    body = page.say(f"my password is {S}", SAVE_IT)
     assert body["messages"][0]["text"] == "my password is ***"
-    assert "{{" not in json.dumps([body["reply"], body["messages"], body["plan_steps"]])
 
 
 @pytest.mark.parametrize("text, words", [
@@ -164,7 +294,6 @@ def test_a_google_key_gets_one_fixed_line(page, text, words):
     assert words in body["reply"] and "\n" not in body["reply"]
     assert page.prompts == []
     page.assert_nowhere(GOOGLE, "a0Dummy-")
-    assert not any(secrecy.kept(k) and GOOGLE in secrecy.kept(k) for k in secrecy._held)
 
 
 def test_a_google_key_does_not_drop_the_waiting_plan():
@@ -175,48 +304,14 @@ def test_a_google_key_does_not_drop_the_waiting_plan():
     assert chat.names_built() == ["demo-photos"]
 
 
-def test_the_bare_answer_to_the_question(page):
-    page.say("keep my database password safe", {"kind": "question", "questions": ["What password should I store?"]})
-    page.say("sunshine99", keep_it)
+def test_a_bare_password_after_the_plan(page):
+    page.say("keep my database password safe", SAVE_IT)
+    page.say("sunshine99", SAVE_IT)
     page.assert_nowhere("sunshine99")
 
 
-def test_a_wiped_value_is_asked_for_again():
-    chat = Chat()
-    chat.say(f"save my password: {S}", plan(step("secret_manager.create_secret", secret_id="demo-login", value="{{secret_1}}")))
-    secrecy.forget(chat.state[sess.SECRET_HOLDER])
-    reply = chat.say("yes")
-    assert "type it again" in reply.lower() and chat.changes == []
-    again = chat.say("and a bucket", plan(step("secret_manager.create_secret", secret_id="demo-login", value="{{secret_1}}")))
-    assert "type it again" in again.lower() and consent.waiting_plan(chat.state) is None
-    chat.say("password: Dummy-456", plan(step("secret_manager.create_secret", secret_id="demo-login", value="{{secret_2}}")))
-    chat.say("yes")
-    assert chat.names_built() == ["demo-login"]
-
-
-def test_a_placeholder_never_reaches_the_cloud():
-    body = {"project": "demo-project", "region": "us-central1", "name_prefix": "demo", "create_resources": True,
-            "steps": [step("secret_manager.create_secret", secret_id="demo-login", value="{{secret_1}}")]}
-    with fake_runner() as cloud:
-        result = execute_plan(body)["results"][0]
-    assert result["status"] == "failed" and "Type it again" in result["message"]
-    assert not any("{{" in str(call) for call in cloud.calls)
-
-
-def test_a_hidden_value_cannot_widen_access():
-    key = "t-widen"
-    text = secrecy.take(key, "password: allUsers")
-    member = secrecy.PLACEHOLDER.search(text).group(0)
-    body = {"project": "demo-project", "region": "us-central1", "name_prefix": "demo", "create_resources": True,
-            "steps": [step("iam.grant_resource_role", resource_type="bucket", resource="demo-photos", member=member, role="roles/storage.objectViewer")]}
-    with fake_runner() as cloud:
-        result = execute_plan(body, reveal=lambda params: secrecy.fill(key, params))["results"][0]
-    assert result["status"] == "failed"
-    assert not any("allUsers" in str(call) for call in cloud.calls)
-
-
 def test_a_handler_that_fails_does_not_print_it(page):
-    page.say(SAVE + f"password: {S}", keep_it)
+    page.say(SAVE, SAVE_IT)
     with pytest.MonkeyPatch.context() as patch:
         action = all_actions()["secret_manager.create_secret"]
 
@@ -224,7 +319,7 @@ def test_a_handler_that_fails_does_not_print_it(page):
             raise RuntimeError(f"no luck with {params.value.get_secret_value()}")
 
         patch.setattr(worker, "get", lambda name: replace(action, handler=explode) if name == action.name else None)
-        page.say("yes")
+        page.say("yes", secrets={"s1": {"value": S}})
     page.assert_nowhere(S)
 
 
@@ -250,17 +345,6 @@ def test_no_setting_of_any_action_shows_it(language):
         assert S not in card
         # Our own words are not taken for a secret.
         assert secrecy.for_people(card) == card, name
-
-
-@pytest.mark.parametrize("params, secret", [
-    ({"values_yaml": "adminPassword: modelmade99"}, "modelmade99"),
-    ({"values_yaml": "a: 1", "repo_url": "https://bob:pw12345@charts.example/x"}, "pw12345"),
-])
-def test_a_secret_the_model_wrote_is_not_shown(page, params, secret):
-    body = page.say("install grafana on gke with some admin login", plan(
-        step("gke.helm_install", cluster="demo-c", release="demo-g", chart="grafana", **params)))
-    assert body["plan_steps"]
-    assert secret not in json.dumps(body) and secret not in page.client.get("/dag").text
 
 
 def test_adk_web_uses_the_same_mask():
@@ -291,3 +375,25 @@ def test_ordinary_messages_reach_the_model_unchanged(page, text):
     assert text in page.prompts[0].split("\nUSER:\n")[1]
     assert body["messages"][0]["text"] == text
     assert text in json.loads(page.session())["state"][sess.ORIGINAL_USER_REQUEST]
+
+
+def test_these_are_all_the_boxes():
+    """A new secret field is a new box. Its action must read the value from stdin or a request body."""
+    from orchestrator_core.registry import all_actions, secret_fields
+
+    assert {f"{name}.{field}" for name in all_actions() for field in secret_fields(name)} == {
+        "secret_manager.create_secret.value", "secret_manager.add_version.value",
+        "cloud_sql.create_instance.root_password", "cloud_sql.create_user.password",
+    }
+
+
+def test_the_worker_ignores_a_secret_written_in_a_plan():
+    from cloud_orchestrator.agents.worker_hub_agent.execute_plan import execute_plan
+
+    raw = {"project": "demo-project", "region": "us-central1", "name_prefix": "demo", "create_resources": True,
+           "steps": [step("secret_manager.create_secret", secret_id="demo-login", value=S)]}
+    for typed in (None, {}, {"s1": {"value": "From-the-box-1"}}):
+        with fake_runner() as cloud:
+            _happy_cloud(cloud)
+            execute_plan(raw, typed=typed)
+        assert [c["stdin"] for c in cloud.calls if c.get("stdin")] == (["From-the-box-1"] if typed else [])
