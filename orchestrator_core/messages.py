@@ -383,7 +383,7 @@ def plan_card(
     language: str = "en",
     mermaid: str = "",
     user_text: str = "",
-    create_resources: bool = False,
+    agree: str = "",
     offers: Sequence[str] | None = None,
     whys: Mapping[str, str] | None = None,
     notes: Sequence[str] | None = None,
@@ -413,7 +413,6 @@ def plan_card(
         ),
         "| --- | --- | --- | --- |",
     ]
-    paid = []
     for step in steps:
         action = str(step.get("action") or "")
         resource = _resource_from_step(step)
@@ -421,24 +420,8 @@ def plan_card(
         tier = cost_tier(action)
         label = resource or type_name(action, language)
         lines.append(f"| {type_name(action, language)} | `{label}` | {what} | {cost_label(tier, language)} |")
-        registered = get(action)
-        if registered is not None and registered.needs_approval:
-            paid.append(label)
     lines.append("")
-    if paid:
-        lines.append(
-            _t(
-                language,
-                "Paid or destructive steps need your explicit approval: "
-                + ", ".join(f"`{name}`" for name in paid)
-                + ".",
-                "Los pasos de pago o destructivos necesitan tu aprobación explícita: "
-                + ", ".join(f"`{name}`" for name in paid)
-                + ".",
-            )
-        )
-        lines.append("")
-    else:
+    if all((found := get(str(step.get("action") or ""))) and not found.needs_approval for step in steps):
         lines.append(
             _t(
                 language,
@@ -458,22 +441,12 @@ def plan_card(
         lines.append(str(offer))
     if offers:
         lines.append("")
-    if create_resources:
-        lines.append(
-            _t(
-                language,
-                "I will check the project, then build this.",
-                "Revisaré el proyecto y luego lo construiré.",
-            )
-        )
-    else:
-        lines.append(
-            _t(
-                language,
-                "This is a plan only. Nothing will be created yet. Reply **yes** to build it.",
-                "Esto es solo un plan. Todavía no se creará nada. Responde **sí** para construirlo.",
-            )
-        )
+    status = _t(
+        language,
+        "This is a plan only. Nothing has been created yet.",
+        "Esto es solo un plan. Todavía no se ha creado nada.",
+    )
+    lines.append(f"{status} {agree}".strip())
     return "\n".join(lines)
 
 

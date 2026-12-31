@@ -2,7 +2,7 @@
 
 Model text is a suggestion here. Fixed lines cover off-topic and refused
 messages, links are limited to Google Cloud, and claims that something was
-built are removed because planning never builds anything.
+built are removed because only worker results can show that.
 """
 
 from __future__ import annotations
@@ -55,14 +55,6 @@ def what_to_build(language: str) -> str:
     )
 
 
-def plan_line(language: str) -> str:
-    return _t(
-        language,
-        "Here is what I would build. Nothing has been created yet.",
-        "Esto es lo que construiría. Todavía no se ha creado nada.",
-    )
-
-
 # --- Model text -----------------------------------------------------------
 
 _URL = re.compile(r"(?:\b\w+:)?//[^\s<>()\[\]\"'`]+|\bwww\.[^\s<>()\[\]\"'`]+", re.I)
@@ -91,6 +83,42 @@ _CLAIM = re.compile(
     re.I,
 )
 
+_FINISHED_VERB = (
+    r"(?:created|built|deployed|provisioned|launched|enabled|configured|installed|added|deleted|removed|"
+    r"prepared|activated|generated|(?<!to )set up|finished|completed)"
+)
+_READY = (
+    r"(?:ready|done|complete|live|all set|good to go|up and running|"
+    r"list[oa]s?|hech[oa]s?|terminad[oa]s?|complet[oa]s?|en marcha|funcionando)"
+)
+_RESULT = rf"(?:{_FINISHED_VERB}|{_READY}|{_HECHO})"
+# Parts of a sentence that talk about other times or about things in general.
+_NOT_A_CLAIM = re.compile(
+    r"\b(?:once|when|whenever|after|if|until|before|unless|cuando|si|una vez que|después de que|hasta que|antes de que)\b[^,.;!?]*"
+    r"|\b(?:nothing|none|nada|ninguno)\b[^,.;!?]*"
+    rf"|(?:\b(?:not|never|cannot|no)|n['’]t)\s+(?:\w+\s+){{0,3}}{_RESULT}\b"
+    rf"|\b(?:can|could|will|would|may|might|must|should|to|gets?|puede|podría)\s+(?:be|ser|estar)\s+(?:\w+ly\s+)?{_RESULT}\b"
+    rf"|\b(?:an?|each|every|any|una?|cada)\s+(?:[\w-]+\s+){{1,3}}(?:is|gets|es|se)\s+(?:\w+ly\s+)?(?:{_FINISHED_VERB}|{_HECHO})\b",
+    re.I,
+)
+_FINISHED = re.compile(
+    rf"(?:\b(?:is|are|was|were|been|está|están|fue|fueron|quedó|quedaron|ya)|['’](?:s|re))\s+"
+    rf"(?:(?!(?:to|an?|the|easy|la|el|una?)\b)\w+\s+){{0,2}}{_RESULT}\b"
+    rf"|\b(?:i|we)\b[^,;.]*\b{_FINISHED_VERB}\b"
+    r"|\b(?:now|already|ya)\s+(?:exists?|existen?)\b|\bexists?\s+(?:now|already)\b"
+    r"|\bcan\s+now\b|\bya\s+puedes?\b|\byou\s+now\s+have\b|\b(?:ya|ahora)\s+tienes\b"
+    r"|\bsuccessfully\b|\bcon éxito\b|\bcorrectamente\b"
+    # A sentence without a verb: "Bucket created." "Done!" "Creation complete."
+    # Not after "lista", which is also the Spanish word for a list.
+    rf"|(?:^|[,:;]\s)\W*(?:[\w'’`-]+\s+){{0,6}}{_RESULT}(?<!lista)(?<!listas)(?:\s+(?:now|for you))?\W*$",
+    re.I,
+)
+_ASKING = re.compile(
+    r"^\W*(?:is|are|do|does|did|has|have|can|will|would|should|what|which|who|where|when|how|why|"
+    r"es|está|están|tienes?|qué|cuál(?:es)?|quién(?:es)?|dónde|cuándo|cómo)\b",
+    re.I,
+)
+
 
 def _allowed_link(url: str) -> str:
     trimmed = url.rstrip(".,;:!?")
@@ -111,37 +139,37 @@ def only_google_links(text: str) -> str:
     return re.sub(r"[ \t]{2,}", " ", _URL.sub(bare, _MD_LINK.sub(markdown, text or ""))).strip()
 
 
-def claims_work(text: str, created: Iterable[str] = ()) -> bool:
-    """True when a sentence says something was or is being built.
+def claims_work(text: str) -> bool:
+    """True when a sentence says something was, or is being, built.
 
-    Naming a resource this session really made is not a false claim.
+    Model text can't know that. Only code that holds worker results may say it.
     """
-    names = [name for name in created if name]
     return any(
-        _CLAIM.search(sentence) and not any(name in sentence for name in names)
+        _CLAIM.search(sentence) or _says_finished(sentence)
         for sentence in _SENTENCE.split((text or "").replace("\n", " \n"))
     )
 
 
-def honest(text: Any, language: str, created: Iterable[str] = ()) -> str:
-    """The model's reply, or our own plan line when it claims work was done."""
-    reply = only_google_links(str(text or "").strip())
-    return plan_line(language) if claims_work(reply, created) else reply
+def _says_finished(sentence: str) -> bool:
+    text = sentence.strip()
+    if text.endswith("?") and "," not in text and _ASKING.search(text):
+        return False
+    return bool(_FINISHED.search(_NOT_A_CLAIM.sub(" ", text)))
 
 
-def short_reply(text: Any, created: Iterable[str] = ()) -> str:
+def short_reply(text: Any) -> str:
     """At most three sentences of usable model text, or ""."""
     if not isinstance(text, str) or _JSONISH.search(text):
         return ""
     flat = re.sub(r"\s*\n+\s*(?:[-*#>]+\s+)?", " ", only_google_links(text)).strip()
-    kept = [s for s in _SENTENCE.split(flat) if s.strip() and not claims_work(s, created)]
+    kept = [s for s in _SENTENCE.split(flat) if s.strip() and not claims_work(s)]
     short = " ".join(kept[:_MAX_SENTENCES])
     if len(short) > _MAX_REPLY:
         short = short[:_MAX_REPLY].rsplit(" ", 1)[0].rstrip(".,;:") + "..."
     return short
 
 
-def reply_kind(parsed: dict[str, Any], created: Iterable[str] = ()) -> str:
+def reply_kind(parsed: dict[str, Any]) -> str:
     """The model's "kind", or one worked out from the steps and questions."""
     kind = re.sub(r"[\s-]+", "_", str(parsed.get("kind") or "").strip().lower())
     if kind in MESSAGE_KINDS:
@@ -150,21 +178,21 @@ def reply_kind(parsed: dict[str, Any], created: Iterable[str] = ()) -> str:
         return "plan"
     if parsed.get("questions"):
         return "question"
-    return "answer" if short_reply(parsed.get("reply"), created) else "question"
+    return "answer" if short_reply(parsed.get("reply")) else "question"
 
 
-def message_text(kind: str, parsed: dict[str, Any], language: str, created: Iterable[str] = ()) -> str:
+def message_text(kind: str, parsed: dict[str, Any], language: str) -> str:
     """The whole reply for a turn that is not a plan. "" means ask instead."""
     if kind == "off_topic":
         return off_topic(language)
     if kind == "refused":
         return refused(language)
     if kind == "not_supported":
-        return _not_supported(parsed, language, created)
-    return short_reply(parsed.get("reply"), created)
+        return _not_supported(parsed, language)
+    return short_reply(parsed.get("reply"))
 
 
-def _not_supported(parsed: dict[str, Any], language: str, created: Iterable[str]) -> str:
+def _not_supported(parsed: dict[str, Any], language: str) -> str:
     service = str(parsed.get("service") or "").strip()
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 /+.-]{1,39}", service):
         service = ""
@@ -185,11 +213,11 @@ def _not_supported(parsed: dict[str, Any], language: str, created: Iterable[str]
     raw_steps = parsed.get("manual_steps")
     steps = [
         text
-        for text in (short_reply(item, created) for item in (raw_steps if isinstance(raw_steps, list) else []))
+        for text in (short_reply(item) for item in (raw_steps if isinstance(raw_steps, list) else []))
         if text
     ][:_MAX_MANUAL_STEPS]
     if not steps:
-        extra = short_reply(parsed.get("reply"), created)
+        extra = short_reply(parsed.get("reply"))
         return f"{first} {extra}".strip()
     link = _allowed_link(str(parsed.get("link") or "").strip()) or _DOCS
     lines = [

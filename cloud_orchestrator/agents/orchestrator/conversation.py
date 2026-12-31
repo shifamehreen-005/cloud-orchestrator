@@ -7,6 +7,7 @@ runner. Helper agents never contribute chat text.
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 from typing import Any, Callable, Optional
 
 from orchestrator_core.events import emit
@@ -21,8 +22,11 @@ from orchestrator_core.messages import (
     sanitize_user_text,
     select_questions,
 )
+from orchestrator_core.plan import Plan
 from orchestrator_core.results import SECRET_KEYS, redact
 
+from cloud_orchestrator.agents import consent
+from cloud_orchestrator.agents.orchestrator.blocked import blocked_words
 from cloud_orchestrator.agents.planner_agent import session as sess
 from cloud_orchestrator.agents.planner_agent.planner import detect_language, plan_turn
 
@@ -187,19 +191,28 @@ def reply_from_state(state: Any, latest: str = "") -> str:
     worker_results = list(_get(state, sess.WORKER_RESULTS) or [])
     guard_status = str(_get(state, sess.GUARD_STATUS) or "").upper()
 
-    if create and guard_status == "BLOCK":
-        reason = str(_get(state, sess.GUARD_MESSAGE) or "The project check did not pass.")
-        emit_error(reason)
-        return sanitize_user_text(
-            error_card(
-                reason,
-                "Fix the project, billing, or allow-list issue, then ask me to build it again."
-                if language != "es"
-                else "Corrige el proyecto, la facturación o la lista permitida, y pide construirlo otra vez.",
-                language,
-            ),
-            secrets,
+    if guard_status not in {"PASS", "WARN"}:
+        message = str(_get(state, sess.GUARD_MESSAGE) or "") if guard_status == "BLOCK" else ""
+        why, then = blocked_words(guard_status, message, str(plan.get("project") or ""), language)
+        emit_error(message or "the project check did not run")
+        if create:
+            nothing = "No se creó nada." if language == "es" else "Nothing was created."
+            text = error_card(f"{why} {nothing}", then, language)
+        else:
+            text = plan_card(plan, language=language, mermaid=mermaid, offers=offers, whys=whys, notes=notes)
+            text += "\n\n" + error_card(why, then, language)
+        return sanitize_user_text(text, secrets)
+
+    if create and worker_results and isinstance(worker_summary, dict) and worker_summary.get("dry_run"):
+        emit_summary("practice run", success=True)
+        text = (
+            "This was a practice run because `DRY_RUN` is on. Nothing was created. "
+            "Turn it off in your settings to build for real."
+            if language != "es"
+            else "Esto fue una prueba porque `DRY_RUN` está activo. No se creó nada. "
+            "Desactívalo en tu configuración para construir de verdad."
         )
+        return sanitize_user_text("\n\n".join([text, *notes]), secrets)
 
     if create and worker_results:
         success = True
@@ -250,28 +263,17 @@ def reply_from_state(state: Any, latest: str = "") -> str:
         return sanitize_user_text(text, secrets)
 
     if create and not worker_results:
-        status = guard_status or "not checked"
-        emit_error(f"create requested but nothing ran ({status})")
-        if guard_status in {"PASS", "WARN"}:
-            message = (
-                "Nothing was created. The paid or destructive step was not approved."
-                if language != "es"
-                else "No se creó nada. El paso de pago o destructivo no fue aprobado."
-            )
-        else:
-            message = (
-                "Nothing was created. The project check did not clear this plan."
-                if language != "es"
-                else "No se creó nada. La revisión del proyecto no aprobó este plan."
-            )
-        return sanitize_user_text(error_card(message, language=language), secrets)
+        error = str(worker_summary.get("error") or "") if isinstance(worker_summary, dict) else ""
+        emit_error("a yes was given but nothing ran")
+        message = "No se creó nada." if language == "es" else "Nothing was created."
+        return sanitize_user_text(error_card(f"{message} {error}".strip(), language=language), secrets)
 
     card = plan_card(
         plan,
         language=language,
         mermaid=mermaid,
         user_text=user_text,
-        create_resources=False,
+        agree=consent.how_to_agree(Plan.model_validate(plan).steps, language),
         offers=offers,
         whys=whys,
         notes=notes,
@@ -279,9 +281,10 @@ def reply_from_state(state: Any, latest: str = "") -> str:
     progress = progress_lines(
         language=language,
         planning="done",
-        checking="done" if guard_status in {"PASS", "WARN"} else "skipped",
+        checking="done",
         building="skipped",
     )
+    consent.offer(state)
     emit_summary("plan shown")
     return sanitize_user_text(f"{progress}\n\n{card}", secrets)
 
@@ -309,36 +312,18 @@ def run_turn(
     if not run_helpers:
         return reply_from_state(state, user_text)
 
-    from cloud_orchestrator.agents.guard_agent.tools.check import check_plan
+    # The same tools the live agents run, so offline tests cover the real path.
+    from cloud_orchestrator.agents.guard_agent.guard import check_session_plan
     from cloud_orchestrator.agents.orchestrator.flow import should_run_worker, stages_after_planner
-    from cloud_orchestrator.agents.orchestrator_gate import guard_cleared
-    from cloud_orchestrator.agents.worker_hub_agent.execute_plan import execute_plan
+    from cloud_orchestrator.agents.worker_hub_agent.hub import execute_session_plan
 
+    tools = SimpleNamespace(state=state)
     if "guard" in stages_after_planner(state):
         emit_phase("Checking", language=language)
-        report = check_plan(state.get(sess.PLANNED_PLAN) or {})
-        state[sess.GUARD_STATUS] = report.get("status")
-        state[sess.GUARD_PLAN_HASH] = state.get(sess.PLAN_HASH)
-        reasons = report.get("reasons") or []
-        state[sess.GUARD_MESSAGE] = "; ".join(str(item) for item in reasons)
+        check_session_plan(tools)
 
-    if should_run_worker(state) and guard_cleared(state):
+    if should_run_worker(state):
         emit_phase("Building", language=language)
-        plan = state.get(sess.PLANNED_PLAN) or {}
-        approved = list(state.get(sess.APPROVED) or plan.get("approved") or [])
-        summary = execute_plan(plan, approved=approved, dry_run=False)
-        state[sess.WORKER_RESULTS] = list(summary.get("results") or [])
-        state[sess.WORKER_SUMMARY] = summary
-        created = list(state.get(sess.CREATED_RESOURCES) or [])
-        for item in state[sess.WORKER_RESULTS]:
-            if str(item.get("status") or "") in {"created", "exists_owned", "updated", "ok"}:
-                row = {
-                    "action": item.get("action"),
-                    "resource": item.get("resource"),
-                    "status": item.get("status"),
-                }
-                if row not in created:
-                    created.append(row)
-        state[sess.CREATED_RESOURCES] = created
+        execute_session_plan(tools)
 
     return reply_from_state(state, user_text)

@@ -11,15 +11,17 @@ from google.adk.agents import Agent
 from google.adk.tools import FunctionTool
 from google.adk.tools.tool_context import ToolContext
 
-from cloud_orchestrator.agents.orchestrator_gate import guard_cleared
+from cloud_orchestrator.agents.consent import AGREED, may_build
+from cloud_orchestrator.agents.direct_tool import always_call
 from cloud_orchestrator.models import resolve_model
 from orchestrator_core.devlog import attach
-from orchestrator_core.registry import get
 
 from .execute_plan import execute_plan, format_worker_reply
 
 
 def _created_from_summary(summary: dict[str, Any]) -> list[dict[str, Any]]:
+    if summary.get("dry_run"):
+        return []
     created = []
     for item in summary.get("results") or []:
         if not isinstance(item, dict):
@@ -35,94 +37,30 @@ def _created_from_summary(summary: dict[str, Any]) -> list[dict[str, Any]]:
     return created
 
 
-def _pending_paid_steps(state: Any) -> list[str]:
-    getter = getattr(state, "get", None) if state is not None else None
-    if not callable(getter):
-        return []
-    plan = getter("planned_plan") or {}
-    if not isinstance(plan, dict):
-        return []
-    approved = {str(item) for item in (getter("approved") or plan.get("approved") or [])}
-    pending: list[str] = []
-    for step in plan.get("steps") or []:
-        if not isinstance(step, dict):
-            continue
-        action = get(str(step.get("action") or ""))
-        if action is None or not action.needs_approval:
-            continue
-        step_id = str(step.get("id") or "")
-        action_name = str(step.get("action") or "")
-        if step_id not in approved and action_name not in approved:
-            pending.append(step_id or action_name)
-    return pending
-
-
-def execute_needs_confirmation(tool_context: Optional[ToolContext] = None) -> bool:
-    """Ask ADK to pause when a paid or destructive step is not yet approved."""
-    state = getattr(tool_context, "state", None) if tool_context is not None else None
-    getter = getattr(state, "get", None) if state is not None else None
-    if not callable(getter) or getter("create_resources") is not True:
-        return False
-    return bool(_pending_paid_steps(state))
-
-
-def _record_confirmation(tool_context: Optional[ToolContext], state: Any) -> None:
-    confirmation = getattr(tool_context, "tool_confirmation", None) if tool_context is not None else None
-    if confirmation is None or not getattr(confirmation, "confirmed", False):
-        return
-    pending = _pending_paid_steps(state)
-    if not pending or state is None:
-        return
-    approved = list(state.get("approved") or [])
-    for step_id in pending:
-        if step_id not in approved:
-            approved.append(step_id)
-    state["approved"] = approved
-    plan = state.get("planned_plan")
-    if isinstance(plan, dict):
-        updated = dict(plan)
-        updated["approved"] = list(approved)
-        state["planned_plan"] = updated
+def _refused(error: str) -> dict[str, Any]:
+    summary: dict[str, Any] = {"success": False, "executed": False, "error": error, "results": []}
+    summary["reply"] = format_worker_reply(summary)
+    return summary
 
 
 def execute_session_plan(tool_context: Optional[ToolContext] = None) -> dict[str, Any]:
-    """Run the session plan. Honors create_resources, approved, and DRY_RUN."""
+    """Run the plan the user said yes to, once. Honors DRY_RUN."""
     state = getattr(tool_context, "state", None) if tool_context is not None else None
-    _record_confirmation(tool_context, state)
-    getter = getattr(state, "get", None) if state is not None else None
-    plan = getter("planned_plan") if callable(getter) else None
-    if not plan:
-        summary = {
-            "success": False,
-            "executed": False,
-            "error": "No planned_plan is on the session.",
-            "results": [],
-        }
-        summary["reply"] = format_worker_reply(summary)
-        return summary
-    if getter("create_resources") is True and not guard_cleared(state):
-        summary = {
-            "success": False,
-            "executed": False,
-            "error": "The guard has not cleared this exact plan.",
-            "results": [],
-        }
-        summary["reply"] = format_worker_reply(summary)
-        return summary
-    approved = list((getter("approved") if callable(getter) else None) or plan.get("approved") or [])
-    dry_run = getter("create_resources") is not True if callable(getter) else not plan.get("create_resources")
-    summary = execute_plan(plan, approved=approved, dry_run=dry_run)
-    reply = format_worker_reply(summary)
-    summary = dict(summary)
-    summary["reply"] = reply
-    if state is not None:
-        state["worker_results"] = list(summary.get("results") or [])
-        state["worker_summary"] = summary
-        existing = list(state.get("created_resources") or [])
-        for item in _created_from_summary(summary):
-            if item not in existing:
-                existing.append(item)
-        state["created_resources"] = existing
+    if state is None or not state.get("planned_plan"):
+        return _refused("No planned_plan is on the session.")
+    if not may_build(state):
+        return _refused("This plan has no yes from the user, or the guard has not cleared it.")
+    state[AGREED] = ""  # One yes, one run.
+    plan = state.get("planned_plan")
+    summary = dict(execute_plan(plan, approved=list(plan.get("approved") or [])))
+    summary["reply"] = format_worker_reply(summary)
+    state["worker_results"] = list(summary.get("results") or [])
+    state["worker_summary"] = summary
+    existing = list(state.get("created_resources") or [])
+    for item in _created_from_summary(summary):
+        if item not in existing:
+            existing.append(item)
+    state["created_resources"] = existing
     return summary
 
 
@@ -147,7 +85,8 @@ Rules:
    success is false.
 6. A dry run or create_resources=false plan must be described as not executed.
 """,
-        tools=[FunctionTool(execute_session_plan, require_confirmation=execute_needs_confirmation)],
+        tools=[FunctionTool(execute_session_plan)],
+        before_model_callback=always_call("execute_session_plan"),
         mode="single_turn",
     ))
 

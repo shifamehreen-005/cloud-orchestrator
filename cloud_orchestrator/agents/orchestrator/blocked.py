@@ -1,0 +1,83 @@
+"""Why a plan is blocked, in everyday words, and what to do about it."""
+
+from __future__ import annotations
+
+import re
+
+from orchestrator_core.busy import busy_line, is_busy
+
+_AGAIN = ("Then send your request again.", "Luego envía tu petición otra vez.")
+_BILLING = "https://console.cloud.google.com/billing"
+
+# (what the check says, why, what to do), each in English and Spanish. The first match wins.
+_REASONS: tuple[tuple[str, tuple[str, str], tuple[str, str]], ...] = (
+    (
+        r"no google cloud login",
+        ("You are not signed in to Google Cloud.", "No has iniciado sesión en Google Cloud."),
+        (
+            "Run `gcloud auth login` and `gcloud auth application-default login` in your terminal.",
+            "Ejecuta `gcloud auth login` y `gcloud auth application-default login` en tu terminal.",
+        ),
+    ),
+    (
+        r"is not in ALLOWED_PROJECTS",
+        ("Project `{project}` is not on the allowed list.", "El proyecto `{project}` no está en la lista permitida."),
+        ("Add it to `ALLOWED_PROJECTS`, or use a project on the list.", "Agrégalo a `ALLOWED_PROJECTS` o usa un proyecto de la lista."),
+    ),
+    (
+        r"ALLOWED_PROJECTS contains invalid",
+        ("The allowed project list has a project id that is not valid.", "La lista de proyectos permitidos tiene un id no válido."),
+        ("Fix `ALLOWED_PROJECTS` in your settings.", "Corrige `ALLOWED_PROJECTS` en tu configuración."),
+    ),
+    (
+        r"NAME_PREFIX",
+        ("A name in this plan does not start with your chosen prefix.", "Un nombre del plan no empieza con tu prefijo."),
+        ("Use a name that starts with `NAME_PREFIX`.", "Usa un nombre que empiece con `NAME_PREFIX`."),
+    ),
+    (
+        r"billing is not enabled",
+        ("Billing is off for project `{project}`.", "La facturación está desactivada en el proyecto `{project}`."),
+        (f"Turn on billing at {_BILLING}.", f"Activa la facturación en {_BILLING}."),
+    ),
+    (
+        r"no permission to read",
+        ("Your account can't read project `{project}` or its billing.", "Tu cuenta no puede leer el proyecto `{project}` o su facturación."),
+        ("Ask the project owner for access, or use your own project.", "Pide acceso al dueño del proyecto o usa uno tuyo."),
+    ),
+    (
+        r"does not exist or is not visible",
+        ("I can't find project `{project}`.", "No encuentro el proyecto `{project}`."),
+        ("Check the project id.", "Revisa el id del proyecto."),
+    ),
+    (
+        r"lifecycleState is",
+        ("Project `{project}` is not active.", "El proyecto `{project}` no está activo."),
+        ("Restore it, or use another project.", "Restáuralo o usa otro proyecto."),
+    ),
+    (
+        r"budget .* exceeded",
+        ("Your budget for this project is used up.", "Tu presupuesto para este proyecto se agotó."),
+        ("Raise the budget, or remove things you no longer need.", "Sube el presupuesto o quita lo que ya no necesitas."),
+    ),
+    (
+        r"exceeds remaining",
+        ("Google Cloud limits how much you can use, and this plan needs more.", "Google Cloud limita cuánto puedes usar y este plan necesita más."),
+        ("Ask for something smaller, or try another location.", "Pide algo más pequeño o prueba otra ubicación."),
+    ),
+)
+
+
+def blocked_words(status: str, message: str, project: str, language: str) -> tuple[str, str]:
+    """(why, what to do next) for a plan that can't be built now."""
+    pick = 1 if language == "es" else 0
+    if status != "BLOCK":
+        why = ("The safety check did not run, so this plan can't be built yet.",
+               "La revisión de seguridad no se hizo, así que este plan aún no se puede construir.")
+        return why[pick], ("Send your request again.", "Envía tu petición otra vez.")[pick]
+    for pattern, why, then in _REASONS:
+        if re.search(pattern, message, re.I):
+            return why[pick].format(project=project), f"{then[pick]} {_AGAIN[pick]}"
+    if is_busy(message):
+        return busy_line(language), ("Wait a minute, then send your request again.", "Espera un minuto y envía tu petición otra vez.")[pick]
+    why = ("The project check did not pass.", "La revisión del proyecto no pasó.")
+    return f"{why[pick]} {message}".strip(), f"{('Fix this.', 'Corrige esto.')[pick]} {_AGAIN[pick]}"

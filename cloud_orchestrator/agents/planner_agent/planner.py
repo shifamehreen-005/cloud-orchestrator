@@ -9,12 +9,14 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Callable, Optional
 
-from orchestrator_core import naming
+from orchestrator_core import busy, naming
 from orchestrator_core.plain_words import clean_why
-from orchestrator_core.plan import Plan, PlanStep, step_fingerprint
+from orchestrator_core.plan import Plan, PlanStep
 from orchestrator_core.registry import Maturity, get
 from orchestrator_core.results import SECRET_KEYS, redact
 from orchestrator_core.validate import ValidationError, check
+
+from cloud_orchestrator.agents import consent
 
 from .diagram import diagram_payload
 from .menu import load_registry, menu_json, service_of, user_named_service
@@ -43,45 +45,6 @@ _NAME_PARAM_KINDS = {
     "member": "member",
 }
 
-_PLAN_ONLY = re.compile(
-    r"\b(plan only|diagram only|just (show|plan)|do not create|don't create|"
-    r"dont create|without creating|solo (el )?plan|solo muestra|no crees)\b",
-    re.I,
-)
-_CREATE_NOW = re.compile(
-    r"\b(create (it|them|now)|ok create|please create|go ahead and create|"
-    r"set (it |them )?up|provision|build (it|them)|créalo|crear ahora|"
-    r"hazlo ahora|adelante)\b",
-    re.I,
-)
-_APPROVE = re.compile(
-    r"\b(i approve|we approve|approve(d)?|autorizo|apruebo|aprobado)\b",
-    re.I,
-)
-_NOT_NOW = re.compile(
-    r"^\s*plan\b|\b(plan first|show me (the |a )?(plan|diagram)|cancel|never mind|"
-    r"before (you )?creat(e|ing))\b|"
-    r"\b(don't|dont|do not|not|never|no)\s+(\w+\s+){0,2}"
-    r"(create|set|build|make|provision|deploy|crear|crees)\b",
-    re.I,
-)
-_CREATE_VERB = re.compile(
-    r"\b(create|make|build|deploy|provision|launch|spin up|add|store|delete|remove|"
-    r"crea|crear|haz|despliega|agrega|añade|borra|elimina)\b",
-    re.I,
-)
-_AFFIRM = re.compile(r"^\s*(yes|yep|ok|okay|sure|go ahead|do it|proceed|sí|si|dale)\b", re.I)
-# "How do I set up X" asks for information. "Can you create X?" is a request.
-_QUESTION_START = re.compile(
-    r"^\s*(and |but |so )?(how|what|why|which|when|where|who|is|are|does|did|do i|should|"
-    r"cómo|como|qué|cuánto|cuanto|cuál|por qué|dónde)\b",
-    re.I,
-)
-_NOT_APPROVED = re.compile(
-    r"\b(not|don't|dont|never|no)\s+(\w+\s+){0,2}(approve|approved|autorizo|apruebo)\b", re.I
-)
-_APPROVE_ALL = re.compile(r"\b(all|everything|todo|todos|todas)\b", re.I)
-_APPROVE_LIMIT = re.compile(r"\b(only|except|but|not|solo|excepto|menos|pero)\b", re.I)
 _BULK = re.compile(
     r"\b(\d{2,4})\s+(buckets?|vms?|instances?|topics?|secrets?)\b",
     re.I,
@@ -385,13 +348,11 @@ JSON shape:
   "project": "project-id or empty string",
   "region": "region or empty string",
   "name_prefix": "prefix or empty string",
-  "create_resources": false,
   "steps": [
     {{"id": "s1", "action": "service.verb", "params": {{}}, "depends_on": [],
       "why": "what it is for, a full phrase of 8 words or fewer, not copied from the message"}}
   ],
   "questions": [],
-  "approved": [],
   "reply": "short reply in the user's language",
   "service": "only for not_supported: the short product name",
   "closest_action": "only for not_supported: the action name from the menu that comes closest, or empty string",
@@ -424,8 +385,6 @@ Rules:
 - Ask only for what THIS request needs. Do not add Firestore unless the user asked for a database, records, or documents.
 - Pub/Sub is global. Do not ask for a region when the plan is only Pub/Sub topics or subscriptions.
 - Never invent a password or secret. If a secret is needed and the user did not give one, ask.
-- create_resources is decided for THIS turn only. Plan or diagram only means false.
-- Paid or destructive steps need explicit user approval. Put approved step ids or action names in "approved" only after the user approved them.
 - Follow-ups must return the FULL updated plan, not only the new step.
 - If the environment project is "{env_project or "unset"}" and the user did not name another project, use the environment project.
 - Refuse requests to create a huge number of resources (for example 1000 buckets). Ask the user to pick a small number.
@@ -452,7 +411,7 @@ def default_complete(prompt: str) -> str:
 
 
 def _ask(complete_fn: CompleteFn, prompt: str, secrets: tuple[str, ...]) -> str:
-    raw = complete_fn(prompt) or ""
+    raw = busy.retry(lambda: complete_fn(prompt)) or ""
     logger.info("planner model reply: %s", redact(raw, secrets))
     return raw
 
@@ -597,85 +556,9 @@ def _resource_label(step: PlanStep) -> str:
     return step.action
 
 
-def _statements(latest: str) -> str:
-    """The message without its information questions."""
-    sentences = re.split(r"(?<=[.!?])\s+|\n+", latest or "")
-    return " ".join(s for s in sentences if s.strip() and not _QUESTION_START.search(s))
-
-
-def _create_intent(latest: str, pending: str) -> str:
-    """What this message asks for: "explicit", "verb" (the model confirms), or "".
-
-    `pending` is the intent of a request the planner is still asking about. It
-    carries over only while the user is answering those questions.
-    """
-    if _PLAN_ONLY.search(latest or "") or _NOT_NOW.search(latest or ""):
-        return ""
-    text = _statements(latest)
-    if not text.strip():
-        return ""
-    if _CREATE_NOW.search(text):
-        return "explicit"
-    if _CREATE_VERB.search(text):
-        return pending or "verb"
-    return pending
-
-
-def _decide_create_resources(latest: str, intent: str, had_plan: bool, model_flag: Any) -> bool:
-    if intent == "explicit":
-        return True
-    held = _PLAN_ONLY.search(latest or "") or _NOT_NOW.search(latest or "")
-    # A bare "yes" after a shown plan means create, even if the model still
-    # echoes the earlier plan-only wording.
-    if had_plan and not held and bool(_AFFIRM.search(latest or "")):
-        return True
-    if model_flag is not True:
-        return False
-    if intent == "verb":
-        return True
-    return False
-
-
-def _user_approved(latest: str, plan: Plan, shown: Any, executed: bool) -> list[str]:
-    """Step ids the user approved. The model's own "approved" list is ignored.
-
-    Only a step the user has already been shown, unchanged, can be approved.
-    An approval is used up once the plan has been sent to the worker.
-    """
-    shown = shown if isinstance(shown, dict) else {}
-    seen: dict[str, str] = {}
-    for raw in shown.get("steps") or []:
-        step = PlanStep.model_validate(raw)
-        seen[step.id] = step_fingerprint(step)
-    known = [s for s in plan.steps if seen.get(s.id) == step_fingerprint(s)]
-    if _NOT_APPROVED.search(latest or ""):
-        return []
-    earlier = set() if executed else set(shown.get("approved") or [])
-    approved = [s.id for s in known if s.id in earlier]
-    if not _APPROVE.search(latest or ""):
-        return approved
-    text = latest or ""
-    everything = bool(_APPROVE_ALL.search(text)) and not _APPROVE_LIMIT.search(text)
-    if re.search(r"\b(except|excepto|menos|but)\b", text, re.I):
-        return approved  # Ambiguous: ask again rather than approve the exception.
-    for step in known:
-        named = any(
-            re.search(rf"(?<![\w.-]){re.escape(name)}(?![\w-])", text, re.I)
-            for name in (step.id, step.action)
-        )
-        if (everything or named) and step.id not in approved:
-            approved.append(step.id)
-    return approved
-
-
 def _needs_approval(step: PlanStep) -> bool:
     action = get(step.action)
     return bool(action and action.needs_approval)
-
-
-def _is_approved(step: PlanStep, approved: list[str]) -> bool:
-    names = {a.lower() for a in approved}
-    return step.id.lower() in names or step.action.lower() in names
 
 
 def _secret_mentioned(value: str, conversation: str) -> bool:
@@ -788,23 +671,6 @@ def _collect_questions(
         for problem in _validate_step_names(step):
             questions.append(problem)
 
-    pending = [
-        step
-        for step in plan.steps
-        if _needs_approval(step) and not _is_approved(step, plan.approved)
-    ]
-    if pending:
-        labels = ", ".join(f"{s.id} ({s.action}: {_resource_label(s)})" for s in pending)
-        questions.append(
-            _t(
-                language,
-                "These steps cost money or are destructive and need explicit approval: "
-                f"{labels}. Reply with approve and the step id or action name.",
-                "Estos pasos cuestan dinero o son destructivos y necesitan aprobación explícita: "
-                f"{labels}. Responde con apruebo y el id del paso o el nombre de la acción.",
-            )
-        )
-
     # Deduplicate while preserving order.
     seen = set()
     unique = []
@@ -837,10 +703,9 @@ def _plan_from_payload(data: dict[str, Any], env_project: str) -> Plan:
         "project": data.get("project") or env_project or "",
         "region": data.get("region") or "",
         "name_prefix": data.get("name_prefix") or "",
-        "create_resources": bool(data.get("create_resources") or False),
         "steps": data.get("steps") or [],
         "questions": data.get("questions") or [],
-        "approved": data.get("approved") or [],
+        # create_resources and approved stay empty: only the user can set them, in consent.py.
     }
     # Accept a legacy tool_calls list by mapping it onto steps.
     if not payload["steps"] and isinstance(data.get("tool_calls"), list):
@@ -956,6 +821,10 @@ def _start_turn(state: Any) -> None:
         return
     _state_set(state, sess.PLAN_NOTES, [])
     _state_set(state, sess.STEP_WHYS, {})
+    # An old guard verdict or an old yes must never clear a new plan.
+    _state_set(state, sess.GUARD_STATUS, "")
+    _state_set(state, sess.GUARD_PLAN_HASH, "")
+    _state_set(state, consent.AGREED, "")
     if _state_get(state, sess.WORKER_RESULTS):
         _state_set(state, sess.CREATED_RESOURCES, _created_resources(state))
         _state_set(state, sess.WORKER_RESULTS, [])
@@ -1020,7 +889,6 @@ def _message_turn(
             str(step.get("action") or "") for step in parsed.get("steps") or [] if isinstance(step, dict)
         ]
         text = "\n\n".join([text, *replies.left_out(skipped, language)])
-    _state_set(state, sess.PENDING_CREATE, "")
     reply = str(redact(text, secrets))
     _write_clarification(state, [], language, reply)
     return PlannerResult(
@@ -1038,14 +906,13 @@ def _question_turn(
     questions: list[str],
     language: str,
     secrets: tuple[str, ...],
-    made: list[str],
 ) -> PlannerResult:
     reply = replies.only_google_links(str(parsed.get("reply") or ""))
     if not questions:
         questions = [replies.what_to_build(language)]
         reply = ""
     asked = [str(q).strip() for q in _questions_of(parsed) if str(q).strip()]
-    if not reply or asked != questions or replies.claims_work(reply, made):
+    if not reply or asked != questions or replies.claims_work(reply):
         # The model's own text may still ask for something we dropped.
         reply = "\n".join(questions)
     questions = [str(redact(q, secrets)) for q in questions]
@@ -1059,14 +926,101 @@ def _question_turn(
     )
 
 
+def _say(state: Any, text: str, language: str) -> PlannerResult:
+    """End the turn with one of our own lines."""
+    _write_clarification(state, [], language, text)
+    _state_set(state, sess.REPLY_LANGUAGE, language)
+    return PlannerResult(reply=text, needs_clarification=True, language=language, kind="notice")
+
+
+def _consent_turn(state: Any, decision: consent.Decision, language: str) -> PlannerResult:
+    """Act on a yes or a no. Gemini is not asked."""
+    plan = consent.waiting_plan(state)
+    waiting = _state_get(state, consent.WAITING)
+    if decision.kind == consent.NO_PLAN or plan is None:
+        _state_set(state, consent.WAITING, None)
+        return _say(
+            state,
+            _t(
+                language,
+                "There's no plan waiting. Tell me what you want to build.",
+                "No hay ningún plan esperando. Dime qué quieres construir.",
+            ),
+            language,
+        )
+    if decision.kind == consent.NOT_COVERED:
+        agree = consent.how_to_agree(plan.steps, language)
+        return _say(state, _t(language, "Nothing was built yet. ", "Todavía no se construyó nada. ") + agree, language)
+    _state_set(state, consent.WAITING, None)
+    if decision.kind == consent.CANCEL:
+        for key in (sess.CURRENT_PLAN, sess.PLANNED_PLAN):
+            _state_set(state, key, None)
+        for key in (sess.PLAN_HASH, sess.ORIGINAL_USER_REQUEST):
+            _state_set(state, key, "")
+        for key in (sess.CONVERSATION, sess.USER_ANSWERS):
+            _state_set(state, key, [])
+        return _say(
+            state,
+            _t(
+                language,
+                "OK, I cancelled that plan. Nothing was built from it.",
+                "Listo, cancelé ese plan. No se construyó nada.",
+            ),
+            language,
+        )
+    plan.create_resources = True
+    plan.approved = decision.approved
+    result = PlannerResult(
+        reply=_t(language, "Building the plan you agreed to.", "Construyendo el plan que aceptaste."),
+        plan=plan,
+        create_resources=True,
+        diagram_mermaid=diagram_payload(plan.steps)["mermaid"],
+        language=language,
+        kind="plan",
+    )
+    _write_plan(state, plan, result)
+    _state_set(state, consent.AGREED, plan.plan_hash())
+    _state_set(state, sess.PLAN_NOTES, waiting["notes"])
+    _state_set(state, sess.STEP_WHYS, waiting["whys"])
+    return result
+
+
+def _built_earlier(state: Any, language: str) -> str:
+    """What was really built, from worker results only."""
+    names = [str(c.get("resource") or "") for c in _created_resources(state) if c.get("status") != "ok"]
+    shown = ", ".join(f"`{name}`" for name in dict.fromkeys(names) if name)
+    if shown:
+        return _t(language, f"Built earlier in this chat: {shown}.", f"Construido antes en este chat: {shown}.")
+    return _t(
+        language, "Nothing has been built in this chat yet.", "Todavía no se ha construido nada en este chat."
+    )
+
+
 def plan_turn(
     prompt: str,
     state: Optional[dict[str, Any]] = None,
     complete_fn: Optional[CompleteFn] = None,
 ) -> PlannerResult:
-    """Plan one user turn. `complete_fn` is required in tests (scripted replies)."""
+    """Handle one user message. `complete_fn` is required in tests (scripted replies)."""
     load_registry()
+    decision = consent.decide(prompt, state)
     _start_turn(state)
+    if decision.kind != consent.ASK_MODEL:
+        stored = str(_state_get(state, sess.REPLY_LANGUAGE) or "en")
+        return _consent_turn(state, decision, "es" if decision.spanish else stored)
+    try:
+        return _model_turn(prompt, state, complete_fn)
+    except busy.GoogleBusy:
+        language = str(_state_get(state, sess.REPLY_LANGUAGE) or "en")
+        return _say(state, busy.busy_line(language), language)
+
+
+def _model_turn(prompt: str, state: Any, complete_fn: Optional[CompleteFn]) -> PlannerResult:
+    """Ask Gemini. The result is words or a new plan, never a build."""
+    # Whatever comes back, the old plan no longer waits. A plain answer puts it back.
+    waiting = _state_get(state, consent.WAITING)
+    waiting_steps = plan.steps if (plan := consent.waiting_plan(state)) else []
+    _state_set(state, consent.WAITING, None)
     latest = (prompt or "").strip()
     language = detect_language(
         " ".join(
@@ -1093,20 +1047,6 @@ def plan_turn(
             language=language,
         )
     _state_set(state, sess.REPLY_LANGUAGE, language)
-    # Read last turn's values before this turn overwrites them.
-    shown_plan = _state_get(state, sess.CURRENT_PLAN)
-    was_executed = _state_get(state, sess.CREATE_RESOURCES) is True
-    if was_executed and isinstance(shown_plan, dict) and shown_plan.get("approved"):
-        # An approval is used up by a run, also when this turn is only a question.
-        shown_plan = {**shown_plan, "approved": []}
-        _state_set(state, sess.CURRENT_PLAN, shown_plan)
-    had_plan = bool(_state_get(state, sess.PLANNED_TOOL_CALLS))
-    asked = _state_get(state, sess.NEEDS_CLARIFICATION) is True
-    intent = _create_intent(latest, str(_state_get(state, sess.PENDING_CREATE) or "") if asked else "")
-    _state_set(state, sess.PENDING_CREATE, intent)
-    # An old guard verdict must never clear a new plan.
-    _state_set(state, sess.GUARD_STATUS, "")
-    _state_set(state, sess.GUARD_PLAN_HASH, "")
     before = _history(state)
     combined = merge_user_context(latest, state)
     conversation = _conversation_text(state) or latest
@@ -1123,6 +1063,8 @@ def plan_turn(
     raw = ""
     try:
         parsed, raw = _once()
+    except busy.GoogleBusy:
+        raise
     except Exception as first_error:
         logger.info("planner parse failed, repairing once: %s", first_error)
         try:
@@ -1130,6 +1072,8 @@ def plan_turn(
                 "\n\nREPAIR: the previous reply was not valid JSON for the Plan schema. "
                 f"Error: {first_error}. Return one JSON object only."
             )
+        except busy.GoogleBusy:
+            raise
         except Exception as second_error:
             reply = _t(
                 language,
@@ -1145,7 +1089,6 @@ def plan_turn(
             )
 
     assert parsed is not None
-    made = [str(c.get("resource") or "") for c in _created_resources(state)]
     model_questions, asked_product = replies.plain_questions(_questions_of(parsed), conversation)
     if _only_asks_settled_facts(parsed, model_questions, asked_product):
         # It asked only for a region or a prefix. Those have defaults, so ask it to plan.
@@ -1155,17 +1098,26 @@ def plan_turn(
                 "Do not ask about either. Return the full JSON object with the steps."
             )
             model_questions, asked_product = replies.plain_questions(_questions_of(parsed), conversation)
+        except busy.GoogleBusy:
+            raise
         except Exception as error:
             logger.info("planner retry failed: %s", type(error).__name__)
 
-    kind = replies.reply_kind(parsed, made)
+    kind = replies.reply_kind(parsed)
     if kind in replies.MESSAGE_KINDS:
-        text = replies.message_text(kind, parsed, language, made)
+        text = replies.message_text(kind, parsed, language)
+        if not text and replies.claims_work(str(parsed.get("reply") or "")):
+            text = _built_earlier(state, language)
         if text:
+            if waiting_steps and kind in ("answer", "off_topic") and "?" not in text:
+                # Nothing about the plan changed, so it still waits for a yes.
+                _state_set(state, consent.WAITING, waiting)
+                still = _t(language, "Your plan has not changed. ", "Tu plan no ha cambiado. ")
+                text += "\n\n" + still + consent.how_to_agree(waiting_steps, language)
             return _message_turn(state, kind, text, parsed, language, _known_secrets(state), before)
     if kind != "plan":
         # Return the question, never an old plan.
-        return _question_turn(state, parsed, model_questions, language, secrets, made)
+        return _question_turn(state, parsed, model_questions, language, secrets)
 
     env_project = os.getenv("GOOGLE_CLOUD_PROJECT") or ""
     try:
@@ -1177,6 +1129,8 @@ def plan_turn(
                 f"Error: {exc}. Previous reply:\n{redact(raw, secrets)}"
             )
             plan = _plan_from_payload(parsed, env_project)
+        except busy.GoogleBusy:
+            raise
         except Exception as second:
             reply = _t(
                 language,
@@ -1212,11 +1166,6 @@ def plan_turn(
     )
     _state_set(state, sess.STEP_WHYS, _step_whys(parsed, plan, conversation, secrets))
 
-    plan.approved = _user_approved(latest, plan, shown_plan, was_executed)
-    plan.create_resources = _decide_create_resources(
-        latest, intent, had_plan, parsed.get("create_resources")
-    )
-
     bulk = _bulk_refusal(latest, plan.steps, language)
     if bulk:
         _write_clarification(state, [bulk], language, bulk)
@@ -1242,7 +1191,7 @@ def plan_turn(
         # Approval questions still describe the proposed steps in the reply,
         # but the session must not keep an executable stale plan.
         reply_bits = []
-        if parsed.get("reply") and not replies.claims_work(str(parsed.get("reply")), made):
+        if parsed.get("reply") and not replies.claims_work(str(parsed.get("reply"))):
             reply_bits.append(replies.only_google_links(str(parsed.get("reply"))))
         reply_bits.append(
             _t(language, "I need a few details before I can continue:", "Necesito algunos datos antes de continuar:")
@@ -1292,27 +1241,16 @@ def plan_turn(
             )
         )
     summary_lines.extend(notes)
-    if plan.create_resources:
-        summary_lines.append(
-            _t(
-                language,
-                "This turn asks to create resources after the guard check.",
-                "Este turno pide crear recursos después de la revisión del guardia.",
-            )
+    summary_lines.append(
+        _t(
+            language,
+            "This is a plan only. Nothing has been created yet.",
+            "Esto es solo un plan. Todavía no se ha creado nada.",
         )
-    else:
-        summary_lines.append(
-            _t(
-                language,
-                "This is a plan only. Nothing will be created yet.",
-                "Esto es solo un plan. Todavía no se creará nada.",
-            )
-        )
+    )
     summary_lines.extend(offers)
     if diagram["image_markdown"]:
         summary_lines.append(diagram["image_markdown"])
-    if parsed.get("reply"):
-        summary_lines.insert(0, replies.honest(parsed.get("reply"), language, made))
     reply = str(redact("\n".join(summary_lines), secrets))
 
     plan.questions = []
@@ -1321,7 +1259,6 @@ def plan_turn(
         plan=plan,
         questions=[],
         needs_clarification=False,
-        create_resources=bool(plan.create_resources),
         diagram_mermaid=diagram["mermaid"],
         language=language,
         skipped_actions=skipped,

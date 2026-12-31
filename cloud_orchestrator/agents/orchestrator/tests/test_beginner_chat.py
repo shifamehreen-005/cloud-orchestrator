@@ -15,6 +15,7 @@ from orchestrator_core.testing import fake_runner
 
 from cloud_orchestrator.agents.orchestrator.conversation import reply_from_state, run_turn
 from cloud_orchestrator.agents.orchestrator.tests.test_conversation_ux import _happy_cloud
+from cloud_orchestrator.agents.orchestrator.tests.test_consent import shown
 from cloud_orchestrator.agents.planner_agent import replies, session as sess
 from cloud_orchestrator.agents.planner_agent.planner import _system_prompt, plan_turn
 from cloud_orchestrator.agents.worker_hub_agent.execute_plan import reset_execution_state
@@ -266,7 +267,9 @@ def test_left_out_note_covers_unknown_experimental_questions_and_builds():
     assert 'To add it, say "use gke".' in reply
     reply, _ = say("a place for photos", {"steps": steps, "questions": ["How many photos?"]})
     assert reply.startswith("How many photos?") and "I left out" in reply
-    reply, _ = say("create a place for photos", {"steps": steps, "create_resources": True})
+    state: dict[str, Any] = {}
+    say("create a place for photos", {"steps": steps}, state=state)
+    reply, _ = say("yes", state=state)
     assert "### Results" in reply and "I left out" in reply
 
 
@@ -294,8 +297,9 @@ def test_message_kinds_never_build_or_use_a_heading(kind, text):
         assert cloud.commands == []
     assert HEADING not in reply and "Unas preguntas" not in reply
     assert nothing_to_build(state)
-    # The next "yes" shows the plan again instead of building.
-    assert plan_turn("yes", state, model({"steps": [BUCKET], "create_resources": True})).create_resources is False
+    # A plain answer leaves the shown plan waiting. The other kinds close it.
+    waits = kind in ("answer", "off_topic")
+    assert plan_turn("yes", state, model({"steps": [BUCKET]})).create_resources is waits
 
 
 def test_fixed_lines_in_spanish():
@@ -449,8 +453,6 @@ def test_risky_steps_keep_our_wording():
     state: dict[str, Any] = {}
     delete = step("storage.delete_bucket", why="Tidies things up nicely", bucket="demo-x")
     plan_turn("delete demo-x", state, model({"steps": [delete]}))
-    result = plan_turn("I approve s1", state, model({"steps": [delete]}))
-    assert result.plan is not None
     assert state[sess.STEP_WHYS] == {}
 
 
@@ -481,10 +483,10 @@ def test_normal_sentences_are_not_claims(text):
     assert not replies.claims_work(text)
 
 
-def test_a_true_statement_about_an_earlier_build_is_kept():
+def test_what_was_built_earlier_comes_from_results_not_from_the_model():
     state = {sess.CREATED_RESOURCES: [{"action": "storage.create_bucket", "resource": "demo-photos", "status": "created"}]}
-    text = "I created demo-photos."
-    assert say("did you make it", {"kind": "answer", "reply": text}, state=state)[0] == text
+    reply = say("did you make it", {"kind": "answer", "reply": "I created demo-photos and a database."}, state=state)[0]
+    assert reply == "Built earlier in this chat: `demo-photos`."
 
 
 # 7. Check it in your Google Cloud -------------------------------------------
@@ -492,7 +494,9 @@ def test_a_true_statement_about_an_earlier_build_is_kept():
 
 def test_a_real_success_ends_with_a_link_for_each_piece():
     steps = [step("storage.create_bucket", bucket="one-a"), step("storage.create_bucket", "s2", bucket="two-b")]
-    reply, _ = say("create two buckets", {"steps": steps, "create_resources": True})
+    state: dict[str, Any] = {}
+    say("create two buckets", {"steps": steps}, state=state)
+    reply, _ = say("yes", state=state)
     tail = reply.split("Check it in your Google Cloud:")[1]
     assert "/storage/browser/demo-one-a?project=demo-project" in tail
     assert "/storage/browser/demo-two-b?project=demo-project" in tail
@@ -503,23 +507,29 @@ def test_no_check_line_on_dry_run_failure_or_plan(monkeypatch):
     payload = {"steps": [BUCKET], "create_resources": True}
     assert "Check it" not in say("plan a bucket", payload)[0]
     monkeypatch.setenv("DRY_RUN", "true")
-    assert "Check it" not in say("create a bucket", payload)[0]
+    state: dict[str, Any] = {}
+    say("create a bucket", payload, state=state)
+    assert "Check it" not in say("yes", state=state)[0]
     monkeypatch.delenv("DRY_RUN")
     reset_execution_state()
     with fake_runner(strict=False) as cloud:
         _happy_cloud(cloud)
         cloud.on("gcloud", "storage", "buckets", "create", returncode=1, stderr="permission denied")
-        reply = run_turn("create a bucket", state={}, complete_fn=model(payload))
+        state = {}
+        run_turn("create a bucket", state=state, complete_fn=model(payload))
+        reply = run_turn("yes", state=state)
     assert "not finished" in reply and "Check it" not in reply
 
 
 def test_skipped_build_does_not_show_an_earlier_success():
     state: dict[str, Any] = {}
     payload = {"steps": [BUCKET], "create_resources": True}
-    assert "Check it" in say("create a bucket", payload, state=state)[0]
-    plan_turn("create it now", state, model(payload))
-    state[sess.GUARD_STATUS] = "PASS"  # The worker was declined, so nothing ran.
-    reply = reply_from_state(state, "create it now")
+    say("create a bucket", payload, state=state)
+    assert "Check it" in say("yes", state=state)[0]
+    say("create a bucket", payload, state=state)
+    plan_turn("yes", state)
+    state[sess.GUARD_STATUS] = "PASS"  # The worker did not run.
+    reply = reply_from_state(state, "yes")
     assert "Nothing was created" in reply and "Check it" not in reply
     assert state[sess.CREATED_RESOURCES]
 
@@ -539,7 +549,11 @@ def test_a_question_after_a_run_does_not_revive_an_approval():
     payload = {"steps": [vm], "create_resources": True}
     state: dict[str, Any] = {}
     plan_turn("Create a VM", state, model(payload))
-    assert plan_turn("I approve s2", state, model(payload)).create_resources is True
+    shown(state)
+    assert plan_turn("I approve s2", state).create_resources is True
     plan_turn("what does it cost?", state, model({"kind": "answer", "reply": "A few dollars a month."}))
-    assert plan_turn("Create it now", state, model(payload)).needs_clarification
+    assert plan_turn("Create it now", state).create_resources is False
+    plan_turn("Create a VM", state, model(payload))
+    shown(state)
+    assert plan_turn("yes", state).create_resources is False
     assert get("compute.create_vm").needs_approval

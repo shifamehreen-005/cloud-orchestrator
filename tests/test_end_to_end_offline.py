@@ -15,6 +15,7 @@ from orchestrator_core.testing import fake_runner
 
 from cloud_orchestrator.agents.guard_agent.tools.check import check_plan
 from cloud_orchestrator.agents.planner_agent.planner import plan_turn
+from cloud_orchestrator.agents.orchestrator.tests.test_consent import shown
 from cloud_orchestrator.agents.planner_agent import session as sess
 from cloud_orchestrator.agents.worker_hub_agent.execute_plan import (
     execute_plan,
@@ -240,9 +241,12 @@ def test_dorm_request_end_to_end_offline(monkeypatch):
         outputs.append(second.reply)
         assert not second.needs_clarification, second.reply
         assert second.plan is not None
-        assert second.create_resources is True
+        assert second.create_resources is False
         assert [step.action for step in second.plan.steps] == EXPECTED_ACTIONS
         assert "```mermaid" in second.reply or second.diagram_mermaid
+
+        shown(state)
+        assert plan_turn("yes", state=state, complete_fn=model).create_resources is True
 
         report = check_plan(state[sess.PLANNED_PLAN])
         outputs.append(json.dumps(report, default=str))
