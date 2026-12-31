@@ -14,7 +14,7 @@ from orchestrator_core import runner, secrecy
 from orchestrator_core.server import REPO_ROOT
 from orchestrator_core.testing import fake_runner
 from test_secrecy import GOOGLE, OTHER
-from test_web_ui import BUCKET_PLAN, _happy_cloud, scripted_server, yes_to
+from test_web_ui import BUCKET_PLAN, _happy_cloud, only_visitor, scripted_server, yes_to
 
 CHANGED = "The plan changed. Please check it again."
 LOOKS_LIKE_A_KEY = "That looks like a key. Keys go on the Connect step."
@@ -124,22 +124,21 @@ def test_no_plan_is_on_show_while_a_turn_runs(monkeypatch):
         change.start()
         assert thinking.wait(10)
         during = client.get("/api/snapshot").json()
-        late: list = []
-        yes = threading.Thread(target=lambda: late.append(press_yes(client, old)))
-        yes.start()
+        too_soon = press_yes(client, old)
         go_on.set()
         change.join(10)
-        yes.join(10)
+        late = press_yes(client, old)
     assert during["busy"] is True
     assert (during["agree_text"], during["plan_id"], during["plan_hash"], during["plan_steps"]) == ("", "", "", [])
-    assert (late[0]["reply"], late[0]["results"], changes(cloud)) == (CHANGED, [], [])
-    assert late[0]["plan_steps"][0]["name"] == "demo-wedding-photos"
+    assert too_soon["error"]["code"] == "busy"
+    assert (late["reply"], late["results"], changes(cloud)) == (CHANGED, [], [])
+    assert late["plan_steps"][0]["name"] == "demo-wedding-photos"
 
 
 def test_a_change_that_fails_still_withdraws_the_plan(page, monkeypatch):
     client, cloud = page
     old = ask(client, "delete the bucket demo-old")
-    backend = client.app.state.ui.backend
+    backend = only_visitor(client).backend
 
     async def broken(text):
         raise RuntimeError("the turn died before the planner ran")
@@ -157,7 +156,7 @@ def test_the_terminal_chat_keeps_typed_yeses(monkeypatch):
     with fake_runner() as cloud, TestClient(app) as client:
         _happy_cloud(cloud)
         ask(client, "a place for photos")
-        backend = client.app.state.ui.backend
+        backend = only_visitor(client).backend
         client.portal.call(backend.send, "yes")
     assert changes(cloud)
 

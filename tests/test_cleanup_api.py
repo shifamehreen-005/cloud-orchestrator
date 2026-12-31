@@ -10,7 +10,7 @@ from orchestrator_core import ledger, pieces
 from orchestrator_core.testing import fake_runner
 
 from cloud_orchestrator.agents.orchestrator.tests.test_conversation_ux import _happy_cloud
-from test_web_ui import BUCKET_PLAN, TWO_PIECES, FakeChat, scripted_server, yes_to
+from test_web_ui import BUCKET_PLAN, TWO_PIECES, FakeChat, only_visitor, scripted_server, yes_to
 
 
 MARKED = {"cloud-orchestrator-id": "ab12"}
@@ -90,7 +90,7 @@ def test_the_chat_knows_it_is_gone(built):
     page, snap, fr = built
     bucket_goes(fr)
     ask(page, snap)
-    state = page.portal.call(page.app.state.ui.backend.state)
+    state = page.portal.call(only_visitor(page).backend.state)
     assert [(p["action"], p["status"]) for p in state["created_resources"]] == [("storage.delete_bucket", "deleted")]
 
 
@@ -177,7 +177,7 @@ def test_nothing_else_happens_while_pieces_are_removed(built):
 def test_the_page_can_use_it(monkeypatch):
     from orchestrator_core.server import create_app
 
-    with TestClient(create_app(FakeChat(), load_env=False)) as page:
+    with TestClient(create_app(FakeChat, load_env=False)) as page:
         assert page.get("/api/config").json()["features"]["cleanup"] is True
         snap = page.get("/api/snapshot").json()
         assert snap["standing"] == [] and snap["cleanup"]["command"] == ""
@@ -187,7 +187,8 @@ def test_online_the_server_keeps_no_file(monkeypatch):
     monkeypatch.setenv("PUBLIC", "1")
     from orchestrator_core.server import create_app
 
-    assert create_app(FakeChat(), load_env=False).state.ui.ledger.path is None
+    with TestClient(create_app(FakeChat, load_env=False), base_url="https://testserver") as page:
+        assert only_visitor(page).ledger.path is None
 
 
 def test_after_starting_over_the_page_still_names_the_command(built):

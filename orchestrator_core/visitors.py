@@ -1,0 +1,215 @@
+"""Who is on the site. Each visitor has a chat, events, a plan, a list of pieces and a lock of their own.
+
+A random cookie names the visitor. It holds no secret, and only names that this server gave are known.
+Everything is in this program's memory, so the site must run as one program.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextvars
+import secrets
+import threading
+import time
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from functools import partial
+from typing import Any, Callable, Iterator, Optional
+
+from orchestrator_core import events, ledger, secrecy
+from orchestrator_core.web_guard import is_public
+
+EVENT_HISTORY = 500
+IDLE_S = 30 * 60
+SWEEP_S = 60  # How often idle chats are looked for.
+MESSAGES_A_MINUTE = 20
+MOST_VISITORS = 200
+MOST_BUILDS = 3  # Builds and clean-ups at the same moment, for the whole site.
+
+# Builds block a thread for minutes. They get threads of their own, so the site never waits for them.
+_threads = ThreadPoolExecutor(max_workers=32, thread_name_prefix="turn")
+_now = time.monotonic
+
+
+class Refused(Exception):
+    """The answer is no, with a code and plain words for the page."""
+
+    def __init__(self, status: int, code: str, message: str) -> None:
+        super().__init__(code)
+        self.status, self.code, self.message = status, code, message
+
+
+BUSY = "Something is already running. Wait for it to finish, then try again."
+BUILDS_FULL = "Too many people are building right now. Nothing was changed. Try again in a minute."
+TOO_MANY = "That's a lot of messages. Wait a minute, then try again."
+FULL = "Too many people are here right now. Try again in a few minutes."
+GONE = "This session has ended. Start again."
+
+
+class EventHub:
+    """One visitor's events, for the snapshot and for the pages that listen. Thread-safe."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._history: list[dict[str, Any]] = []
+        self._queues: dict[asyncio.Queue, Optional[asyncio.AbstractEventLoop]] = {}
+
+    def history(self) -> list[dict[str, Any]]:
+        with self._lock:
+            return list(self._history)
+
+    def clear(self) -> None:
+        with self._lock:
+            self._history.clear()
+
+    def listen(self) -> tuple[asyncio.Queue, list[dict[str, Any]]]:
+        """A queue of new events, and the ones before it. No event is in both. None in the queue is the end."""
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            loop = None
+        queue: asyncio.Queue = asyncio.Queue()
+        with self._lock:
+            self._queues[queue] = loop
+            return queue, list(self._history)
+
+    def unlisten(self, queue: asyncio.Queue) -> None:
+        with self._lock:
+            self._queues.pop(queue, None)
+
+    def hear(self, event: events.Event) -> None:
+        payload = secrecy.for_people(event.to_dict(), ())
+        with self._lock:
+            self._history = [*self._history, payload][-EVENT_HISTORY:]
+        self._pass_on(payload)
+
+    def close(self) -> None:
+        self.clear()
+        self._pass_on(None)
+
+    def _pass_on(self, item: Optional[dict[str, Any]]) -> None:
+        with self._lock:
+            listening = list(self._queues.items())
+        for queue, loop in listening:
+            try:
+                if loop is not None:
+                    loop.call_soon_threadsafe(queue.put_nowait, item)
+            except RuntimeError:
+                pass  # That loop is closed, so nobody listens.
+
+
+class Visitor:
+    def __init__(self, backend: Any) -> None:
+        self.backend = backend
+        self.hub = EventHub()
+        self.lock = asyncio.Lock()  # One turn, clean-up or restart at a time.
+        self.messages: list[dict[str, str]] = []
+        self.busy = False  # A turn is running, so no plan can get a yes.
+        self.ledger = ledger.Ledger(ledger.default_path())  # What this session really made.
+        self.last_used = _now()
+        self._sent: deque[float] = deque()
+
+    @property
+    def unused(self) -> bool:
+        return not self.messages and not self.ledger.pieces and not self.lock.locked()
+
+    def count_message(self) -> None:
+        """On your own computer there is no limit."""
+        now = _now()
+        while self._sent and self._sent[0] <= now - 60:
+            self._sent.popleft()
+        if is_public() and len(self._sent) >= MESSAGES_A_MINUTE:
+            raise Refused(429, "too_many", TOO_MANY)
+        self._sent.append(now)
+
+    @contextmanager
+    def working(self) -> Iterator[None]:
+        """Everything the agents, the worker and clean-up do for this visitor happens inside this block.
+
+        It is the one place that says for whom the server works. K1b and K1c hold the Gemini key and the
+        Google Cloud code of this one request here too, as a ContextVar that is set and reset next to these
+        two. in_thread() carries it to the worker's thread, and it is gone when the block ends.
+        """
+        self.busy = True
+        try:
+            with events.heard_by(self.hub.hear), ledger.using(self.ledger):
+                yield
+        finally:
+            self.busy = False
+            self.last_used = _now()
+
+    async def start_over(self) -> None:
+        await self.backend.reset()
+        self.messages.clear()
+        self.hub.clear()
+        self.ledger = ledger.Ledger(ledger.default_path())
+
+
+async def in_thread(call: Callable[..., Any], *args: Any) -> Any:
+    """Runs a call that blocks, still for the same visitor."""
+    context = contextvars.copy_context()
+    return await asyncio.get_running_loop().run_in_executor(_threads, partial(context.run, call, *args))
+
+
+class Visitors:
+    """Everybody who is here. Only the server's own loop changes it."""
+
+    def __init__(self, new_backend: Callable[[], Any]) -> None:
+        self._new_backend = new_backend
+        self._here: dict[str, Visitor] = {}
+        self._builds = 0
+
+    def all(self) -> list[Visitor]:
+        return list(self._here.values())
+
+    def find(self, name: str, use: bool = True) -> Optional[Visitor]:
+        """`use` is False for what a page does by itself, so an open tab alone keeps nothing alive."""
+        visitor = self._here.get(name)
+        if visitor is None:
+            return None
+        if self._idle(visitor):
+            self.end(name)
+            return None
+        if use:
+            visitor.last_used = _now()
+        return visitor
+
+    def open(self) -> tuple[str, Visitor]:
+        self.sweep()
+        if len(self._here) >= MOST_VISITORS:
+            self._make_room()
+        name, visitor = secrets.token_urlsafe(32), Visitor(self._new_backend())
+        self._here[name] = visitor
+        return name, visitor
+
+    def end(self, name: str) -> None:
+        """A build that still runs goes on to its end, but nobody can reach this chat any more."""
+        if visitor := self._here.pop(name, None):
+            visitor.hub.close()
+
+    def sweep(self) -> None:
+        for name, visitor in list(self._here.items()):
+            if self._idle(visitor):
+                self.end(name)
+
+    @contextmanager
+    def building(self) -> Iterator[None]:
+        if self._builds >= MOST_BUILDS:
+            raise Refused(503, "busy", BUILDS_FULL)
+        self._builds += 1
+        try:
+            yield
+        finally:
+            self._builds -= 1
+
+    @staticmethod
+    def _idle(visitor: Visitor) -> bool:
+        """On your own computer a chat stays until you end it or stop the program."""
+        return is_public() and not visitor.lock.locked() and _now() - visitor.last_used > IDLE_S
+
+    def _make_room(self) -> None:
+        free = [(v.last_used, name) for name, v in self._here.items() if v.unused or not (is_public() or v.lock.locked())]
+        if not free:
+            raise Refused(503, "full", FULL)
+        self.end(min(free)[1])

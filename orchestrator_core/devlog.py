@@ -17,6 +17,7 @@ from datetime import datetime
 from typing import Any, Callable, Iterable, Optional, TextIO
 
 from orchestrator_core import events, secrecy
+from orchestrator_core.web_guard import is_public
 
 logger = logging.getLogger("orchestrator_core.devlog")
 
@@ -232,7 +233,8 @@ class DevLogger:
     def handle(self, event: events.Event) -> None:
         payload = _safe_event_dict(event)
         self._note_timing(payload)
-        self.records.append(payload)
+        if not is_public():  # Online, nothing about a visitor is kept after their chat.
+            self.records.append(payload)
         if not self.force and not _print_enabled():
             if payload.get("kind") == "summary":
                 self.print_summary()

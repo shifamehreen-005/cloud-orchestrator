@@ -1,7 +1,9 @@
 from __future__ import annotations
 import time
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field, asdict
-from typing import Any, Callable
+from typing import Any, Callable, Iterator, Optional
 
 AGENTS = {"orchestrator": "🧭", "planner": "🧠", "guard": "🛡️", "worker": "🔧", "gcloud": "☁️"}
 KINDS = {"phase", "question", "plan", "step_start", "step_end", "summary", "error", "info"}
@@ -26,10 +28,22 @@ def subscribe(fn: Callable[[Event], None]) -> Callable[[], None]:
     _subscribers.append(fn)
     return lambda: _subscribers.remove(fn) if fn in _subscribers else None
 
+_listener: ContextVar[Optional[Callable[[Event], None]]] = ContextVar("who_hears_the_events", default=None)
+
+@contextmanager
+def heard_by(fn: Callable[[Event], None]) -> Iterator[None]:
+    """`fn` hears what happens inside this block, and nothing else. `subscribe` hears everybody."""
+    mark = _listener.set(fn)
+    try:
+        yield
+    finally:
+        _listener.reset(mark)
+
 def emit(kind: str, agent: str, message: str, **kw: Any) -> Event:
     from orchestrator_core.results import redact
     ev = Event(kind=kind, agent=agent, message=redact(message), **{k: redact(v) for k, v in kw.items()})
-    for fn in list(_subscribers):
+    own = _listener.get()
+    for fn in [*_subscribers, *([own] if own else [])]:
         try:
             fn(ev)
         except Exception:

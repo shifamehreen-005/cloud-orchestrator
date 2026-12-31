@@ -38,6 +38,18 @@ def _host_name(host: str) -> str:
     return name if not port or port.isdigit() else ""
 
 
+def cookie_name(headers: Headers) -> str:
+    """Browsers keep one cookie jar for all ports of a computer, so two local servers need two names."""
+    if is_public():
+        return "__Host-chat"  # Browsers take this name only from the site itself, over https.
+    port = headers.get("host", "").rpartition(":")[2]
+    return f"chat_{port}" if port.isdigit() else "chat"
+
+
+def _cookie(name: str, headers: Headers) -> str:
+    return f"{cookie_name(headers)}={name}; Path=/; HttpOnly; SameSite=Strict{'; Secure' if is_public() else ''}"
+
+
 class WebGuard:
     """Refuses unknown Host names and changes asked for by another site."""
 
@@ -49,15 +61,21 @@ class WebGuard:
             return await self.app(scope, receive, send)
         path = scope["path"]
 
+        headers_in = Headers(scope=scope)
+
         async def send_with_headers(message: Any) -> None:
             if message["type"] == "http.response.start":
                 headers = MutableHeaders(scope=message)
                 headers["Content-Security-Policy"] = _DIAGRAM_POLICY if path.startswith("/dag-ui/") else _PAGE_POLICY
                 headers["X-Content-Type-Options"] = "nosniff"
                 headers["Referrer-Policy"] = "no-referrer"
+                if path == "/dag" or path.startswith("/api/"):
+                    headers["Cache-Control"] = "no-store"  # It is about one visitor.
+                if name := scope.get("state", {}).get("new_visitor"):
+                    headers.append("Set-Cookie", _cookie(name, headers_in))
             await send(message)
 
-        refusal = self._refusal(scope["method"], path, Headers(scope=scope))
+        refusal = self._refusal(scope["method"], path, headers_in)
         if refusal:
             answer = JSONResponse({"error": {"code": "refused", "message": refusal}}, status_code=403)
             return await answer(scope, receive, send_with_headers)

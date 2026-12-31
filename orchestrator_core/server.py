@@ -18,25 +18,24 @@ import json
 import logging
 import mimetypes
 import os
-import threading
 import time
 import uuid
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 from pathlib import Path
 from typing import Annotated, Any, AsyncIterator, Callable, Mapping, Optional, Protocol
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, SecretStr, StrictBool, field_validator
 
 from orchestrator_core import built, clean_up, ledger, notes, pieces, secrecy, secret_box, terminal
 from orchestrator_core.console import console_url
-from orchestrator_core.events import Event, subscribe
 from orchestrator_core.plain_words import type_name
 from orchestrator_core.registry import discover, get
-from orchestrator_core.web_guard import WebGuard, allowed_hosts, is_public
+from orchestrator_core.visitors import BUSY, GONE, SWEEP_S, EventHub, Refused, Visitor, Visitors, in_thread
+from orchestrator_core.web_guard import WebGuard, allowed_hosts, cookie_name, is_public
 
 logger = logging.getLogger("orchestrator_core.server")
 
@@ -61,7 +60,6 @@ APP_NAME = "cloud-orchestrator-ui"
 USER_ID = "local-user"
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8080
-EVENT_HISTORY = 500
 PLAN_CHANGED = "The plan changed. Please check it again."
 LIST_CHANGED = "The list of pieces changed. Check it, then press Remove everything again."
 KEY_IN_MESSAGE = "That looks like a key. Keys go on the Connect step."
@@ -311,65 +309,6 @@ def diagram_payload(state: Mapping[str, Any], history: list[dict[str, Any]]) -> 
     return scrub(payload, secrets)
 
 
-class EventHub:
-    """Fan-out from the process event bus to SSE clients. Thread-safe."""
-
-    def __init__(self) -> None:
-        self._lock = threading.Lock()
-        self._history: list[dict[str, Any]] = []
-        self._queues: list[asyncio.Queue] = []
-        self._loop: Optional[asyncio.AbstractEventLoop] = None
-        self._unsubscribe: Optional[Callable[[], None]] = None
-
-    def start(self, loop: asyncio.AbstractEventLoop) -> None:
-        self._loop = loop
-        if self._unsubscribe is None:
-            self._unsubscribe = subscribe(self._on_event)
-
-    def stop(self) -> None:
-        if self._unsubscribe is not None:
-            self._unsubscribe()
-            self._unsubscribe = None
-        with self._lock:
-            self._queues.clear()
-
-    def history(self) -> list[dict[str, Any]]:
-        with self._lock:
-            return list(self._history)
-
-    def clear(self) -> None:
-        with self._lock:
-            self._history.clear()
-
-    def listen(self) -> tuple[asyncio.Queue, list[dict[str, Any]]]:
-        """A queue of new events, and the ones before it. No event is in both."""
-        queue: asyncio.Queue = asyncio.Queue()
-        with self._lock:
-            self._queues.append(queue)
-            return queue, list(self._history)
-
-    def unlisten(self, queue: asyncio.Queue) -> None:
-        with self._lock:
-            if queue in self._queues:
-                self._queues.remove(queue)
-
-    def _on_event(self, event: Event) -> None:
-        payload = scrub(event.to_dict())
-        with self._lock:
-            self._history.append(payload)
-            if len(self._history) > EVENT_HISTORY:
-                self._history = self._history[-EVENT_HISTORY:]
-            queues = list(self._queues)
-        loop = self._loop
-        if loop is None:
-            return
-        for queue in queues:
-            try:
-                loop.call_soon_threadsafe(queue.put_nowait, payload)
-            except RuntimeError:
-                pass
-
-
 class AdkChatBackend:
     """Wrap ADK InMemoryRunner.run_async for a Workflow or agent root."""
 
@@ -398,7 +337,9 @@ class AdkChatBackend:
 
     async def reset(self) -> None:
         self._ensure_runner()
-        self._session_id = ""
+        old, self._session_id = self._session_id, ""
+        if old:
+            await self._runner.session_service.delete_session(app_name=self._app_name, user_id=USER_ID, session_id=old)
         await self._create_session()
 
     async def _create_session(self) -> None:
@@ -420,7 +361,7 @@ class AdkChatBackend:
         try:
             # The agents' tools block while gcloud runs. On this loop they would also hold
             # back /events, and every piece would land at once when the turn is over.
-            return await asyncio.to_thread(asyncio.run, turn)
+            return await in_thread(asyncio.run, turn)
         finally:
             self._before_turn = None
 
@@ -465,16 +406,6 @@ class AdkChatBackend:
         if session is None:
             return {}
         return dict(session.state or {})
-
-
-class AppState:
-    def __init__(self, backend: ChatBackend, hub: EventHub) -> None:
-        self.backend = backend
-        self.hub = hub
-        self.lock = asyncio.Lock()
-        self.messages: list[dict[str, str]] = []
-        self.busy = False  # A turn is running, so no plan can get a yes.
-        self.ledger = ledger.Ledger(ledger.default_path())  # What this session really made.
 
 
 def _diagram(session_state: Mapping[str, Any], history: list[dict[str, Any]], busy: bool) -> dict[str, Any]:
@@ -536,10 +467,11 @@ def build_snapshot(
 
 
 def create_app(
-    backend: Optional[ChatBackend] = None,
+    new_backend: Callable[[], ChatBackend] = AdkChatBackend,
     *,
     load_env: bool = True,
 ) -> FastAPI:
+    """`new_backend` makes the chat of one visitor. It is called once for each."""
     if load_env:
         try:
             from cloud_orchestrator.load_env import load_repo_env
@@ -560,24 +492,57 @@ def create_app(
     except Exception:
         logger.info("developer terminal logs were not installed")
 
-    hub = EventHub()
-    chat = backend if backend is not None else AdkChatBackend()
-    state = AppState(chat, hub)
+    visitors = Visitors(new_backend)
+
+    async def forget_idle() -> None:
+        while True:
+            await asyncio.sleep(SWEEP_S)
+            visitors.sweep()
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        hub.start(asyncio.get_running_loop())
-        try:
-            await chat.start()
-        except Exception as exc:
-            logger.info("chat backend start deferred: %s", type(exc).__name__)
+        if new_backend is AdkChatBackend:
+            try:
+                importlib.import_module("cloud_orchestrator.agents")  # Slow the first time, so not in somebody's turn.
+            except Exception as exc:
+                logger.info("loading the agents was deferred: %s", type(exc).__name__)
+        sweeping = asyncio.create_task(forget_idle())
         yield
-        hub.stop()
+        sweeping.cancel()
 
     # No /docs page: it would load its scripts from another site.
     app = FastAPI(title="Cloud Orchestrator", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
-    app.state.ui = state
+    app.state.visitors = visitors
     app.add_middleware(WebGuard, hosts=allowed_hosts())
+
+    def who(request: Request, use: bool = True) -> Optional[Visitor]:
+        return visitors.find(request.cookies.get(cookie_name(request.headers), ""), use)
+
+    def welcome(request: Request) -> Visitor:
+        """A new chat. The answer to this request carries its cookie, see WebGuard."""
+        request.state.new_visitor, visitor = visitors.open()
+        return visitor
+
+    def must_be_here(request: Request) -> Visitor:
+        """The chat this request belongs to. If it has ended, the page hears that and gets a new one."""
+        if visitor := who(request):
+            return visitor
+        visitor = welcome(request)
+        if cookie_name(request.headers) in request.cookies:
+            raise Refused(410, "session_gone", GONE)
+        return visitor
+
+    def one_at_a_time(visitor: Visitor) -> asyncio.Lock:
+        if visitor.lock.locked():
+            raise Refused(409, "busy", BUSY)
+        return visitor.lock
+
+    async def snapshot_of(visitor: Visitor) -> dict[str, Any]:
+        return build_snapshot(await visitor.backend.state(), visitor.hub, visitor.messages, visitor.busy, visitor.ledger)
+
+    @app.exception_handler(Refused)
+    async def refused(_request: Request, exc: Refused) -> JSONResponse:
+        return JSONResponse({"error": {"code": exc.code, "message": exc.message}}, status_code=exc.status)
 
     @app.exception_handler(RequestValidationError)
     async def bad_request(_request: Request, exc: RequestValidationError) -> JSONResponse:
@@ -622,39 +587,48 @@ def create_app(
         return FileResponse(path)
 
     @app.get("/api/snapshot")
-    async def snapshot() -> dict[str, Any]:
-        session_state = await chat.state()
-        return build_snapshot(session_state, hub, state.messages, state.busy, state.ledger)
+    async def snapshot(request: Request) -> dict[str, Any]:
+        """Looking never starts a chat. Every page asks this, and two new chats at once would lose one."""
+        if visitor := who(request):
+            return await snapshot_of(visitor)
+        return build_snapshot({}, EventHub(), [], book=ledger.Ledger(ledger.default_path()))
+
+    @app.post("/api/session/start")
+    async def start_session(request: Request) -> dict[str, Any]:
+        """The build page asks this once when it opens. The chat that is already there goes on."""
+        return await snapshot_of(who(request) or welcome(request))
 
     @app.post("/api/session/reset")
-    async def reset_session() -> dict[str, Any]:
-        async with state.lock:
-            await chat.reset()
-            state.messages.clear()
-            hub.clear()
-            state.ledger = ledger.Ledger(ledger.default_path())
-        session_state = await chat.state()
-        return build_snapshot(session_state, hub, state.messages, book=state.ledger)
+    async def reset_session(request: Request) -> dict[str, Any]:
+        visitor = who(request) or welcome(request)
+        async with one_at_a_time(visitor):
+            await visitor.start_over()
+        return await snapshot_of(visitor)
+
+    @app.post("/api/session/end")
+    async def end_session(request: Request) -> dict[str, Any]:
+        """Sent as the tab closes. The cookie stays, but it names nothing now."""
+        visitors.end(request.cookies.get(cookie_name(request.headers), ""))
+        return {"ok": True}
 
     @app.post("/api/cleanup")
-    async def remove_pieces(body: CleanupIn) -> Any:
+    async def remove_pieces(body: CleanupIn, request: Request) -> Any:
         """Removes pieces from this session's list. The yes must name them and the list it was given for."""
         def refuse(code: str, status: int) -> JSONResponse:
             return JSONResponse({"error": {"code": code, "message": LIST_CHANGED}}, status_code=status)
 
-        async with state.lock:  # No build can add to the list, and no second clean-up can start.
-            book = state.ledger
+        visitor = must_be_here(request)
+        chat = visitor.backend
+        async with one_at_a_time(visitor):  # No build can add to the list, and no second clean-up can start.
+            book = visitor.ledger
             items = book.pieces
             if set(body.ids) - {piece.id for piece in items}:
                 return refuse("unknown_piece", 400)
             if body.list_hash != ledger.list_hash(items):
                 return refuse("list_changed", 409)
             language = str((await chat.state()).get("reply_language") or "en")
-            state.busy = True
-            try:
-                results = await asyncio.to_thread(clean_up.clean_up, book, body.ids, language)
-            finally:
-                state.busy = False
+            with visitors.building(), visitor.working():
+                results = await in_thread(clean_up.clean_up, book, body.ids, language)
             if forget := getattr(chat, "forget", None):
                 await forget(results)
             return scrub({
@@ -680,12 +654,15 @@ def create_app(
         if secrecy.holds_key(text, [request.headers.get(name, "") for name in KEY_HEADERS]):
             # Before the lock, the log and the session, so it is kept nowhere.
             return JSONResponse({"error": {"code": "key_in_message", "message": KEY_IN_MESSAGE}}, status_code=400)
-        async with state.lock:  # Nothing can change the plan between this check and the turn.
+        visitor = must_be_here(request)
+        visitor.count_message()
+        chat = visitor.backend
+        async with one_at_a_time(visitor):  # Nothing can change the plan between this check and the turn.
             before = await chat.state()
             from_button = body.plan_id is not None or body.plan_hash is not None
             is_yes = consent.reads_as_yes(text, before)
             if (from_button or is_yes) and not consent.is_waiting(before, body.plan_id or "", body.plan_hash or ""):
-                snap = build_snapshot(before, hub, state.messages, book=state.ledger)
+                snap = build_snapshot(before, visitor.hub, visitor.messages, book=visitor.ledger)
                 return {**snap, "reply": PLAN_CHANGED, "plan_changed": True}
             logger.info("chat turn chars=%s", len(text))
             typed = None
@@ -696,17 +673,17 @@ def create_app(
                     return JSONResponse({"error": {"code": "bad_password", "message": f"{wrong} Nothing was built."}}, status_code=400)
             # The turn wipes `typed`, so the values to hide in its answer are kept here until it is sent.
             hide = tuple(value for fields in (typed or {}).values() for value in fields.values())
-            state.busy, failed = True, False
-            try:
-                with ledger.using(state.ledger):
-                    reply = await (chat.send(text) if typed is None else chat.send(text, typed))
-            except Exception as exc:
-                logger.info("chat turn failed: %s", type(exc).__name__)
-                failed = True
-                then = "Try again in a moment." if is_public() else "Check the terminal for a redacted error, then try again."
-                reply = f"The orchestrator could not finish that turn. {then}"
-            finally:
-                state.busy = False
+            failed = False
+            # When too many others are building, this stops here and the plan still waits.
+            with visitors.building() if is_yes else nullcontext():
+                try:
+                    with visitor.working():
+                        reply = await (chat.send(text) if typed is None else chat.send(text, typed))
+                except Exception as exc:
+                    logger.info("chat turn failed: %s", type(exc).__name__)
+                    failed = True
+                    then = "Try again in a moment." if is_public() else "Check the terminal for a redacted error, then try again."
+                    reply = f"The orchestrator could not finish that turn. {then}"
             session_state = await chat.state()
             planned = session_state.get(PLAN_TURN_ID) != before.get(PLAN_TURN_ID)
             if not is_yes and not planned and consent.waiting_plan(session_state) and (off := getattr(chat, "withdraw", None)):
@@ -715,18 +692,24 @@ def create_app(
             secrets = (*hide, *secrecy.collect(session_state))
             safe_reply = str(scrub(reply or "", secrets) or "")
             # Read the same way as the agents did: a bare answer can be a password too.
-            state.messages.append({"role": "user", "text": str(scrub(secrecy.hide_typed(text, before), secrets))})
-            state.messages.append({"role": "assistant", "text": safe_reply})
-            snap = build_snapshot(session_state, hub, state.messages, book=state.ledger)
+            visitor.messages.append({"role": "user", "text": str(scrub(secrecy.hide_typed(text, before), secrets))})
+            visitor.messages.append({"role": "assistant", "text": safe_reply})
+            snap = build_snapshot(session_state, visitor.hub, visitor.messages, book=visitor.ledger)
             return {**scrub(snap, hide), "reply": safe_reply, "failed": failed}
 
     @app.get("/dag")
-    async def dag() -> dict[str, Any]:
-        session_state = await chat.state()
-        return _diagram(session_state, hub.history(), state.busy)
+    async def dag(request: Request) -> dict[str, Any]:
+        visitor = who(request)
+        if visitor is None:
+            return _diagram({}, [], False)
+        return _diagram(await visitor.backend.state(), visitor.hub.history(), visitor.busy)
 
     @app.get("/events")
-    async def events_stream(request: Request) -> StreamingResponse:
+    async def events_stream(request: Request) -> Response:
+        visitor = who(request, use=False)
+        if visitor is None:
+            return Response(status_code=204)  # Tells the browser not to ask again by itself.
+        hub = visitor.hub
         queue, past = hub.listen()
 
         async def generate() -> AsyncIterator[str]:
@@ -743,6 +726,8 @@ def create_app(
                     except asyncio.TimeoutError:
                         yield ": keepalive\n\n"
                         continue
+                    if item is None:
+                        break  # This chat has ended.
                     yield f"data: {json.dumps(item)}\n\n"
             finally:
                 hub.unlisten(queue)

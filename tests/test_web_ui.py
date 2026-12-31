@@ -70,7 +70,8 @@ def scripted_server(monkeypatch, planner_replies: list[Any]) -> Any:
     for name in ("ALLOWED_PROJECTS", "DRY_RUN", "GOOGLE_CLOUD_LOCATION"):
         monkeypatch.delenv(name, raising=False)
     install_fake_llm(planner_replies)
-    return create_app(AdkChatBackend(build_workflow()), load_env=False)
+    workflow = build_workflow()  # One for everybody, as on the real server.
+    return create_app(lambda: AdkChatBackend(workflow), load_env=False)
 
 
 def yes_to(shown: dict[str, Any]) -> dict[str, Any]:
@@ -78,8 +79,15 @@ def yes_to(shown: dict[str, Any]) -> dict[str, Any]:
     return {"message": shown["agree_text"], "plan_id": shown["plan_id"], "plan_hash": shown["plan_hash"]}
 
 
+def only_visitor(client: TestClient) -> Any:
+    """The server's side of the one chat this test has. It starts the chat if there is none."""
+    client.post("/api/session/start")
+    [visitor] = client.app.state.visitors.all()
+    return visitor
+
+
 def _client(turns: list[dict[str, Any]] | None = None) -> TestClient:
-    return TestClient(create_app(FakeChat(turns), load_env=False))
+    return TestClient(create_app(lambda: FakeChat(turns), load_env=False))
 
 
 def test_snapshot_starts_empty():
@@ -212,13 +220,9 @@ def test_fake_events_drive_progress_and_results():
 
 
 def test_events_are_redacted_in_snapshot():
-    with _client() as client:
-        emit(
-            "info",
-            "worker",
-            "using password field",
-            data={"password": PASSWORD, "bucket": "dorm-photos"},
-        )
+    said = {"kind": "info", "agent": "worker", "message": "using password field", "data": {"password": PASSWORD, "bucket": "dorm-photos"}}
+    with _client([{"events": [said]}]) as client:
+        client.post("/api/chat", json={"message": "hi"})
         snap = client.get("/api/snapshot").json()
         blob = json.dumps(snap)
         assert PASSWORD not in blob
@@ -235,7 +239,8 @@ def _free_port() -> int:
 
 
 def test_sse_streams_bus_events():
-    app = create_app(FakeChat(), load_env=False)
+    said = {"kind": "step_end", "agent": "worker", "message": "bucket-ready", "status": "created", "action": "storage.create_bucket"}
+    app = create_app(lambda: FakeChat([{"events": [said]}]), load_env=False)
     port = _free_port()
     config = uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning")
     server = uvicorn.Server(config)
@@ -247,19 +252,15 @@ def test_sse_streams_bus_events():
     assert server.started
     received: list[str] = []
     try:
-        with httpx.stream("GET", f"http://127.0.0.1:{port}/events", timeout=5.0) as response:
+        base = f"http://127.0.0.1:{port}"
+        cookies = httpx.post(f"{base}/api/session/start").cookies
+        with httpx.stream("GET", f"{base}/events", cookies=cookies, timeout=5.0) as response:
             assert response.status_code == 200
             assert "text/event-stream" in response.headers["content-type"]
 
             def emit_later() -> None:
                 time.sleep(0.2)
-                emit(
-                    "step_end",
-                    "worker",
-                    "bucket-ready",
-                    status="created",
-                    action="storage.create_bucket",
-                )
+                httpx.post(f"{base}/api/chat", json={"message": "hi"}, cookies=cookies)
 
             threading.Thread(target=emit_later, daemon=True).start()
             for line in response.iter_lines():
@@ -277,19 +278,19 @@ def test_sse_streams_bus_events():
 
 def test_a_new_listener_gets_each_event_once():
     hub = EventHub()
-    hub._on_event(Event("info", "worker", "before"))
+    hub.hear(Event("info", "worker", "before"))
     queue, past = hub.listen()
-    hub._on_event(Event("info", "worker", "after"))
+    hub.hear(Event("info", "worker", "after"))
     assert [item["message"] for item in past] == ["before"]
     assert queue.empty()  # No loop is running, so "after" was not queued here.
     assert len(hub.history()) == 2
 
 
 def test_reset_clears_session_and_events():
-    turns = [{"reply": "hello", "state": {"planned_project_id": "demo-project"}}]
+    said = {"kind": "info", "agent": "planner", "message": "still here"}
+    turns = [{"reply": "hello", "state": {"planned_project_id": "demo-project"}, "events": [said]}]
     with _client(turns) as client:
-        client.post("/api/chat", json={"message": "hi"})
-        emit("info", "planner", "still here")
+        assert client.post("/api/chat", json={"message": "hi"}).json()["progress"]
         cleared = client.post("/api/session/reset").json()
         assert cleared["messages"] == []
         assert cleared["progress"] == []
@@ -321,7 +322,7 @@ def test_pieces_reach_the_page_one_at_a_time(monkeypatch):
         heard: list[tuple[str, str]] = []
 
         def listen() -> None:
-            with httpx.stream("GET", f"{base}/events", timeout=30) as response:
+            with httpx.stream("GET", f"{base}/events", cookies=cookies, timeout=30) as response:
                 for line in response.iter_lines():
                     event = json.loads(line[6:]) if line.startswith("data: ") else {}
                     if event.get("kind") in {"step_start", "step_end"}:
@@ -332,10 +333,11 @@ def test_pieces_reach_the_page_one_at_a_time(monkeypatch):
                             return
 
         try:
-            shown = httpx.post(f"{base}/api/chat", json={"message": "photos and a topic"}, timeout=30).json()
+            cookies = httpx.post(f"{base}/api/session/start").cookies
+            shown = httpx.post(f"{base}/api/chat", json={"message": "photos and a topic"}, cookies=cookies, timeout=30).json()
             listener = threading.Thread(target=listen, daemon=True)
             listener.start()
-            built = httpx.post(f"{base}/api/chat", json=yes_to(shown), timeout=30).json()
+            built = httpx.post(f"{base}/api/chat", json=yes_to(shown), cookies=cookies, timeout=30).json()
             listener.join(timeout=10)
         finally:
             server.should_exit = True

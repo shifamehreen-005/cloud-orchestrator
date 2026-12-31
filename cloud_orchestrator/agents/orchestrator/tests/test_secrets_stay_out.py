@@ -46,7 +46,8 @@ class Page:
         monkeypatch.setenv("FAKE_LLM", "1")
         devlog.uninstall()
         self.backend = server.AdkChatBackend(build_workflow())
-        self.client = TestClient(server.create_app(self.backend, load_env=False))
+        self.client = TestClient(server.create_app(lambda: self.backend, load_env=False))
+        self.client.post("/api/session/start")  # The page does this when it opens.
         devlog.install(stream=self.terminal, style="json", level=logging.DEBUG, force=True)
         self.stop = events.subscribe(lambda e: self.seen.append(e.to_dict()))
 

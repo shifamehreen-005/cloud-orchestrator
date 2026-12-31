@@ -8,7 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from orchestrator_core.server import PAGES, REPO_ROOT, create_app
-from test_web_ui import FakeChat
+from test_web_ui import FakeChat, only_visitor
 
 WEB = REPO_ROOT / "web"
 
@@ -17,7 +17,7 @@ def client(monkeypatch, public_host: str | None = None, base: str = "http://127.
     monkeypatch.delenv("PUBLIC_HOST", raising=False)
     if public_host is not None:
         monkeypatch.setenv("PUBLIC_HOST", public_host)
-    return TestClient(create_app(FakeChat(), load_env=False), base_url=base)
+    return TestClient(create_app(FakeChat, load_env=False), base_url=base)
 
 
 @pytest.mark.parametrize("host", ["127.0.0.1:8080", "localhost:8960", "LOCALHOST", "127.0.0.1"])
@@ -45,7 +45,7 @@ def test_online_only_the_public_names_work(monkeypatch):
 @pytest.mark.parametrize("origin", ["https://evil.example", "http://127.0.0.1:9999", "http://localhost:8080", "null", ""])
 def test_a_post_from_another_site_is_refused(monkeypatch, origin):
     page = client(monkeypatch)
-    chat = page.app.state.ui.backend
+    chat = only_visitor(page).backend
     for path in ("/api/chat", "/api/session/reset"):
         answer = page.post(path, json={"message": "hi"}, headers={"origin": origin})
         assert answer.status_code == 403, path
@@ -114,7 +114,7 @@ def test_config_answers_whatever_happens_to_the_chat(monkeypatch):
 
     monkeypatch.delenv("PUBLIC", raising=False)
     monkeypatch.delenv("PUBLIC_HOST", raising=False)
-    with TestClient(create_app(Broken(), load_env=False), base_url="http://localhost") as page:
+    with TestClient(create_app(Broken, load_env=False), base_url="http://localhost") as page:
         assert page.get("/api/config").json() == {
             "public": False, "needs_key": False, "needs_gcp": False,
             "limits": {"message": 8000},
@@ -150,12 +150,12 @@ def test_a_message_that_is_too_long_says_so_and_is_not_repeated(monkeypatch):
 @pytest.mark.parametrize("public, words", [("", "Check the terminal"), ("1", "Try again in a moment")])
 def test_only_a_local_visitor_is_sent_to_the_terminal(monkeypatch, public, words):
     monkeypatch.setenv("PUBLIC", public)
-    page = client(monkeypatch)
+    page = client(monkeypatch, base=f"http{'s' if public else ''}://127.0.0.1:8080")  # Online the cookie needs https.
 
     async def broken(_text):
         raise RuntimeError("no")
 
-    page.app.state.ui.backend.send = broken
+    only_visitor(page).backend.send = broken
     body = page.post("/api/chat", json={"message": "photos"}).json()
     assert words in body["reply"] and body["failed"] is True
     assert ("terminal" in body["reply"]) is (public == "")

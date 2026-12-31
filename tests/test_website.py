@@ -20,7 +20,7 @@ TYPES = {".js": "text/javascript", ".css": "text/css", ".json": "application/jso
 
 @pytest.fixture()
 def client():
-    with TestClient(create_app(FakeChat(), load_env=False)) as test_client:
+    with TestClient(create_app(FakeChat, load_env=False)) as test_client:
         yield test_client
 
 

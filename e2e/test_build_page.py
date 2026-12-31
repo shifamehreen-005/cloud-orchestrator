@@ -239,6 +239,68 @@ def test_one_piece_that_fails_is_named(site, page):
 # --- the page never forgets ---
 
 
+def test_a_late_answer_never_replaces_what_you_are_doing(site, page):
+    """The server's first answer about the chat can arrive after the sample's plan is open."""
+    waiting = []
+    for path in ("snapshot", "session/start"):
+        page.route(f"**/api/{path}", lambda route: waiting.append(route))
+    page.goto("/build#sample")
+    button(page, "Make a plan").click()
+    title(page, "Here's the plan")
+    page.wait_for_function("() => true")
+    page.unroute("**/api/snapshot")
+    page.unroute("**/api/session/start")
+    assert waiting
+    with page.expect_response(lambda r: "/api/s" in r.url):
+        for route in waiting:
+            route.continue_()
+    page.wait_for_timeout(300)
+    yes(page, "Yes, build these 3")
+    title(page, "It's in your cloud")
+    expect(standing(page).locator("li")).to_have_count(3)
+
+
+def test_a_late_answer_keeps_your_words_and_brings_the_old_chat(site, page):
+    site.answers = [plan(PHOTOS)]
+    get_plan(page, "a place for photos")
+    waiting = []
+    page.route("**/api/session/start", lambda route: waiting.append(route))
+    page.reload()
+    page.get_by_role("button", name="Next: describe it").click()
+    page.locator("#ask").fill("and a list of names")
+    assert waiting
+    with page.expect_response("**/api/session/start"):
+        waiting[0].continue_()
+    expect(page.locator("#card")).to_contain_text("a place for photos")
+    expect(page.locator("#ask")).to_have_value("and a list of names")
+
+
+def test_two_browsers_have_two_chats(site, page, browser):
+    site.answers = [plan(PHOTOS)]
+    get_plan(page, "a place for photos")
+    other = browser.new_context(base_url=site.url)
+    try:
+        theirs = other.new_page()
+        open_describe(theirs)
+        expect(theirs.locator("#card")).not_to_contain_text("a place for photos")
+        assert "demo-photos" not in theirs.request.get("/api/snapshot").text()
+        assert "demo-photos" in page.request.get("/api/snapshot").text()
+        assert theirs.evaluate("document.cookie") == ""
+    finally:
+        other.close()
+
+
+def test_a_chat_that_ended_gives_your_words_back(site, page):
+    open_describe(page)
+    site.app.state.visitors._here.clear()
+    send(page, "a place for photos")
+    expect(page.locator("#card")).to_contain_text("This session has ended. Start again.")
+    expect(page.locator("#ask")).to_have_value("a place for photos")
+    site.answers = [plan(PHOTOS)]
+    page.locator("#card .btn.main").click()
+    title(page, "Here's the plan")
+
+
 def test_a_server_restart_forgets_nothing_on_the_page(site, page):
     site.answers = [plan(PHOTOS, FOUND)]
     get_plan(page, "photos and an alert")
@@ -598,7 +660,8 @@ def test_a_build_that_breaks_off_does_not_claim_to_know(site, page):
     async def broken(_text):
         raise RuntimeError("the turn died")
 
-    site.app.state.ui.backend.send = broken
+    [visitor] = site.app.state.visitors.all()
+    visitor.backend.send = broken
     yes(page, "Yes, build it")
     title(page, "We're not sure it started")
     expect(page.locator("#card .lines")).to_contain_text("Not sure. Check Google Cloud")
