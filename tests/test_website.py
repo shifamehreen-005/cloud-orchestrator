@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 
 from orchestrator_core.server import PAGES, REPO_ROOT, create_app
 from orchestrator_core.testing import fake_runner
-from test_web_ui import BUCKET_PLAN, FakeChat, _happy_cloud, scripted_server
+from test_web_ui import BUCKET_PLAN, FakeChat, _happy_cloud, scripted_server, yes_to
 
 WEB = REPO_ROOT / "web"
 ASSETS = WEB / "assets"
@@ -80,7 +80,7 @@ def test_the_first_message_never_builds(monkeypatch, text):
         assert not [c for c in cloud.commands if "create" in c]
         if first["plan_steps"]:
             assert first["agree_text"] == "yes"
-            built = client.post("/api/chat", json={"message": first["agree_text"]}).json()
+            built = client.post("/api/chat", json=yes_to(first)).json()
             assert [r["status"] for r in built["results"]] == ["created"]
             assert built["agree_text"] == ""
 
@@ -93,8 +93,8 @@ def test_only_the_yes_button_sends_an_approval():
     steps = (ASSETS / "steps.js").read_text(encoding="utf-8")
     assert "PLAN_ONLY_NOTE" not in build + steps
     assert build.count("api.chat(") == 1
-    assert re.findall(r"\bturn\((.+), true\);", build) == ["S.snap.agree_text"]
-    assert re.findall(r"\bturn\((.+), false\);", build) == ["text"]
+    assert re.findall(r"\bturn\((.+), S\.plan\);", build) == ["S.plan.agree_text"]
+    assert re.findall(r"^ +turn\((.+)\);", build, re.M) == ["text, null", "S.plan.agree_text, S.plan"]
     known = set(re.search(r'YES_WORDS = new Set\("([^"]+)"', steps).group(1).split())
     said = re.findall(r"[a-z]+", re.sub(r"\(\?:|\?", " ", f"{consent._YES} {consent._POLITE}"))
     # "approved?" and "costs?" have an optional last letter.

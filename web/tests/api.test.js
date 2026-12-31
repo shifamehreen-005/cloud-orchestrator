@@ -58,3 +58,19 @@ test("ending the session survives the tab closing", () => {
   assert.equal(calls[0].url, "/api/session/end");
   assert.equal(calls[0].init.keepalive, true);
 });
+
+test("the yes says which plan it is for, in fields of its own", async () => {
+  const { api, calls } = setup(reply(200, {}), reply(200, {}));
+  await api.chat("yes", { plan_id: "abc", plan_hash: "123", agree_text: "yes" });
+  assert.deepEqual(JSON.parse(calls[0].init.body), { message: "yes", plan_id: "abc", plan_hash: "123" });
+  await api.chat("a place for photos");
+  assert.deepEqual(JSON.parse(calls[1].init.body), { message: "a place for photos" });
+});
+
+test("a message with a key in it is never sent", async () => {
+  const { api, calls } = setup();
+  for (const text of [`use ${KEY}`, `use ${KEY.slice(0, 9)}\n${KEY.slice(9)}`, "AI" + "zaSy" + "Dummy0".repeat(5), "ya" + "29." + "a0Dummy-".repeat(4)]) {
+    await assert.rejects(api.chat(text), (e) => e.code === "key_in_message" && e.message === "That looks like a key. Keys go on the Connect step.");
+  }
+  assert.equal(calls.length, 0);
+});

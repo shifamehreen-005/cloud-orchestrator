@@ -3,6 +3,7 @@ import { createApi, friendlyError } from "./api.js";
 import { blob } from "./blobs.js";
 import { h, out, s } from "./dom.js";
 import { parseReply, parseSpans, pointToButton } from "./format.js";
+import { KEY_WARNING } from "./keyshape.js";
 import { keys } from "./keys.js";
 import {
   BUDGET, DONE_NOTE, MONEY_NOTE, NO_BILLING, WALLETS, WALLET_QUESTION, WALLET_TITLE,
@@ -22,7 +23,7 @@ const api = createApi(keys);
 
 // Kept while the tab is open, so visiting another page and coming back loses nothing.
 const fresh = () => ({
-  step: CONNECT, far: CONNECT, chat: [], draft: IDEAS[0].text, snap: null, pieces: [], states: [],
+  step: CONNECT, far: CONNECT, chat: [], draft: IDEAS[0].text, snap: null, plan: null, pieces: [], states: [],
   busy: false, live: null, ticked: false, stopped: null, lost: false, asking: "",
   error: null, notice: "", cleared: 0, command: "",
 });
@@ -290,29 +291,33 @@ function send() {
   if (sample) return samplePlan();
   const text = S.draft.trim();
   if (!text) return document.getElementById("ask").focus();
+  if (keys.isIn(text)) {
+    S.notice = KEY_WARNING;
+    return draw();
+  }
   // A yes builds the plan that is waiting. Only the button on the plan may send one.
-  if (S.snap?.agree_text && isYes(text, S.pieces)) {
+  if (S.plan?.agree_text && isYes(text, S.pieces)) {
     S.notice = "To build it, use the yes button on the plan. To change it, say what to change.";
     return draw();
   }
   S.chat.push({ me: true, text });
   S.draft = "";
-  turn(text, false);
+  turn(text, null);
 }
 
 // ---- 3. Check ----
 
 function drawCheck() {
   const paid = S.pieces.some((p) => p.cost === "paid");
-  const line = sample ? SAMPLE_COST : S.snap?.cost_line || "";
-  const problem = sample ? null : planProblem(S.snap);
-  const canAgree = sample || Boolean(S.snap?.agree_text);
+  const line = sample ? SAMPLE_COST : S.plan?.cost_line || "";
+  const problem = sample ? null : planProblem(S.plan);
+  const canAgree = sample || Boolean(S.plan?.agree_text);
   const n = S.pieces.length;
   const yes = button("main", S.pieces.some(ownApproval) ? "Yes, go ahead" : n === 1 ? "Yes, build it" : `Yes, build these ${n}`, build, !mayBuild(S.pieces, S.ticked));
   return [
     h("h1", null, problem ? "This plan can't be built yet" : "Here's the plan"),
     h("p", null, pieceCount(n), projectName() && !sample && [", in ", h("strong", null, projectName())], "."),
-    errorBox(),
+    noticeBox(), errorBox(),
     problem && h("p", { class: "box bad", role: "alert" }, h("strong", null, spans(parseSpans(problem.reason))), " ", spans(parseSpans(problem.next || "")), problem.url && out(problem.url, problem.link)),
     h("ul", { class: "plain pieces" }, S.pieces.map((p, i) => h("li", { class: "piece" },
       h("span", { "aria-hidden": "true", style: `background: ${COLORS[i % COLORS.length]}` }),
@@ -320,7 +325,7 @@ function drawCheck() {
         h("div", { class: "small soft" }, [p.service, p.name].filter(Boolean).join(" · "), costText(p) && [" · ", h("span", { class: p.cost === "paid" ? "paid" : "" }, costText(p))]),
         p.facts?.length > 0 && h("ul", { class: "small" }, p.facts.map((fact) => h("li", null, spans(parseSpans(fact)))))))),
     ),
-    canAgree && !sample && (S.snap?.warnings || []).map((text) => h("p", { class: "box bad", role: "alert" }, spans(parseSpans(text)))),
+    canAgree && !sample && (S.plan?.warnings || []).map((text) => h("p", { class: "box bad", role: "alert" }, spans(parseSpans(text)))),
     line && (paid ? redLine("", spans(parseSpans(line))) : h("p", { class: "box" }, spans(parseSpans(line)), " ", out(FREE_PAGE, "See Google's free limits"))),
     !canAgree && !problem && h("p", { class: "box info" }, "This plan isn't waiting for a yes any more. Ask for it again if you still want it."),
     canAgree && needsTick(S.pieces) && h("label", { class: "tick" },
@@ -331,13 +336,13 @@ function drawCheck() {
 }
 
 function build() {
-  if (S.busy || !mayBuild(S.pieces, S.ticked) || !(sample || S.snap?.agree_text)) return;
+  if (S.busy || !mayBuild(S.pieces, S.ticked) || !(sample || S.plan?.agree_text)) return;
   S.stopped = null;
   S.states = S.pieces.map(() => ({ state: "waiting" }));
   landed = 0;
   S.step = BUILD;
   if (sample) return sampleBuild();
-  turn(S.snap.agree_text, true);
+  turn(S.plan.agree_text, S.plan);
 }
 
 // ---- 4. Build ----
@@ -524,7 +529,17 @@ function takeSnapshot(snap) {
   running.set([...now, ...leftovers.filter((p) => !ids.has(p.id))]);
 }
 
-async function turn(message, building) {
+/** Puts this snapshot's plan on screen. The yes button approves this plan and no other. */
+function showPlan(snap) {
+  if (snap?.plan_id !== S.plan?.plan_id) S.ticked = false;
+  S.plan = snap;
+  S.pieces = planPieces(snap);
+}
+
+/** One message. `plan` is set for a yes: the plan on screen when the button was pressed. */
+async function turn(message, plan) {
+  const building = Boolean(plan);
+  if (!building) S.plan = null; // Asking for something takes back the plan that was waiting.
   const before = planKey(S.snap);
   since = Math.max(since, ...events.map((e) => e.ts), ...(S.snap?.progress || []).map((e) => e.ts || 0));
   events = [];
@@ -538,7 +553,7 @@ async function turn(message, building) {
   if (!building) document.getElementById("live")?.scrollIntoView({ block: "nearest" });
   let snap = null;
   try {
-    snap = await api.chat(message);
+    snap = await api.chat(message, plan);
     takeSnapshot(snap);
   } catch (error) {
     fail(error);
@@ -546,6 +561,11 @@ async function turn(message, building) {
       // Give the words back so they can be sent again.
       const mine = S.chat.pop();
       if (mine?.me) S.draft = mine.text;
+      const now = await api.snapshot().catch(() => null);
+      if (now) {
+        takeSnapshot(now);
+        showPlan(now);
+      }
     } else if (error.code === "offline" || error.code === "unknown") {
       S.lost = true;
       S.states = S.pieces.map((_, i) => (["ready", "failed"].includes(S.states[i]?.state) ? S.states[i] : { state: "unknown" }));
@@ -567,8 +587,16 @@ function land(snap, before, building) {
   const mine = (snap.progress || []).filter((e) => e.ts > since);
   if (mine.length) events = mine;
   const reply = keys.scrub(snap.reply);
+  if (snap.plan_changed) {
+    showPlan(snap);
+    S.states = [];
+    S.notice = reply;
+    S.step = S.pieces.length ? CHECK : DESCRIBE;
+    return;
+  }
   const outcome = turnOutcome(snap, events, before);
-  if (!building || outcome === "built") S.pieces = planPieces(snap);
+  if (!building || outcome === "built" || planPieces(snap).length) showPlan(snap);
+  else S.plan = snap; // The yes is used up, but the page still says which pieces it was for.
   if (outcome === "built" || building) {
     const ran = events.some((e) => e.kind === "step_end");
     S.states = stepStates(S.pieces, events, ran ? snap.results : []);
@@ -586,7 +614,6 @@ function land(snap, before, building) {
   }
   if (outcome === "plan") {
     S.chat.push({ text: "The plan is ready. You can still ask me to change it." });
-    S.ticked = false;
     S.step = CHECK;
     S.far = Math.max(S.far, CHECK);
   } else {
@@ -723,8 +750,33 @@ async function load() {
   }
   const snap = await api.snapshot().catch(() => null);
   if (!snap || S.snap) return;
+  if (snap.busy && !sample) follow(snap);
+  else adopt(snap);
+}
+
+/** Reloaded in the middle of a turn: there is no plan to show until the server is done. */
+async function follow(first) {
+  since = Math.max(0, ...(first.progress || []).map((e) => e.ts || 0));
+  if (connected()) S.step = DESCRIBE;
+  const mine = S;
+  work("planner", "Still working on your last request");
+  listen();
+  let snap = first;
+  while (snap?.busy && S === mine) {
+    await new Promise((done) => setTimeout(done, 1000));
+    snap = await api.snapshot().catch(() => null);
+  }
+  if (S !== mine) return;
+  rest();
+  if (snap) adopt(snap);
+  else S.error = friendlyError("offline");
+  draw();
+}
+
+/** Fills a freshly opened page with what the server knows. */
+function adopt(snap) {
   takeSnapshot(snap);
-  S.pieces = planPieces(snap);
+  showPlan(snap);
   if (running.count()) S.far = CLOUD;
   if (!snap.empty && S.pieces.length) S.far = Math.max(S.far, CHECK);
   S.chat = (snap.messages || []).filter((m) => !(m.role === "user" && isYes(m.text, S.pieces)))

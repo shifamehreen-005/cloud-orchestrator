@@ -80,6 +80,20 @@ def waiting_plan(state: Any) -> Plan | None:
     return plan if plan and plan.plan_hash() == waiting["hash"] else None
 
 
+def reads_as_yes(message: str, state: Any) -> bool:
+    """True when `decide` could take this message as a yes to the waiting plan, whole or in part."""
+    plan = waiting_plan(state)
+    return bool(plan and _yes(message, plan.steps) is not None)
+
+
+def is_waiting(state: Any, plan_id: str, plan_hash: str) -> bool:
+    """True when this id and hash belong to the plan that waits now, so it is the one on the visitor's screen."""
+    if waiting_plan(state) is None or not plan_id or not plan_hash:
+        return False
+    waiting = state[WAITING]
+    return (waiting["id"], waiting["hash"]) == (plan_id, plan_hash)
+
+
 def may_build(state: Any) -> bool:
     """The worker's last check: this exact plan got a yes and passed the guard."""
     plan = session_plan(state)

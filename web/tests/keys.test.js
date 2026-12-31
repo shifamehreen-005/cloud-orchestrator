@@ -65,3 +65,16 @@ test("a value that cannot be a header is refused", () => {
   for (const bad of ["", "   ", "two words", "line\nbreak", "caf\u00e9"]) assert.equal(keys.setGemini(bad), false);
   assert.equal(keys.hasGemini(), false);
 });
+
+test("a key is spotted in a message, whoever it belongs to", () => {
+  const keys = createKeys(() => 0);
+  assert.equal(keys.isIn("a place for photos"), false);
+  assert.equal(keys.isIn("AI" + "zaSy" + "Dummy0".repeat(5)), true);
+  assert.equal(keys.isIn("gh" + "p_" + "Dummy0".repeat(6)), true);
+  assert.equal(keys.isIn(`my ${KEY}`), false);
+  keys.setGemini(KEY);
+  keys.setGcp(TOKEN);
+  assert.equal(keys.isIn(`my ${KEY}`), true);
+  assert.equal(keys.isIn(`my ${TOKEN.slice(0, 8)} \n ${TOKEN.slice(8)}`), true);
+  assert.equal(keys.isIn("a place for photos"), false);
+});

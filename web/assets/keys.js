@@ -1,6 +1,8 @@
 // The visitor's keys. They live in this closure only: never in storage, a cookie,
 // a URL, the page or an error message. Closing or reloading the tab forgets them.
 
+import { looksLikeKey } from "./keyshape.js";
+
 export const IDLE_MS = 30 * 60 * 1000;
 
 export function createKeys(now = Date.now) {
@@ -63,6 +65,11 @@ export function createKeys(now = Date.now) {
       if (gcp) out["X-Gcp-Token"] = gcp;
       if (project) out["X-Gcp-Project"] = project;
       return out;
+    },
+    /** True when a message has one of these keys, or anything shaped like a key, in it. */
+    isIn(text) {
+      const joined = String(text ?? "").replace(/\s+/g, "");
+      return looksLikeKey(text) || [gemini, gcp].some((secret) => secret.length >= 8 && joined.includes(secret));
     },
     /** Takes any key out of text before it is shown. */
     scrub(text) {

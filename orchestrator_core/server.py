@@ -60,6 +60,9 @@ DEFAULT_PORT = 8080
 EVENT_HISTORY = 500
 SHOWN = "shown-messages"  # Holds nothing: wiped as soon as the message is masked.
 CONSOLE = "https://console.cloud.google.com"
+PLAN_CHANGED = "The plan changed. Please check it again."
+KEY_IN_MESSAGE = "That looks like a key. Keys go on the Connect step."
+KEY_HEADERS = ("x-gemini-key", "x-gcp-token")
 
 EXAMPLE_PROMPTS = (
     "Dorm lost-and-found: photos, item records, notifications, and a status page.",
@@ -133,6 +136,9 @@ _CONSOLE_BY_SERVICE = {
 
 class ChatIn(BaseModel):
     message: str = Field(min_length=1, max_length=8000)
+    # Which plan was on screen when the yes button was pressed. Only a yes needs them.
+    plan_id: Optional[str] = Field(default=None, max_length=100)
+    plan_hash: Optional[str] = Field(default=None, max_length=100)
 
 
 class ChatBackend(Protocol):
@@ -471,6 +477,22 @@ class AdkChatBackend:
         finally:
             self._before_turn = None
 
+    async def withdraw(self) -> None:
+        """The plan on the session no longer waits for a yes."""
+        if self._runner is None or not self._session_id:
+            return
+        from google.adk.events import Event as AdkEvent
+        from google.adk.events import EventActions
+
+        from cloud_orchestrator.agents import consent
+
+        sessions = self._runner.session_service
+        session = await sessions.get_session(app_name=self._app_name, user_id=USER_ID, session_id=self._session_id)
+        if session is not None:
+            await sessions.append_event(
+                session, AdkEvent(author="orchestrator", actions=EventActions(state_delta={consent.WAITING: None}))
+            )
+
     async def state(self) -> dict[str, Any]:
         if self._before_turn is not None:
             return self._before_turn  # The turn's thread is writing to the session now.
@@ -492,14 +514,16 @@ class AppState:
         self.hub = hub
         self.lock = asyncio.Lock()
         self.messages: list[dict[str, str]] = []
+        self.busy = False  # A turn is running, so no plan can get a yes.
 
 
 def build_snapshot(
     state: Mapping[str, Any],
     hub: EventHub,
     messages: list[dict[str, str]],
+    busy: bool = False,
 ) -> dict[str, Any]:
-    from cloud_orchestrator.agents.orchestrator.plan_view import plan_view
+    from cloud_orchestrator.agents.orchestrator.plan_view import no_plan, plan_view
 
     secrets = secrecy.collect(state)
     history = hub.history()
@@ -525,7 +549,8 @@ def build_snapshot(
         "guard_status": state.get("guard_status") or "",
         "empty": not messages and not history,
         "examples": list(EXAMPLE_PROMPTS),
-        **plan_view(state),
+        "busy": busy,
+        **(no_plan() if busy else plan_view(state)),
     }
     return scrub(snap, secrets)
 
@@ -599,7 +624,7 @@ def create_app(
     @app.get("/api/snapshot")
     async def snapshot() -> dict[str, Any]:
         session_state = await chat.state()
-        return build_snapshot(session_state, hub, state.messages)
+        return build_snapshot(session_state, hub, state.messages, state.busy)
 
     @app.post("/api/session/reset")
     async def reset_session() -> dict[str, Any]:
@@ -611,13 +636,26 @@ def create_app(
         return build_snapshot(session_state, hub, state.messages)
 
     @app.post("/api/chat")
-    async def chat_turn(body: ChatIn) -> dict[str, Any]:
+    async def chat_turn(body: ChatIn, request: Request) -> Any:
+        from cloud_orchestrator.agents import consent
+        from cloud_orchestrator.agents.planner_agent.session import PLAN_TURN_ID
+
         text = body.message.strip()
         if not text:
             raise HTTPException(status_code=400, detail="message is empty")
-        async with state.lock:
+        if secrecy.holds_key(text, [request.headers.get(name, "") for name in KEY_HEADERS]):
+            # Before the lock, the log and the session, so it is kept nowhere.
+            return JSONResponse({"error": {"code": "key_in_message", "message": KEY_IN_MESSAGE}}, status_code=400)
+        async with state.lock:  # Nothing can change the plan between this check and the turn.
+            before = await chat.state()
+            from_button = body.plan_id is not None or body.plan_hash is not None
+            is_yes = consent.reads_as_yes(text, before)
+            if (from_button or is_yes) and not consent.is_waiting(before, body.plan_id or "", body.plan_hash or ""):
+                snap = build_snapshot(before, hub, state.messages)
+                return {**snap, "reply": PLAN_CHANGED, "plan_changed": True}
             logger.info("chat turn chars=%s", len(text))
-            asked = secrecy.asked_for(await chat.state())
+            asked = secrecy.asked_for(before)
+            state.busy = True
             try:
                 reply = await chat.send(text)
             except Exception as exc:
@@ -626,7 +664,13 @@ def create_app(
                     "The orchestrator could not finish that turn. "
                     "Check the terminal for a redacted error, then try again."
                 )
+            finally:
+                state.busy = False
             session_state = await chat.state()
+            planned = session_state.get(PLAN_TURN_ID) != before.get(PLAN_TURN_ID)
+            if not is_yes and not planned and consent.waiting_plan(session_state) and (off := getattr(chat, "withdraw", None)):
+                await off()  # A change was asked for but never planned, so the old plan must not stay open.
+                session_state = await chat.state()
             secrets = secrecy.collect(session_state)
             safe_reply = str(scrub(reply or "", secrets) or "")
             # Read the same way as the agents did: a bare answer can be a password too.

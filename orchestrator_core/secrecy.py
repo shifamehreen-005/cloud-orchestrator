@@ -176,6 +176,13 @@ def looks_secret(value: str) -> bool:
     return bool(re.fullmatch(r"[^\W\d_]*[a-z][A-Z][^\W\d_]*", value))  # DummyPass
 
 
+def holds_key(text: str, own: Iterable[str] = ()) -> bool:
+    """True when the text has something shaped like a key in it, or one of `own`, also when a paste broke it up."""
+    joined = "".join((text or "").split())
+    mine = ("".join((value or "").split()) for value in own)
+    return bool(_GOOGLE.search(text or "") or _SHAPES.search(text or "") or any(len(v) >= 8 and v in joined for v in mine))
+
+
 def _is_name(value: str) -> bool:
     return bool(re.fullmatch(r"[a-z][a-z0-9]*(?:[-_][a-z0-9]+)+", value)) or "/" in value
 

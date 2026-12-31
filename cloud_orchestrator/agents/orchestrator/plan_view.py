@@ -18,13 +18,19 @@ def waiting_reasons(state: Any) -> list[str]:
     return list((state.get(consent.WAITING) or {}).get("warnings") or [])
 
 
+def no_plan() -> dict[str, Any]:
+    return {
+        "plan_steps": [], "cost_line": "", "warnings": [], "agree_text": "", "plan_id": "", "plan_hash": "", "blocked": None,
+    }
+
+
 def plan_view(state: Any) -> dict[str, Any]:
-    """plan_steps, cost_line, warnings, agree_text and blocked. All empty when no plan is on show."""
+    """The plan and how to agree to it. All empty when no plan is on show. A yes must send plan_id and plan_hash back."""
     waiting = consent.waiting_plan(state)
     # After a question or a cancel, the last plan is no longer on show.
     plan = waiting or (None if state.get(sess.NEEDS_CLARIFICATION) else consent.session_plan(state))
     if plan is None:
-        return {"plan_steps": [], "cost_line": "", "warnings": [], "agree_text": "", "blocked": None}
+        return no_plan()
     language = str(state.get(sess.REPLY_LANGUAGE) or "en")
     whys = (state[consent.WAITING]["whys"] if waiting else state.get(sess.STEP_WHYS)) or {}
     steps = []
@@ -58,5 +64,7 @@ def plan_view(state: Any) -> dict[str, Any]:
         "cost_line": costs.cost_line(plan.steps, language),
         "warnings": warning_words(waiting_reasons(state), language) if waiting else [],
         "agree_text": consent.agree_text(plan.steps, language) if waiting else "",
+        "plan_id": state[consent.WAITING]["id"] if waiting else "",
+        "plan_hash": state[consent.WAITING]["hash"] if waiting else "",
         "blocked": blocked,
     }

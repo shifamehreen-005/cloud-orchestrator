@@ -1,4 +1,5 @@
 // Calls to our own server. A route the server doesn't have yet answers null.
+import { KEY_WARNING } from "./keyshape.js";
 import { NO_BILLING } from "./money.js";
 
 const WORDS = {
@@ -8,6 +9,7 @@ const WORDS = {
   expired_token: "Your Google Cloud code has run out. Get a new one and paste it again.",
   no_project: "Pick a Google Cloud project first.",
   busy: "Something is already running. Wait for it to finish, then try again.",
+  key_in_message: KEY_WARNING,
   session_gone: "This session has ended. Start again.",
   offline: "We couldn't reach the server. Check your connection, then try again.",
 };
@@ -46,7 +48,12 @@ export function createApi(keys, fetcher = (...args) => fetch(...args)) {
   return {
     config: () => call("/api/config", { optional: true }),
     snapshot: () => call("/api/snapshot", { optional: true }),
-    chat: (message) => call("/api/chat", { method: "POST", body: { message } }),
+    /** `plan` is the plan on screen, and only a yes sends it. The server refuses a yes for any other plan. */
+    async chat(message, plan) {
+      if (keys.isIn(message)) throw apiError("key_in_message", KEY_WARNING);
+      const which = plan ? { plan_id: plan.plan_id, plan_hash: plan.plan_hash } : {};
+      return call("/api/chat", { method: "POST", body: { message, ...which } });
+    },
     reset: () => call("/api/session/reset", { method: "POST" }),
     checkKey: () => call("/api/key/check", { method: "POST", optional: true }),
     checkGcp: () => call("/api/gcp/check", { method: "POST", optional: true }),

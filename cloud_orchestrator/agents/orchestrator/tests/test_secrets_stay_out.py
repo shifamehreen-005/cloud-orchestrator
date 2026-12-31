@@ -38,6 +38,7 @@ class Page:
     def __init__(self, monkeypatch, caplog):
         self.prompts: list[str] = []
         self.answers: list = []
+        self.shown: dict = {}
         self.terminal, self.seen, self.replies = io.StringIO(), [], []
         self.caplog = caplog
         caplog.set_level(logging.DEBUG)
@@ -58,7 +59,14 @@ class Page:
         self.answers = [] if answer is None else [answer]
         with fake_runner() as self.cloud:
             _happy_cloud(self.cloud)
-            body = self.client.post("/api/chat", json={"message": text}).json()
+            if secrecy.holds_key(text):
+                # The page refuses these (tests/test_page_yes.py). The terminal chat takes them.
+                reply = self.client.portal.call(self.backend.send, text)
+                body = {**self.client.get("/api/snapshot").json(), "reply": reply}
+            else:
+                on_screen = {k: self.shown[k] for k in ("plan_id", "plan_hash") if text == "yes"}
+                body = self.client.post("/api/chat", json={"message": text, **on_screen}).json()
+        self.shown = body
         self.replies.append(body["reply"])
         return body
 

@@ -73,6 +73,11 @@ def scripted_server(monkeypatch, planner_replies: list[Any]) -> Any:
     return create_app(AdkChatBackend(build_workflow()), load_env=False)
 
 
+def yes_to(shown: dict[str, Any]) -> dict[str, Any]:
+    """What the yes button sends: the words, and which plan was on screen."""
+    return {"message": shown["agree_text"], "plan_id": shown["plan_id"], "plan_hash": shown["plan_hash"]}
+
+
 def _client(turns: list[dict[str, Any]] | None = None) -> TestClient:
     return TestClient(create_app(FakeChat(turns), load_env=False))
 
@@ -330,7 +335,7 @@ def test_pieces_reach_the_page_one_at_a_time(monkeypatch):
             shown = httpx.post(f"{base}/api/chat", json={"message": "photos and a topic"}, timeout=30).json()
             listener = threading.Thread(target=listen, daemon=True)
             listener.start()
-            built = httpx.post(f"{base}/api/chat", json={"message": shown["agree_text"]}, timeout=30).json()
+            built = httpx.post(f"{base}/api/chat", json=yes_to(shown), timeout=30).json()
             listener.join(timeout=10)
         finally:
             server.should_exit = True
