@@ -327,6 +327,7 @@ def test_create_user_success(admin):
             "list",
             stdout=json.dumps([]),
         )
+        fr.on("gcloud", "sql", "instances", "describe", stdout=json.dumps({"databaseVersion": "POSTGRES_16"}))
         result = cloud_sql.create_user(
             cloud_sql.CreateUser(
                 instance=INSTANCE, username="appuser", password=SecretStr(PASSWORD)
@@ -374,13 +375,14 @@ def test_create_user_failure(admin):
     admin.insert_error = RuntimeError("insert failed")
     with fake_runner() as fr:
         fr.on("gcloud", "sql", "users", "list", stdout=json.dumps([]))
+        fr.on("gcloud", "sql", "instances", "describe", stdout=json.dumps({"databaseVersion": "POSTGRES_16"}))
         result = cloud_sql.create_user(
             cloud_sql.CreateUser(
                 instance=INSTANCE, username="appuser", password=SecretStr(PASSWORD)
             ),
             CTX,
         )
-    assert result.status == Status.FAILED
+    assert result.status == Status.FAILED and "insert failed" in result.message
     assert PASSWORD not in result.message
 
 

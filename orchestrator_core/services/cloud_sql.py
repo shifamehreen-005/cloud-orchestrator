@@ -61,7 +61,7 @@ class CreateUser(BaseModel):
     instance: str
     username: str
     password: SecretStr
-    host: str = "%"
+    host: str = Field("", description='MySQL only: where this user signs in from, as the user said it: one address, or "%" for any address')
 
 
 class SetAuthorizedNetwork(BaseModel):
@@ -288,13 +288,14 @@ def _existing_instance(name: str, instance: str, version: str, region: str, stdo
 
 def _existing_user(name: str, username: str, rows: list[dict], host: str) -> ActionResult:
     """`rows` are the users with this name. MySQL keeps one for each place they can sign in from."""
+    anywhere = " This user can sign in from any address (%)." if any(row.get("host") == "%" for row in rows) else ""
     places = sorted({str(row.get("host") or "%") for row in rows})
     if places != [host]:
         return different(name, username, f"this user can sign in from {_places(places)}, the plan says {_places([host])}",
                          "Use another user name, or ask for it as it is now.")
     kinds = sorted({str(row.get("type") or "BUILT_IN") for row in rows})
     return compare(name, username, [("its sign-in type", ", ".join(kinds), "BUILT_IN")],
-                   f"The user already exists. {_NO_PASSWORD_CHANGE}")
+                   f"The user already exists.{anywhere} {_NO_PASSWORD_CHANGE}")
 
 
 def _places(hosts: list[str]) -> str:
@@ -514,6 +515,11 @@ def create_user(p: CreateUser, ctx: RunContext) -> ActionResult:
         return _fail(name, username, "could not parse users list JSON", secrets)
     same_name = [user for user in users if isinstance(user, dict) and user.get("name") == username]
     engine = _engine(project, instance) if host != "%" or not same_name else "MYSQL"
+    if not p.host and not same_name and engine in ("", "MYSQL"):
+        # "Any address" is a choice, not a default.
+        return _fail(name, username, "Where should this user sign in from? " + (
+            "This is a MySQL server, and it needs to know." if engine else "I could not check if this server needs to know.")
+            + ' Nothing was changed. Tell me one address, or say "any address".')
     if host != "%" and engine != "MYSQL":
         # Only MySQL limits where a user signs in from. The other engines ignore it.
         why = f"{engine} users can't be limited to an address" if engine else "I could not check if this server can limit a user to an address"

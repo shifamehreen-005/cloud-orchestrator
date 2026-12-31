@@ -69,6 +69,10 @@ _TOPIC_ONLY = re.compile(
     r"\b(only (a |the )?topic|topic only|do not (add|create) a subscription)\b",
     re.I,
 )
+_ANY_ADDRESS = re.compile(
+    r"\b(?:any(?:where| (?:address|ip|place|host))|every ?where|(?:cualquier|todas las) (?:lugar|parte|sitio|direcci[oó]n(?:es)?|ip))\b|%",
+    re.I,
+)
 _NAMED_TOKEN = re.compile(r"\b(?:named|called|nombre)\s+([^\s,]+)", re.I)
 _SHELLISH = re.compile(r"[;|&$`<>]|\$\(")
 _DISPLAY_NAME_KEYS = (
@@ -583,6 +587,38 @@ def _check_access(plan: Plan, messages: list[str]) -> None:
             step.params["member"] = f"serviceAccount:{own[account]}"
         else:
             step.params["member"] = member_to_use(step.params["member"], messages)
+
+
+def _engine_of(instance: str, plan: Plan, conversation: str) -> str:
+    """MYSQL, POSTGRES or SQLSERVER, from this plan or the user's words. "" when neither says."""
+    for step in plan.steps:
+        if step.action == "cloud_sql.create_instance" and step.params.get("instance") == instance:
+            return str(step.params.get("database_version") or "POSTGRES").split("_")[0].upper()
+    said = {word.upper() for word in re.findall(r"mysql|postgres|sqlserver", conversation.lower().replace(" ", ""))}
+    return said.pop() if len(said) == 1 else ""
+
+
+def _check_sign_in(plan: Plan, latest: str, conversation: str, language: str) -> list[str]:
+    """A MySQL user signs in from where the user said. "Any address" is never filled in for them.
+
+    When nobody said which server it is, cloud_sql.create_user looks, and stops if it has to ask.
+    """
+    questions = []
+    for step in plan.steps:
+        if step.action != "cloud_sql.create_user":
+            continue
+        host = str(step.params.get("host") or "").strip()
+        typed = re.search(rf"(?<![\w.%]){re.escape(host)}(?!\.?[\w%])", conversation, re.I) if host not in ("", "%") else None
+        if not typed:
+            any_address = _ANY_ADDRESS.search(conversation if host == "%" else latest)
+            host = "%" if any_address else ""
+        engine = _engine_of(str(step.params.get("instance") or ""), plan, conversation)
+        if engine == "MYSQL" and not host:
+            questions.append(replies.where_from(str(step.params.get("username") or ""), language))
+        elif engine not in ("", "MYSQL") and host == "%":
+            host = ""  # Only MySQL has this setting.
+        step.params["host"] = host
+    return questions
 
 
 def _secret_mentioned(value: str, conversation: str) -> bool:
@@ -1255,6 +1291,7 @@ def _model_turn(prompt: str, state: Any, complete_fn: Optional[CompleteFn]) -> P
     questions = list(model_questions) + ([region_question] if region_question else [])
     missing = bool(secrecy.gone(_holder(state), [s.params for s in plan.steps]))
     questions.extend(_collect_questions(plan, conversation, language, missing))
+    questions.extend(_check_sign_in(plan, latest, conversation, language))
     # Unique
     seen = set()
     uniq_q = []

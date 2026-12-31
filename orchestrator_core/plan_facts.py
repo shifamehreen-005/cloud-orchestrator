@@ -99,6 +99,13 @@ def _sentences(action: str, params: Any, language: str, shown: str) -> list[tupl
     if action == "storage.set_public_read":
         out.append((_t(language, "Anyone on the internet can open every file in it.",
                        "Cualquiera en internet puede abrir todos sus archivos."), True))
+    if action == "compute.create_vm" and not left.get("public"):
+        out.append((_t(language, "It has no public address, so it can't download packages from the internet without extra setup (Cloud NAT).",
+                       "No tiene dirección pública, así que no puede descargar paquetes de internet sin una configuración extra (Cloud NAT)."), False))
+    if action == "cloud_sql.create_user" and left.get("host") == "%":
+        left.pop("host")
+        out.append((_t(language, "This user can sign in from any address that can reach the server.",
+                       "Este usuario puede entrar desde cualquier dirección que llegue al servidor."), False))
     if action == "cloud_sql.create_instance":
         # Fixed in the action, so it is not a parameter.
         out.append((_t(language, "Machine size: `db-f1-micro`, the smallest.",
@@ -145,6 +152,8 @@ def _sentences(action: str, params: Any, language: str, shown: str) -> list[tupl
         out.append((_t(language, f"Lets {_addresses(ranges, language)} reach the database server.",
                        f"Permite que {_addresses(ranges, language)} llegue al servidor de la base."),
                     any(map(_is_open_range, ranges))))
+        out.append((_t(language, "The server needs a public address for this. Turn it on first, on its Connections page in the Google Cloud console.",
+                       "Para esto el servidor necesita una dirección pública. Actívala antes, en su página Conexiones de la consola de Google Cloud."), False))
     if left.pop("recursive", False):
         out.append((_t(language, "Also deletes everything inside it.", "También borra todo lo que contiene."), False))
 

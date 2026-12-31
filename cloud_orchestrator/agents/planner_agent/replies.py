@@ -602,6 +602,14 @@ def who_gets_access(language: str) -> str:
     )
 
 
+def where_from(username: str, language: str) -> str:
+    return _t(
+        language,
+        f'Where will the database user `{username}` sign in from? Give one address, such as 203.0.113.7, or say "any address".',
+        f"¿Desde dónde entrará el usuario `{username}`? Da una dirección, como 203.0.113.7, o di «cualquier dirección».",
+    )
+
+
 def missing_detail(step: PlanStep, param: str, language: str) -> str:
     """Ask for one missing value in everyday words."""
     name = type_name(step.action, language).lower()

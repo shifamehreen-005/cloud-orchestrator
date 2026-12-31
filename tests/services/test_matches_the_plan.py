@@ -336,9 +336,16 @@ def _user(rows, version, **params):
         )
 
 
-def test_mysql_user_without_a_host_says_from_anywhere(users):
-    result = _user([], "MYSQL_8_0")
-    assert result.status == Status.CREATED and len(users) == 1
+@pytest.mark.parametrize("version", ["MYSQL_8_0", ""])
+def test_a_user_without_a_host_is_never_made_for_any_address(users, version):
+    result = _user([], version)
+    assert result.status == Status.FAILED and users == []
+    assert "sign in from" in result.message and "Nothing was changed" in result.message
+
+
+def test_a_mysql_user_for_any_address_says_so(users):
+    result = _user([], "MYSQL_8_0", host="%")
+    assert result.status == Status.CREATED and users == [{"user": "app", "host": "%"}]
     assert "any address" in result.message
 
 
@@ -369,3 +376,4 @@ def test_a_user_limited_to_one_host_is_not_a_user_from_anywhere(users):
 def test_an_existing_user_says_the_password_was_not_changed(users):
     result = _user([{"name": "app", "host": "%"}], "MYSQL_8_0")
     assert result.status == Status.EXISTS_OWNED and "password was not changed" in result.message
+    assert "any address" in result.message
