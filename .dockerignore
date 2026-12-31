@@ -16,6 +16,7 @@
 **/.git
 **/.claude
 **/.superpowers
+.ledger/
 **/.ledger
 **/.adk
 **/.venv
