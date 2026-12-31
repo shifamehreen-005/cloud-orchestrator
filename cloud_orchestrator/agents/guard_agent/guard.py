@@ -2,6 +2,7 @@ from google.adk.agents import Agent
 from google.adk.tools.function_tool import FunctionTool
 from google.adk.tools.tool_context import ToolContext
 
+import logging
 import sys
 from pathlib import Path
 from typing import Any, Optional
@@ -15,8 +16,12 @@ try:
 except ImportError:  # pragma: no cover
     from tools.check import check_budget, check_plan, check_quota, fetch_budget_list
 
+from cloud_orchestrator.agents.direct_tool import always_call
 from cloud_orchestrator.models import resolve_model
 from orchestrator_core.devlog import attach
+
+
+logger = logging.getLogger("cloud_orchestrator.guard")
 
 
 def check_session_plan(tool_context: Optional[ToolContext] = None) -> dict[str, Any]:
@@ -42,7 +47,11 @@ def check_session_plan(tool_context: Optional[ToolContext] = None) -> dict[str, 
             "apis_to_enable": [],
         }
     else:
-        report = check_plan(plan)
+        try:
+            report = check_plan(plan)
+        except Exception as error:  # A crashed check must not end the chat, and never clears a plan.
+            logger.warning("project check crashed: %s", type(error).__name__)
+            report = {"status": "ERROR", "reasons": [], "apis_to_enable": []}
     if state is not None:
         state["guard_status"] = report.get("status")
         # Ties the verdict to this plan, so it cannot clear a later one.
@@ -76,6 +85,7 @@ def make_guard_agent() -> Agent:
             FunctionTool(check_budget),
             FunctionTool(fetch_budget_list),
         ],
+        before_model_callback=always_call("check_session_plan"),
         mode="single_turn",
     ))
 

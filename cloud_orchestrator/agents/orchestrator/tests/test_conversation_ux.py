@@ -185,8 +185,8 @@ def test_dorm_flow_asks_then_builds_results_card(monkeypatch):
             _happy_cloud(runner)
             first = run_turn(DORM_FIRST, state=state, complete_fn=model)
             _assert_user_voice(first)
-            assert "region" in first.lower()
-            assert "prefix" in first.lower()
+            assert "region" not in first.lower()
+            assert "prefix" not in first.lower()
             assert "password" in first.lower()
             assert first.count("?") <= 3 or first.lower().count("which") + first.lower().count("what") <= 4
             numbered = [line for line in first.splitlines() if line[:2] in {"1.", "2.", "3.", "4."}]
@@ -194,12 +194,16 @@ def test_dorm_flow_asks_then_builds_results_card(monkeypatch):
             assert "4." not in first
             assert runner.commands == []
 
-            second = run_turn(DORM_ANSWERS, state=state, complete_fn=model)
+            planned = run_turn(DORM_ANSWERS, state=state, complete_fn=model)
+            _assert_user_voice(planned)
+            assert "### Plan" in planned
+            assert not state.get(sess.WORKER_RESULTS)
+            second = run_turn("yes", state=state, complete_fn=model)
             _assert_user_voice(second)
             assert "### Results" in second
             assert f"{PREFIX}-photos" in second
             assert "console.cloud.google.com" in second
-            assert "photos of found items" in second or "upload photos" in second
+            assert "Keeps photos and other files" in second
             assert "Next steps" in second
             assert "Progress:" in second
             assert state.get(sess.WORKER_SUMMARY, {}).get("success") is True
@@ -235,17 +239,6 @@ def test_plan_only_then_create(monkeypatch):
                 "reply": "Plan ready.",
                 "language": "en",
             },
-            {
-                "project": PROJECT,
-                "region": "",
-                "name_prefix": "events",
-                "create_resources": False,
-                "steps": steps,
-                "questions": [],
-                "approved": [],
-                "reply": "Creating now.",
-                "language": "en",
-            },
         ]
     )
     state: dict[str, Any] = {}
@@ -254,7 +247,7 @@ def test_plan_only_then_create(monkeypatch):
         first = run_turn("Plan a Pub/Sub topic called events. Diagram only.", state=state, complete_fn=model)
         _assert_user_voice(first)
         assert "### Plan" in first
-        assert "plan only" in first.lower() or "Nothing will be created" in first
+        assert "plan only" in first.lower()
         assert state.get(sess.CREATE_RESOURCES) is False
 
         second = run_turn("ok create it now", state=state, complete_fn=model)
@@ -313,6 +306,8 @@ def test_followup_subscription_and_spanish(monkeypatch):
         assert "Resultados" in first or "Progreso" in first or "hola" in first
         second = run_turn("También agrega una suscripción.", state=state, complete_fn=model)
         _assert_user_voice(second)
+        assert "hola-sub" in second and "### Plan" in second
+        second = run_turn("sí", state=state, complete_fn=model)
         assert "hola-sub" in second
         assert "Siguientes pasos" in second or "Resultados" in second
 

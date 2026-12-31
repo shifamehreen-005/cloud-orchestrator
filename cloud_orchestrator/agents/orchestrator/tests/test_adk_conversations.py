@@ -197,7 +197,9 @@ def test_dorm_flow_questions_then_yes_creates_eight(monkeypatch):
         chat = AdkSession()
         await chat.start()
         first = await chat.send(DORM_FIRST)
-        second = await chat.send(DORM_ANSWERS)
+        shown = await chat.send(DORM_ANSWERS)
+        assert "### Plan" in shown and not (await chat.state()).get(sess.WORKER_RESULTS)
+        second = await chat.send("yes")
         return first, second, await chat.state()
 
     with fake_runner(strict=False) as cloud:
@@ -205,8 +207,8 @@ def test_dorm_flow_questions_then_yes_creates_eight(monkeypatch):
         first, second, state = _run(go())
     _assert_user_voice(first)
     _assert_user_voice(second)
-    assert "region" in first.lower()
-    assert "prefix" in first.lower()
+    assert "region" not in first.lower()
+    assert "prefix" not in first.lower()
     assert "password" in first.lower()
     assert "### Results" in second
     assert f"{PREFIX}-photos" in second
@@ -364,7 +366,6 @@ def test_vm_approval_declined_and_approved(monkeypatch):
         monkeypatch,
         [
             _plan(create_resources=True, steps=[vm], reply="VM plan."),
-            _plan(create_resources=True, steps=[vm], reply="Still waiting."),
         ],
     )
 
@@ -387,7 +388,6 @@ def test_vm_approval_declined_and_approved(monkeypatch):
     set_planner_script(
         [
             _plan(create_resources=True, steps=[vm], reply="VM plan."),
-            _plan(create_resources=True, steps=[vm], approved=["s2"], reply="Approved."),
         ]
     )
 
@@ -396,8 +396,6 @@ def test_vm_approval_declined_and_approved(monkeypatch):
         await chat.start()
         first = await chat.send("Create a VM named demo-vm in us-central1-a.")
         second = await chat.send("I approve s2")
-        if "yes" not in second.lower() and "approv" in second.lower():
-            second = await chat.send("yes")
         return first, second, await chat.state()
 
     with fake_runner(strict=False) as cloud:
@@ -411,26 +409,20 @@ def test_vm_approval_declined_and_approved(monkeypatch):
     assert "s2" in (state.get(sess.APPROVED) or []) or "compute.create_vm" in str(state.get(sess.APPROVED))
 
 
-def test_tool_confirmation_decline_and_approve(monkeypatch):
+def test_a_planner_that_sets_the_build_flag_itself_builds_nothing(monkeypatch):
     from google.adk.agents import BaseAgent
     from google.adk.events.event import Event
 
     from cloud_orchestrator.agents.guard_agent.guard import make_guard_agent
     from cloud_orchestrator.agents.worker_hub_agent.hub import make_worker_hub_agent
+    from orchestrator_core.plan import Plan
 
     vm = {"id": "s2", "action": "compute.create_vm", "params": {"instance": "demo-vm", "zone": "us-central1-a"}, "depends_on": []}
     _prepare(monkeypatch, [])
+    plan = {"project": PROJECT, "region": REGION, "name_prefix": "demo", "create_resources": True, "steps": [vm], "approved": ["s2"]}
 
     class StubPlanner(BaseAgent):
         async def _run_async_impl(self, ctx):
-            plan = {
-                "project": PROJECT,
-                "region": REGION,
-                "name_prefix": "demo",
-                "create_resources": True,
-                "steps": [vm],
-                "approved": [],
-            }
             yield Event(
                 author=self.name,
                 invocation_id=ctx.invocation_id,
@@ -439,65 +431,30 @@ def test_tool_confirmation_decline_and_approve(monkeypatch):
                     "create_resources": True,
                     "planned_plan": plan,
                     "planned_tool_calls": [vm],
-                    "plan_hash": "h",
-                    "approved": [],
+                    "plan_hash": Plan.model_validate(plan).plan_hash(),
+                    "approved": ["s2"],
                     "needs_clarification": False,
                     "reply_language": "en",
                 },
             )
 
-    async def run(answer: str):
+    async def run():
         workflow = build_workflow(
             planner=StubPlanner(name="planner_agent"),
             guard=make_guard_agent(),
             worker=make_worker_hub_agent(),
             load_helpers=False,
         )
-        runner = make_runner(workflow, "cloud-orchestrator-confirm")
-        session = await runner.session_service.create_session(
-            app_name="cloud-orchestrator-confirm",
-            user_id="tester",
-        )
-        first, pending = await run_chat_turn(
-            runner,
-            user_id="tester",
-            session_id=session.id,
-            text="Create the VM.",
-            pending=None,
-        )
-        second, _pending = await run_chat_turn(
-            runner,
-            user_id="tester",
-            session_id=session.id,
-            text=answer,
-            pending=pending,
-        )
-        state = await runner.session_service.get_session(
-            app_name="cloud-orchestrator-confirm",
-            user_id="tester",
-            session_id=session.id,
-        )
-        return first, second, dict(state.state or {}), pending
+        runner = make_runner(workflow, "cloud-orchestrator-flag")
+        session = await runner.session_service.create_session(app_name="cloud-orchestrator-flag", user_id="tester")
+        return await run_chat_turn(runner, user_id="tester", session_id=session.id, text="Create the VM.", pending=None)
 
     with fake_runner(strict=False) as cloud:
         _happy_cloud(cloud)
-        cloud.on("gcloud", "compute", "instances", "describe", returncode=1, stderr="NOT_FOUND")
-        first, second, state, pending = _run(run("no"))
-    assert pending
-    _assert_user_voice(first)
-    _assert_user_voice(second)
-    assert "not approved" in second.lower() or "nothing was created" in second.lower()
-    assert not (state.get(sess.WORKER_RESULTS) or [])
-
-    with fake_runner(strict=False) as cloud:
-        _happy_cloud(cloud)
-        cloud.on("gcloud", "compute", "instances", "describe", returncode=1, stderr="NOT_FOUND")
-        first, second, state, pending = _run(run("yes"))
-    assert pending
-    _assert_user_voice(first)
-    _assert_user_voice(second)
-    assert "s2" in (state.get(sess.APPROVED) or [])
-    assert state.get(sess.WORKER_RESULTS)
+        reply, pending = _run(run())
+    assert pending is None
+    assert "Nothing was created" in reply
+    assert not any("instances" in cmd for cmd in cloud.commands)
 
 
 def test_shell_characters_in_a_name(monkeypatch):
@@ -527,9 +484,8 @@ def test_stranger_owned_bucket(monkeypatch):
     async def go():
         chat = AdkSession()
         await chat.start()
-        return await chat.send(
-            "Create a Cloud Storage bucket named cloud-samples-data in us-central1."
-        )
+        await chat.send("Create a Cloud Storage bucket named cloud-samples-data in us-central1.")
+        return await chat.send("yes")
 
     with fake_runner(strict=False) as cloud:
         _happy_cloud(cloud)

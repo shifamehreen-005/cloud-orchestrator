@@ -14,6 +14,7 @@ from orchestrator_core.testing import fake_runner
 
 from cloud_orchestrator.agents.planner_agent.menu import action_menu
 from cloud_orchestrator.agents.planner_agent.planner import plan_turn, visualize_plan
+from cloud_orchestrator.agents.orchestrator.tests.test_consent import shown
 from cloud_orchestrator.agents.planner_agent import session as sess
 
 
@@ -147,7 +148,9 @@ def test_dorm_flow_asks_then_plans_without_creating_buckets():
         assert first.plan is None
         assert first.questions
         assert state[sess.PLANNED_TOOL_CALLS] == []
-        assert "region" in first.reply.lower()
+        # Region and prefix have defaults, so only the password is asked for.
+        assert first.questions == ["What password should I store?"]
+        assert "region" not in first.reply.lower()
 
         second = plan_turn(
             "us-central1, prefix dorm, password DummyPass-123",
@@ -176,11 +179,11 @@ def test_plan_only_then_create_decides_create_resources_per_turn():
     model = Scripted(
         [
             _plan(region="", name_prefix="events", steps=steps, create_resources=False),
-            _plan(region="", name_prefix="events", steps=steps, create_resources=False),
         ]
     )
     first = plan_turn("Plan a Pub/Sub topic called events. Diagram only.", state=state, complete_fn=model)
     assert first.create_resources is False
+    shown(state)
     second = plan_turn("ok create it now", state=state, complete_fn=model)
     assert second.create_resources is True
     assert state[sess.CREATE_RESOURCES] is True
@@ -218,8 +221,8 @@ def test_four_message_answers_accumulate():
     state: dict[str, Any] = {}
     model = Scripted(
         [
-            {"questions": ["Which region?"], "steps": [], "project": "demo-project", "reply": "region?", "language": "en"},
-            {"questions": ["What prefix?"], "steps": [], "project": "demo-project", "reply": "prefix?", "language": "en"},
+            {"questions": ["Who will use it?"], "steps": [], "project": "demo-project", "reply": "who?", "language": "en"},
+            {"questions": ["How many items?"], "steps": [], "project": "demo-project", "reply": "how many?", "language": "en"},
             {"questions": ["What password?"], "steps": [], "project": "demo-project", "reply": "password?", "language": "en"},
             _plan(steps=DORM_STEPS),
         ]
@@ -298,10 +301,10 @@ def test_spanish_reply_stays_in_spanish():
     model = Scripted(
         [
             {
-                "questions": ["¿Qué región debo usar?", "¿Qué prefijo de nombre?"],
+                "questions": ["¿Quién usará la lista?"],
                 "steps": [],
                 "project": "demo-project",
-                "reply": "Necesito la región y el prefijo.",
+                "reply": "Necesito saber quién usará la lista.",
                 "language": "es",
             }
         ]
@@ -313,7 +316,7 @@ def test_spanish_reply_stays_in_spanish():
     )
     assert result.language == "es"
     assert result.needs_clarification
-    assert "Necesito" in result.reply or "región" in result.reply.lower() or "region" in result.reply.lower()
+    assert "Necesito" in result.reply
 
 
 def test_make_it_public_asks_for_approval():
@@ -323,14 +326,16 @@ def test_make_it_public_asks_for_approval():
         {"id": "s2", "action": "storage.set_public_read", "params": {"bucket": "dorm-photos"}, "depends_on": ["s1"]},
     ]
     model = Scripted([_plan(steps=steps, approved=[])])
-    result = plan_turn(
+    plan_turn(
         "Make the dorm-photos bucket public. Plan only.",
         state=state,
         complete_fn=model,
     )
-    assert result.needs_clarification
-    assert any("approv" in q.lower() for q in result.questions)
     assert state.get(sess.APPROVED) in (None, [])
+    shown(state)
+    asked = plan_turn("yes", state=state, complete_fn=model)
+    assert asked.create_resources is False
+    assert "yes, I approve s2" in asked.reply
 
 
 def test_thousand_buckets_refused():
@@ -424,11 +429,11 @@ def test_paid_vm_requires_approval_then_records_it():
     model = Scripted(
         [
             _plan(steps=steps, approved=[]),
-            _plan(steps=steps, approved=[], create_resources=True),
         ]
     )
-    first = plan_turn("Create a VM named web in us-central1.", state=state, complete_fn=model)
-    assert first.needs_clarification
+    plan_turn("Create a VM named web in us-central1.", state=state, complete_fn=model)
+    shown(state)
+    assert plan_turn("yes", state=state, complete_fn=model).create_resources is False
     second = plan_turn("I approve compute.create_vm", state=state, complete_fn=model)
     assert not second.needs_clarification
     assert "compute.create_vm" in second.plan.approved or "s1" in second.plan.approved
@@ -477,7 +482,7 @@ def test_logs_redact_model_reply_secrets(caplog):
     assert "DummyPass-123" not in result.reply
 
 
-def test_yes_after_plan_creates_even_if_model_keeps_plan_only():
+def test_yes_after_a_shown_plan_creates_without_asking_the_model():
     state: dict[str, Any] = {}
     steps = [
         {"id": "s1", "action": "pubsub.create_topic", "params": {"topic": "events"}, "depends_on": []}
@@ -485,11 +490,11 @@ def test_yes_after_plan_creates_even_if_model_keeps_plan_only():
     model = Scripted(
         [
             _plan(region="", name_prefix="events", steps=steps, create_resources=False),
-            _plan(region="", name_prefix="events", steps=steps, create_resources=False),
         ]
     )
     first = plan_turn("Plan a Pub/Sub topic called events. Diagram only.", state=state, complete_fn=model)
     assert first.create_resources is False
+    shown(state)
     second = plan_turn("yes", state=state, complete_fn=model)
     assert second.create_resources is True
     assert state[sess.CREATE_RESOURCES] is True

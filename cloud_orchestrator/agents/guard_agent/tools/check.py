@@ -11,7 +11,7 @@ import os
 import re
 from typing import Any
 
-from orchestrator_core import naming, registry, runner, validate
+from orchestrator_core import busy, naming, registry, runner, validate
 from orchestrator_core.plan import Plan, PlanStep
 from orchestrator_core.results import redact
 from orchestrator_core.validate import ValidationError
@@ -148,7 +148,9 @@ def _env_list(name: str) -> list[str]:
 
 
 def _gcloud(project: str, args: list[str]) -> runner.RunResult:
-    return runner.run_gcloud([*args, f"--project={project}", "--quiet", "--format=json"])
+    """Run one read-only command. Google's temporary limits get two more tries."""
+    command = [*args, f"--project={project}", "--quiet", "--format=json"]
+    return busy.retry(lambda: runner.run_gcloud(command), lambda r: "" if r.ok else r.stderr or r.stdout)
 
 
 def _parse_json(text: str) -> Any:

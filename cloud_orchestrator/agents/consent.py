@@ -1,0 +1,223 @@
+"""The consent rule: nothing is built without the user's yes to the plan they were shown.
+
+`decide` is the whole rule. It looks only at what the user typed and at the plan
+that was shown to them. Nothing the model writes can count as a yes.
+"""
+
+from __future__ import annotations
+
+import re
+import threading
+import unicodedata
+import uuid
+from dataclasses import dataclass, field
+from typing import Any
+
+from cloud_orchestrator.agents.orchestrator_gate import guard_cleared
+from orchestrator_core import naming
+from orchestrator_core.plain_words import purpose
+from orchestrator_core.plan import Plan, PlanStep
+from orchestrator_core.registry import get
+
+# Session keys.
+WAITING = "waiting_plan"  # The plan that was shown and may get a yes.
+AGREED = "agreed_plan_hash"  # The plan the user said yes to. Used up by one run.
+
+BUILD, CANCEL, NO_PLAN, NOT_COVERED, ASK_MODEL = "build", "cancel", "no_plan", "not_covered", "ask_model"
+
+
+@dataclass(frozen=True)
+class Decision:
+    kind: str
+    approved: list[str] = field(default_factory=list)  # Ids of paid or destructive steps.
+    spanish: bool = False
+
+
+def decide(message: str, state: Any) -> Decision:
+    """What this message does. Only BUILD can lead to a build.
+
+    BUILD needs a plan from an earlier turn that is still waiting, that has not
+    changed since it was shown, and a message that is nothing but a yes. Paid
+    and destructive steps must be covered by that same message.
+    """
+    state = {} if state is None else state
+    plan = waiting_plan(state)
+    steps = plan.steps if plan else []
+    if plan and _only(_plain(message), _NO, _NO_POLITE):
+        return Decision(CANCEL, spanish=_is_spanish(message))
+    covered = _yes(message, steps)
+    if covered is None:
+        return Decision(ASK_MODEL)
+    spanish = _is_spanish(message)
+    if plan is None:
+        asked = state.get("needs_clarification") and state.get("clarification_questions")
+        return Decision(ASK_MODEL if asked else NO_PLAN, spanish=spanish)  # "yes" may answer a question.
+    gated = {step.id for step in [*paid_steps(steps), *destructive_steps(steps)]}
+    if not gated <= covered:
+        return Decision(NOT_COVERED, spanish=spanish)
+    if not _claim(state.get(WAITING)["id"]):
+        return Decision(NO_PLAN, spanish=spanish)  # A second click got here first.
+    return Decision(BUILD, sorted(gated), spanish)
+
+
+def offer(state: Any) -> None:
+    """Remember that the plan on the session was just shown in full, with a way to say yes."""
+    plan = _session_plan(state)
+    if plan is not None and guard_cleared(state) and state.get("plan_hash") == plan.plan_hash():
+        state[WAITING] = {
+            "id": uuid.uuid4().hex,
+            "hash": plan.plan_hash(),
+            "notes": list(state.get("plan_notes") or []),
+            "whys": dict(state.get("step_whys") or {}),
+        }
+
+
+def waiting_plan(state: Any) -> Plan | None:
+    """The shown plan, or None when it was built, changed, cancelled or never shown."""
+    waiting = state.get(WAITING) if state is not None else None
+    plan = _session_plan(state) if waiting else None
+    return plan if plan and plan.plan_hash() == waiting["hash"] else None
+
+
+def may_build(state: Any) -> bool:
+    """The worker's last check: this exact plan got a yes and passed the guard."""
+    plan = _session_plan(state)
+    return bool(
+        plan
+        and state.get("create_resources") is True
+        and state.get(AGREED) == state.get("plan_hash") == plan.plan_hash()
+        and guard_cleared(state)
+    )
+
+
+def paid_steps(steps: list[PlanStep]) -> list[PlanStep]:
+    return [s for s in steps if (a := get(s.action)) and a.needs_approval and not a.destructive]
+
+
+def destructive_steps(steps: list[PlanStep]) -> list[PlanStep]:
+    return [s for s in steps if (a := get(s.action)) and a.destructive]
+
+
+def how_to_agree(steps: list[PlanStep], language: str) -> str:
+    """The exact words that build this plan."""
+    es = language == "es"
+    paid, gated = bool(paid_steps(steps)), destructive_steps(steps)
+    risky = [s.id for s in gated]
+    if not paid and not risky:
+        return "Responde **sí** para construirlo." if es else "Reply **yes** to build it."
+    ids = (" y " if es else " and ").join(risky)
+    # The approval names a step id, so say what that step does.
+    own = "El paso {} necesita su propia aprobación: {}." if es else "Step {} needs its own approval: {}."
+    what = " ".join(own.format(s.id, _what(s, language)) for s in gated)
+    parts = ([("acepto el costo" if es else "I accept the cost")] if paid else []) + (
+        [f"apruebo {ids}" if es else f"I approve {ids}"] if risky else []
+    )
+    if es:
+        why = "Este plan puede costar dinero." if paid else ""
+        why = f"{why} {what}"
+        return f"{why.strip()} Para aceptar, escribe: **sí, {' y '.join(parts)}**"
+    why = "This plan can cost money." if paid else ""
+    why = f"{why} {what}"
+    return f"{why.strip()} To agree, type: **yes, {' and '.join(parts)}**"
+
+
+def _what(step: PlanStep, language: str) -> str:
+    name = next((v for k, v in step.params.items() if v and naming.is_name_param(step.action, k)), "")
+    return purpose(step.action, language) + (f" (`{name}`)" if name else "")
+
+
+# --- Reading the message. Every word must be on a list; one other word means it is not a yes. ---
+
+_YES = (
+    "yes|yep|yeah|yup|ok|okay|sure|go ahead|do it|proceed|confirm|confirmed|agreed|i agree|approved?|i approve|"
+    "(?:build|create|make|set up) (?:it|them|this|that|this plan|the plan)|set (?:it|them) up|"
+    "si|vale|dale|claro|adelante|hazlo|crealo|crealos|construyelo|construyelos|de acuerdo|procede|confirmo|acepto|apruebo"
+)
+_POLITE = "please|now|and|then|por favor|ahora|ya|y"
+_NO = (
+    "no|nope|stop|cancel|cancel it|cancel that|never mind|nevermind|forget it|dont|do not|dont build it|"
+    "do not build it|not now|cancela|cancelar|cancelalo|para|detente|olvidalo|dejalo|no lo hagas|ahora no"
+)
+_NO_POLITE = "please|thanks|thank you|por favor|gracias"
+_COST = r"(?:(?:i|we) accept the costs?|acepto (?:el|los) cost(?:o|e|os|es))"
+_SPANISH = re.compile(
+    r"\b(?:si|vale|dale|claro|adelante|hazlo|crealos?|construyelos?|de acuerdo|procede|confirmo|acepto|apruebo|"
+    r"autorizo|por favor|cancela|cancelar|cancelalo|para|detente|olvidalo|dejalo|no lo hagas|ahora no|gracias)\b"
+)
+_MAX_LENGTH = 200
+
+
+def _plain(text: str) -> str:
+    """Lower case, no accents, and no punctuation around words."""
+    letters = unicodedata.normalize("NFKD", (text or "").lower())
+    letters = "".join(c for c in letters if not unicodedata.combining(c))
+    letters = re.sub(r"['’`*\"“”]", "", letters)
+    return " ".join(re.sub(r"[,!¡;:]|\.+(?=\s|$)", " ", letters).split())
+
+
+def _only(text: str, words: str, polite: str) -> bool:
+    """True when the text is made of these words alone, with at least one that is not just polite."""
+    return (
+        len(text) <= _MAX_LENGTH
+        and bool(re.fullmatch(rf"(?:(?:{words}|{polite})(?: |$))+", text))
+        and bool(re.search(rf"(?<!\S)(?:{words})(?!\S)", text))
+    )
+
+
+def _is_spanish(message: str) -> bool:
+    return bool(_SPANISH.search(_plain(message)))
+
+
+def _yes(message: str, steps: list[PlanStep]) -> set[str] | None:
+    """Ids of the steps this yes covers by name, or None when it is not a plain yes."""
+    text = _plain(message)
+    if len(text) > _MAX_LENGTH:
+        return None
+    covered: set[str] = set()
+
+    def cost(_match: re.Match) -> str:
+        covered.update(s.id for s in paid_steps(steps))
+        return "yes"
+
+    def approval(match: re.Match) -> str:
+        said = f" {match.group('names')} "
+        for step in steps:
+            named = any(f" {_plain(name)} " in said for name in (step.id, step.action) if _plain(name))
+            if named or re.search(r" (?:all|everything|todo|todos|todas) ", said):
+                covered.add(step.id)
+        return "yes"
+
+    names = {_plain(n) for s in steps for n in (s.id, s.action)} - {""}
+    known = sorted(map(re.escape, names), key=len, reverse=True) if steps else [r"s\d+", r"[a-z_]+\.[a-z_]+"]
+    name = "|".join([*known, "all|everything|todo|todos|todas"])
+    text = re.sub(rf"(?<!\S){_COST}(?!\S)", cost, text)
+    text = re.sub(
+        rf"(?<!\S)(?:(?:i|we) )?(?:approved?|autorizo|apruebo) (?P<names>(?:{name})(?: (?:(?:and|y) )?(?:{name}))*)(?!\S)",
+        approval,
+        text,
+    )
+    return covered if _only(text, _YES, _POLITE) else None
+
+
+# --- One yes, one build ---
+
+_used: set[str] = set()
+_lock = threading.Lock()
+
+
+def _claim(plan_id: str) -> bool:
+    """True once per shown plan, also when two requests arrive together."""
+    with _lock:
+        if plan_id in _used:
+            return False
+        _used.add(plan_id)
+        return True
+
+
+def _session_plan(state: Any) -> Plan | None:
+    raw = state.get("planned_plan") if state is not None else None
+    try:
+        plan = Plan.model_validate(raw) if raw else None
+    except ValueError:
+        return None
+    return plan if plan and plan.steps else None

@@ -45,9 +45,9 @@ def build_tool_plan(prompt: str, tool_context: Optional[ToolContext] = None) -> 
     if turn_id and state.get(sess.PLAN_TURN_ID) == turn_id:
         # Planning the same message twice would use up a "yes" or an approval.
         return state.get(sess.PLAN_TURN_RESULT)
-    # `prompt` is the model's copy and can be reworded. Create requests and
-    # approvals must come from what the user typed.
-    result = plan_turn(_typed_message(tool_context) or prompt, state=state).as_tool_dict()
+    # `prompt` can be reworded by a model. A yes must come from what the user typed.
+    message = prompt if tool_context is None else _typed_message(tool_context)
+    result = plan_turn(message, state=state).as_tool_dict()
     if turn_id:
         state[sess.PLAN_TURN_ID] = turn_id
         state[sess.PLAN_TURN_RESULT] = result

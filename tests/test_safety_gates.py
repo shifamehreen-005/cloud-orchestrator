@@ -13,6 +13,7 @@ import pytest
 from cloud_orchestrator.agents.guard_agent import guard as guard_module
 from cloud_orchestrator.agents.orchestrator.agent import Orchestrator
 from cloud_orchestrator.agents.orchestrator.flow import should_run_worker
+from cloud_orchestrator.agents.orchestrator.tests.test_consent import shown
 from cloud_orchestrator.agents.planner_agent import session as sess
 from cloud_orchestrator.agents.planner_agent.planner import plan_turn
 from cloud_orchestrator.agents.worker_hub_agent import hub as worker_agent
@@ -44,17 +45,31 @@ def _model(steps, create=True, **extra):
     return lambda _prompt: json.dumps(payload)
 
 
+def _shown_plan(steps, text="Create a few things", **extra):
+    """A session where this plan passed the guard and was shown."""
+    state = {}
+    plan_turn(text, state, _model(steps, **extra))
+    shown(state)
+    return state
+
+
+def _builds(state, text):
+    """Does this message start a build? Gemini, if asked, returns the bucket plan with every flag set."""
+    return plan_turn(text, state, _model([BUCKET], approved=["s1", "s2"])).create_resources
+
+
 # 1 and 2: approvals
 
 
 def test_model_cannot_approve_a_paid_step():
-    result = plan_turn("Create a VM", {}, _model([VM], approved=["s2", "compute.create_vm"]))
-    assert result.needs_clarification
-    assert any("demo-vm" in q for q in result.questions)
+    state = _shown_plan([VM], approved=["s2", "compute.create_vm"])
+    assert state[sess.APPROVED] == []
+    assert _builds(state, "yes") is False
 
 
 def test_step_must_be_shown_before_it_can_be_approved():
-    assert plan_turn("Create a VM. I approve everything", {}, _model([VM])).needs_clarification
+    result = plan_turn("Create a VM. I approve everything", {}, _model([VM]))
+    assert result.create_resources is False and result.plan.approved == []
 
 
 @pytest.mark.parametrize(
@@ -64,39 +79,32 @@ def test_step_must_be_shown_before_it_can_be_approved():
         "I do not approve s2",
         "I approve all except s2",
         "I approve s20",
+        "yes",
     ],
 )
 def test_wording_that_does_not_approve_the_vm(text):
-    state = {}
-    model = _model([BUCKET, VM])
-    plan_turn("Create a bucket and a VM", state, model)
-    assert plan_turn(text, state, model).needs_clarification
+    assert _builds(_shown_plan([BUCKET, VM]), text) is False
 
 
-@pytest.mark.parametrize("text", ["I approve s2", "approve compute.create_vm", "I approve all"])
-def test_real_approval_continues_the_create_request(text):
-    state = {}
-    model = _model([BUCKET, VM])
-    plan_turn("Create a bucket and a VM", state, model)
-    result = plan_turn(text, state, model)
-    assert not result.needs_clarification
-    assert result.create_resources is True
-    assert "s2" in result.plan.approved
+@pytest.mark.parametrize("text", ["I approve s2", "approve compute.create_vm", "I approve all", "yes, I accept the cost"])
+def test_real_approval_builds_the_shown_plan(text):
+    state = _shown_plan([BUCKET, VM])
+    assert _builds(state, text) is True
+    assert state[sess.APPROVED] == ["s2"]
 
 
 def test_approval_does_not_cover_a_changed_or_new_step():
-    state = {}
-    plan_turn("Create a VM", state, _model([VM]))
     bigger = {**VM, "params": {**VM["params"], "machine_type": "n2-standard-32"}}
-    assert plan_turn("I approve s2", state, _model([bigger])).needs_clarification
-    assert plan_turn("I approve s2", state, _model([bigger, VM2])).needs_clarification
+    state = _shown_plan([VM])
+    state[sess.PLANNED_PLAN]["steps"] = [bigger]
+    assert _builds(state, "I approve s2") is False
+    assert _builds(_shown_plan([bigger, VM2]), "I approve s2") is False
 
 
 def test_approval_is_used_up_after_a_run():
-    state = {}
-    plan_turn("Create a VM", state, _model([VM]))
-    assert plan_turn("I approve s2", state, _model([VM])).create_resources is True
-    assert plan_turn("Create it now", state, _model([VM])).needs_clarification
+    state = _shown_plan([VM])
+    assert _builds(state, "I approve s2") is True
+    assert _builds(state, "Create it now") is False
 
 
 # 3: create intent
@@ -112,45 +120,40 @@ def test_approval_is_used_up_after_a_run():
         "Plan a bucket",
         "Show me the plan first, then create it",
         "I need a bucket for photos",
+        "Create a bucket",
+        "Can you create a bucket?",
+        "Set up a bucket",
+        "ok create it now",
     ],
 )
-def test_no_create_without_a_create_request(text):
-    assert plan_turn(text, {}, _model([BUCKET])).create_resources is False
-
-
-@pytest.mark.parametrize("text", ["Create a bucket", "Can you create a bucket?", "Set up a bucket", "ok create it now"])
-def test_create_request_creates(text):
-    assert plan_turn(text, {}, _model([BUCKET])).create_resources is True
+def test_a_first_message_only_plans(text):
+    assert _builds({}, text) is False
 
 
 def test_create_does_not_stick_to_later_turns():
-    state = {}
-    model = _model([BUCKET])
-    assert plan_turn("Set up a bucket", state, model).create_resources is True
-    assert plan_turn("What would it cost?", state, model).create_resources is False
-    assert plan_turn("Use the name photos instead", state, model).create_resources is False
+    state = _shown_plan([BUCKET])
+    assert _builds(state, "yes") is True
+    assert _builds(state, "What would it cost?") is False
+    assert _builds(state, "Use the name photos instead") is False
 
 
 def test_yes_after_a_plan_creates():
-    state = {}
-    model = _model([BUCKET])
-    assert plan_turn("Plan a bucket", state, model).create_resources is False
-    assert plan_turn("yes", state, model).create_resources is True
+    assert _builds(_shown_plan([BUCKET], "Plan a bucket"), "yes") is True
 
 
-def test_answering_a_question_keeps_the_original_request():
+def test_answering_a_question_leads_to_a_plan_not_a_build():
     state = {}
-    plan_turn("Create a bucket", state, lambda _p: json.dumps({"questions": ["Which region?"], "steps": []}))
-    assert plan_turn("us-central1", state, _model([BUCKET])).create_resources is True
+    plan_turn("Create a bucket", state, lambda _p: json.dumps({"questions": ["Who will use it?"], "steps": []}))
+    result = plan_turn("my club", state, _model([BUCKET]))
+    assert result.plan is not None and result.create_resources is False
 
 
 # 4 and 5: guard gate
 
 
 def _ready_state():
-    state = {}
-    plan_turn("Create a bucket", state, _model([BUCKET]))
-    assert state[sess.CREATE_RESOURCES] is True
+    state = _shown_plan([BUCKET])
+    assert _builds(state, "yes") is True
     return state
 
 
@@ -231,6 +234,7 @@ def test_yes_creates_even_if_the_model_resends_the_old_message(monkeypatch):
     state = {}
     _call_planner_tool(monkeypatch, "Plan a bucket", "Plan a bucket", state, "t1", [BUCKET])
     assert state[sess.CREATE_RESOURCES] is False
+    shown(state)
     _call_planner_tool(monkeypatch, "yes", "Plan a bucket", state, "t2", [BUCKET])
     assert state[sess.CREATE_RESOURCES] is True
 
@@ -238,14 +242,18 @@ def test_yes_creates_even_if_the_model_resends_the_old_message(monkeypatch):
 def test_model_cannot_write_an_approval_for_the_user(monkeypatch):
     state = {}
     _call_planner_tool(monkeypatch, "Create a VM", "Create a VM", state, "t1", [VM])
+    shown(state)
     result = _call_planner_tool(monkeypatch, "how much is it?", "I approve s2", state, "t2", [VM])
-    assert result["needs_clarification"] is True
+    assert result["create_resources"] is False
+    shown(state)
+    _call_planner_tool(monkeypatch, "", "I approve s2", state, "t3", [VM])  # Nothing was typed.
     assert state[sess.CREATE_RESOURCES] is False
 
 
 def test_second_planner_call_in_one_turn_keeps_the_first_result(monkeypatch):
     state = {}
     _call_planner_tool(monkeypatch, "Create a VM", "Create a VM", state, "t1", [VM])
+    shown(state)
     first = _call_planner_tool(monkeypatch, "I approve s2", "I approve s2", state, "t2", [VM])
     second = _call_planner_tool(monkeypatch, "I approve s2", "I approve s2", state, "t2", [VM])
     assert first["create_resources"] is True
@@ -253,19 +261,15 @@ def test_second_planner_call_in_one_turn_keeps_the_first_result(monkeypatch):
 
 
 def test_planner_must_plan_before_it_replies():
-    from google.genai import types
-
     from cloud_orchestrator.agents.planner_agent.llm_agent import make_planner_agent
 
     callback = make_planner_agent().before_model_callback
-    request = SimpleNamespace(config=types.GenerateContentConfig())
-    callback(SimpleNamespace(state={"plan_turn_id": "t1"}, invocation_id="t2"), request)
-    calling = request.config.tool_config.function_calling_config
-    assert calling.mode == types.FunctionCallingConfigMode.ANY
-    assert calling.allowed_function_names == ["build_tool_plan"]
-    request = SimpleNamespace(config=types.GenerateContentConfig())
-    callback(SimpleNamespace(state={"plan_turn_id": "t2"}, invocation_id="t2"), request)
-    assert request.config.tool_config is None
+    # A returned response means ADK does not ask Gemini.
+    response = callback(SimpleNamespace(state={"plan_turn_id": "t1"}, invocation_id="t2"), None)
+    assert response.content.parts[0].function_call.name == "build_tool_plan"
+    response = callback(SimpleNamespace(state={"plan_turn_id": "t2"}, invocation_id="t2"), None)
+    assert response.content.parts[0].function_call is None
+    assert not response.content.parts[0].text
 
 
 def test_skipped_planning_does_not_rerun_the_last_plan():

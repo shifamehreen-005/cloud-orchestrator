@@ -12,6 +12,7 @@ import re
 from typing import Any, Iterable, Mapping, Sequence
 from urllib.parse import quote
 
+from orchestrator_core.plain_words import purpose, type_name
 from orchestrator_core.registry import get
 from orchestrator_core.results import redact
 
@@ -49,21 +50,6 @@ _QUESTION_TOPICS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("project", ("project", "proyecto")),
     ("approval", ("approv", "aprueb", "autoriz")),
 )
-
-_PURPOSE_HINTS: tuple[tuple[str, tuple[str, ...]], ...] = (
-    ("storage", ("photo", "photos", "upload", "file", "files", "bucket", "foto", "fotos", "archivo")),
-    ("pubsub_topic", ("notify", "message", "messages", "event", "events", "listening", "aviso", "mensaje")),
-    ("pubsub_sub", ("listen", "listening", "subscri", "escuch")),
-    ("firestore", ("record", "records", "list", "database", "item", "items", "registro", "lista")),
-    ("iam", ("account", "identity", "app account", "cuenta")),
-    ("secret", ("password", "secret", "hidden", "contraseña", "secreto")),
-    ("monitoring", ("status", "dashboard", "working", "page", "estado", "tablero")),
-    ("compute", ("vm", "server", "virtual machine", "máquina")),
-    ("sql", ("sql", "postgres", "mysql", "database")),
-    ("run", ("run", "container", "service", "contenedor")),
-    ("bigquery", ("bigquery", "analytics", "warehouse", "table")),
-)
-
 
 def _t(language: str, english: str, spanish: str) -> str:
     return spanish if language == "es" else english
@@ -198,91 +184,6 @@ def cost_tier(action: str) -> str:
     return registered.cost.value
 
 
-def friendly_kind(action: str, language: str = "en") -> str:
-    service = (action or "").split(".", 1)[0]
-    labels = {
-        "storage": ("storage bucket", "depósito de almacenamiento"),
-        "pubsub": ("Pub/Sub resource", "recurso de Pub/Sub"),
-        "firestore": ("Firestore database", "base de datos Firestore"),
-        "iam": ("app account", "cuenta de la aplicación"),
-        "secret_manager": ("secret", "secreto"),
-        "secretmanager": ("secret", "secreto"),
-        "monitoring": ("status dashboard", "tablero de estado"),
-        "cloudmonitoring": ("status dashboard", "tablero de estado"),
-        "bigquery": ("BigQuery resource", "recurso de BigQuery"),
-        "compute": ("virtual machine", "máquina virtual"),
-        "cloud_sql": ("Cloud SQL instance", "instancia de Cloud SQL"),
-        "cloudsql": ("Cloud SQL instance", "instancia de Cloud SQL"),
-        "cloud_run": ("Cloud Run service", "servicio de Cloud Run"),
-        "cloudrun": ("Cloud Run service", "servicio de Cloud Run"),
-        "artifacts": ("Artifact Registry repository", "repositorio de Artifact Registry"),
-        "logging": ("logging sink", "sumidero de registros"),
-        "vpc": ("network", "red"),
-        "gke": ("Kubernetes cluster", "clúster de Kubernetes"),
-        "vertex": ("Vertex AI resource", "recurso de Vertex AI"),
-        "dataflow": ("Dataflow job", "trabajo de Dataflow"),
-        "dataproc": ("Dataproc cluster", "clúster de Dataproc"),
-    }
-    pair = labels.get(service, ("resource", "recurso"))
-    return pair[1] if language == "es" else pair[0]
-
-
-def _hint_key(action: str) -> str:
-    action = action or ""
-    if action.startswith("storage."):
-        return "storage"
-    if action == "pubsub.create_subscription" or "subscription" in action:
-        return "pubsub_sub"
-    if action.startswith("pubsub."):
-        return "pubsub_topic"
-    if action.startswith("firestore."):
-        return "firestore"
-    if action.startswith("iam."):
-        return "iam"
-    if "secret" in action:
-        return "secret"
-    if action.startswith("monitoring.") or action.startswith("cloudmonitoring."):
-        return "monitoring"
-    if action.startswith("compute."):
-        return "compute"
-    if "sql" in action:
-        return "sql"
-    if "cloud_run" in action or action.startswith("run."):
-        return "run"
-    if action.startswith("bigquery."):
-        return "bigquery"
-    return ""
-
-
-def purpose_in_user_words(
-    action: str,
-    user_text: str,
-    language: str = "en",
-    resource: str = "",
-) -> str:
-    """Describe the resource with a phrase taken from the user's request."""
-    text = user_text or ""
-    lowered = text.lower()
-    key = _hint_key(action)
-    hints = dict(_PURPOSE_HINTS).get(key, ())
-    for hint in hints:
-        idx = lowered.find(hint)
-        if idx < 0:
-            continue
-        window = text[max(0, idx - 24) : min(len(text), idx + len(hint) + 36)]
-        window = re.sub(r"\s+", " ", window).strip(" .,;:")
-        if window:
-            return window
-    fallback = friendly_kind(action, language)
-    if resource:
-        return _t(
-            language,
-            f"{fallback} for this app",
-            f"{fallback} para esta aplicación",
-        )
-    return fallback
-
-
 def status_label(status: str, language: str = "en") -> str:
     mapping = {
         "created": ("created", "creado"),
@@ -380,7 +281,8 @@ def select_questions(
         if not question or question in seen:
             continue
         topic = _topic_of(question)
-        if topic and topic != "approval" and _already_answered(topic, conversation):
+        corrects = re.search(r"\bnot valid\b|\bno es válid", question)
+        if topic and topic != "approval" and not corrects and _already_answered(topic, conversation):
             continue
         seen.add(question)
         kept.append(question)
@@ -403,6 +305,8 @@ def question_card(
                 "¿Qué más debo saber antes de planificar esto?",
             )
         ]
+    if len(chosen) == 1:
+        return chosen[0]
     lines = [
         _t(language, "### A few questions", "### Unas preguntas"),
         "",
@@ -432,22 +336,31 @@ def _resource_from_step(step: Mapping[str, Any]) -> str:
     params = step.get("params") or {}
     if not isinstance(params, Mapping):
         params = {}
+    # The most specific name first: a subscription step also carries its topic.
     for key in (
-        "bucket",
-        "bucket_name",
-        "topic",
         "subscription",
-        "database",
         "secret_id",
         "account_id",
         "display_name",
+        "topic",
+        "table",
+        "dataset",
+        "database",
+        "bucket",
+        "bucket_name",
         "instance",
         "service",
-        "dataset",
         "repository",
+        "subnet",
+        "connector",
         "network",
         "sink",
+        "cluster",
         "cluster_name",
+        "role",
+        "job_name",
+        "endpoint",
+        "pipeline",
         "name",
     ):
         value = params.get(key)
@@ -456,16 +369,27 @@ def _resource_from_step(step: Mapping[str, Any]) -> str:
     return str(step.get("action") or "")
 
 
+def location_line(region: str, language: str = "en") -> str:
+    return _t(
+        language,
+        f"Location: {region} (you can change it)",
+        f"Ubicación: {region} (puedes cambiarla)",
+    )
+
+
 def plan_card(
     plan: Mapping[str, Any] | None,
     *,
     language: str = "en",
     mermaid: str = "",
     user_text: str = "",
-    create_resources: bool = False,
+    agree: str = "",
     offers: Sequence[str] | None = None,
+    whys: Mapping[str, str] | None = None,
+    notes: Sequence[str] | None = None,
 ) -> str:
     plan = plan or {}
+    whys = whys or {}
     project = str(plan.get("project") or "")
     region = str(plan.get("region") or "")
     steps = _step_rows(plan)
@@ -474,43 +398,30 @@ def plan_card(
         "",
         _t(
             language,
-            f"Project `{project}`" + (f", region `{region}`" if region else "") + ".",
-            f"Proyecto `{project}`" + (f", región `{region}`" if region else "") + ".",
+            f"Project: `{project}`",
+            f"Proyecto: `{project}`",
         ),
+    ]
+    if region:
+        lines += ["", location_line(region, language)]
+    lines += [
         "",
         _t(
             language,
-            "| Step | What it is for | Cost |",
-            "| Paso | Para qué sirve | Costo |",
+            "| Piece | Name | What it is for | Cost |",
+            "| Pieza | Nombre | Para qué sirve | Costo |",
         ),
-        "| --- | --- | --- |",
+        "| --- | --- | --- | --- |",
     ]
-    paid = []
     for step in steps:
         action = str(step.get("action") or "")
         resource = _resource_from_step(step)
-        purpose = purpose_in_user_words(action, user_text, language, resource)
+        what = purpose(action, language, whys.get(str(step.get("id") or ""), ""))
         tier = cost_tier(action)
-        label = resource or friendly_kind(action, language)
-        lines.append(f"| `{label}` | {purpose} | {cost_label(tier, language)} |")
-        registered = get(action)
-        if registered is not None and registered.needs_approval:
-            paid.append(label)
+        label = resource or type_name(action, language)
+        lines.append(f"| {type_name(action, language)} | `{label}` | {what} | {cost_label(tier, language)} |")
     lines.append("")
-    if paid:
-        lines.append(
-            _t(
-                language,
-                "Paid or destructive steps need your explicit approval: "
-                + ", ".join(f"`{name}`" for name in paid)
-                + ".",
-                "Los pasos de pago o destructivos necesitan tu aprobación explícita: "
-                + ", ".join(f"`{name}`" for name in paid)
-                + ".",
-            )
-        )
-        lines.append("")
-    else:
+    if all((found := get(str(step.get("action") or ""))) and not found.needs_approval for step in steps):
         lines.append(
             _t(
                 language,
@@ -519,6 +430,8 @@ def plan_card(
             )
         )
         lines.append("")
+    for note in notes or []:
+        lines += [str(note), ""]
     if mermaid:
         lines.append("```mermaid")
         lines.append(mermaid.strip())
@@ -528,22 +441,12 @@ def plan_card(
         lines.append(str(offer))
     if offers:
         lines.append("")
-    if create_resources:
-        lines.append(
-            _t(
-                language,
-                "I will check the project, then build this.",
-                "Revisaré el proyecto y luego lo construiré.",
-            )
-        )
-    else:
-        lines.append(
-            _t(
-                language,
-                "This is a plan only. Nothing will be created yet. Reply **yes** to build it.",
-                "Esto es solo un plan. Todavía no se creará nada. Responde **sí** para construirlo.",
-            )
-        )
+    status = _t(
+        language,
+        "This is a plan only. Nothing has been created yet.",
+        "Esto es solo un plan. Todavía no se ha creado nada.",
+    )
+    lines.append(f"{status} {agree}".strip())
     return "\n".join(lines)
 
 
@@ -642,6 +545,48 @@ def next_steps(
     return steps[:3]
 
 
+def _step_of(item: Mapping[str, Any], plan: Mapping[str, Any] | None) -> dict[str, Any]:
+    """The plan step behind a result. Two buckets must not share one link."""
+    action = str(item.get("action") or "")
+    resource = str(item.get("resource") or "")
+    same = [step for step in _step_rows(plan) if str(step.get("action") or "") == action]
+    for step in same:
+        if resource and _resource_from_step(step) == resource:
+            return step
+    return same[0] if len(same) == 1 else {}
+
+
+def check_it_card(
+    results: Sequence[Mapping[str, Any]],
+    plan: Mapping[str, Any] | None = None,
+    language: str = "en",
+) -> str:
+    """Console links for pieces that really exist now, or "" when there are none."""
+    plan = plan or {}
+    lines = []
+    for item in results or []:
+        details = item.get("details")
+        if isinstance(details, Mapping) and details.get("dry_run"):
+            continue
+        if str(item.get("status") or "") not in {"created", "exists_owned", "updated", "ok"}:
+            continue
+        action = str(item.get("action") or "")
+        step = _step_of(item, plan)
+        resource = str(item.get("resource") or "") or (_resource_from_step(step) if step else "")
+        params = step.get("params")
+        url = console_url(
+            action,
+            resource,
+            str(plan.get("project") or ""),
+            params if isinstance(params, Mapping) else {},
+            str(plan.get("region") or ""),
+        )
+        lines.append(f"- {type_name(action, language)} `{resource or action}`: [{_t(language, 'open', 'abrir')}]({url})")
+    if not lines:
+        return ""
+    return "\n".join([_t(language, "Check it in your Google Cloud:", "Revísalo en tu Google Cloud:"), "", *lines])
+
+
 def results_card(
     results: Sequence[Mapping[str, Any]],
     *,
@@ -649,19 +594,19 @@ def results_card(
     language: str = "en",
     user_text: str = "",
     success: bool = True,
+    whys: Mapping[str, str] | None = None,
 ) -> str:
     plan = plan or {}
+    whys = whys or {}
     project = str(plan.get("project") or "")
     region = str(plan.get("region") or "")
-    steps_by_action = {
-        str(step.get("action") or ""): step for step in _step_rows(plan)
-    }
     title = _t(language, "### Results", "### Resultados")
     if not success:
         title = _t(language, "### Results (not finished)", "### Resultados (sin terminar)")
     lines = [
         title,
         "",
+        *([_t(language, f"Location: {region}", f"Ubicación: {region}"), ""] if region else []),
         _t(
             language,
             "| Resource | What it is for | Console | Cost | Status |",
@@ -672,14 +617,14 @@ def results_card(
     for item in results or []:
         action = str(item.get("action") or "")
         resource = str(item.get("resource") or "")
-        step = steps_by_action.get(action) or {}
-        params = step.get("params") if isinstance(step, Mapping) else {}
+        step = _step_of(item, plan)
+        params = step.get("params")
         url = console_url(action, resource, project, params if isinstance(params, Mapping) else {}, region)
-        purpose = purpose_in_user_words(action, user_text, language, resource)
-        label = resource or friendly_kind(action, language)
+        what = purpose(action, language, whys.get(str(step.get("id") or ""), ""))
+        label = resource or type_name(action, language)
         link = f"[open]({url})" if language != "es" else f"[abrir]({url})"
         lines.append(
-            f"| `{label}` | {purpose} | {link} | {cost_label(cost_tier(action), language)} | "
+            f"| `{label}` | {what} | {link} | {cost_label(cost_tier(action), language)} | "
             f"{status_label(str(item.get('status') or ''), language)} |"
         )
     lines.append("")

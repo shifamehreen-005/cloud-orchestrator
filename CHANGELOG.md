@@ -21,7 +21,8 @@ No action is `stable`. Offline work does not prove a live create.
 
 - Local web page, live diagram, and terminal logs.
 - GKE, Vertex AI, Dataflow, Dataproc and Cloud Deploy plugins (experimental, paid).
-- ADK 2.17.1: the root agent is a `Workflow`, with a confirmation pause for paid or destructive steps.
+- ADK 2.17.1: the root agent is a `Workflow`.
+- Nothing is built without a yes to the plan that was shown. Paid and destructive steps need their own words.
 - CI scan for new secrets.
 
 ### Removed
