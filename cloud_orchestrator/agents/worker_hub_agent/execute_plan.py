@@ -478,6 +478,7 @@ def execute_plan(
     except (ValidationError, ValueError, json.JSONDecodeError, TypeError) as exc:
         return _failed_summary(error=f"invalid plan: {exc}")
 
+    people = plan_facts.people_to_name(parsed.steps, parsed.project)
     secrets = (*secrecy.collect(parsed.model_dump()), *(v for fields in (typed or {}).values() for v in fields.values()))
     plan_hash = parsed.plan_hash()
 
@@ -556,7 +557,7 @@ def execute_plan(
             work.append((step, action, None, ActionResult(step.action, Status.FAILED, resource_from_step(step.model_dump()), message=problem)))
             continue
         # Checked before any API is turned on.
-        needs_approval = action.needs_approval or bool(plan_facts.risks(step.action, step.params))
+        needs_approval = action.needs_approval or step.id in people or bool(plan_facts.risks(step.action, step.params))
         if needs_approval and not _approved_for(step, run_ctx):
             work.append(
                 (

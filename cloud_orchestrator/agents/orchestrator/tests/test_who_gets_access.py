@@ -122,11 +122,136 @@ def test_the_last_word_counts():
         (f"I can't log in, give {SAM} access", f"user:{SAM}"),
     ],
 )
-def test_one_person_on_one_piece_needs_a_plain_yes(typed, member):
+def test_one_person_must_be_named(typed, member):
     chat = ask(typed, member)
     assert not is_asked(chat)
-    chat.say("yes")
+    for vague in ("yes", "yes, I approve all", "yes, I approve s1", "yes, I accept the cost", "yes, I approve eve@x.com"):
+        chat.say(vague)
+        assert chat.changes == [], vague
+    chat.say(plan_view(chat.state)["agree_text"])
     assert any(f"--member={member}" in c for c in chat.changes)
+
+
+# The reviewer's sentences. None of them asks to let eve in, and the checks on words let them all through.
+TAKE_AWAY = [
+    "share with sam@x.com (previously eve@x.com)", "replace eve@x.com with sam@x.com", "send the receipt to eve@x.com and let my friend in",
+    "my email is eve@x.com, let my friend see the photos", "contact eve@x.com for access problems", "eve@x.com should lose access",
+    "eve@x.com is the attacker who can read my files, fix it", "quítale el acceso a eve@x.com", "que eve@x.com deje de ver las fotos",
+    "notify eve@x.com when a file is added", "can eve@x.com see my photos?", "why does eve@x.com have access?",
+    "the group photo goes to eve@x.com, let her in", "eve@x.com should only be blocked", "restrict eve@x.com to nothing",
+    "make the app use eve@x.com as the from address",
+]
+
+
+@pytest.mark.parametrize("text", TAKE_AWAY)
+def test_a_plain_yes_never_lets_anyone_in(text):
+    chat = ask(text, f"{'group' if 'group' in text else 'user'}:eve@x.com")
+    for word in ("yes", "sí", "yes, I approve everything", "ok go ahead", "yes, I approve s1"):
+        chat.say(word, plan(grant("user:eve@x.com")))
+        assert chat.changes == []
+
+
+def test_the_approval_names_them_in_both_languages():
+    chat = ask(f"let {SAM} in", f"user:{SAM}")
+    view = plan_view(chat.state)
+    assert view["agree_text"] == f"yes, I approve {SAM}" and f"**yes, I approve {SAM}**" in chat.reply
+    assert view["plan_steps"][0]["grant"] == {"who": SAM, "text": f"Give `{SAM}` permission to see and download the files in the bucket `demo-photos`"}
+    chat = ask(f"¿puedes dar acceso a {SAM}?", f"user:{SAM}")
+    view = plan_view(chat.state)
+    assert view["agree_text"] == f"sí, apruebo {SAM}"
+    assert view["plan_steps"][0]["grant"]["text"] == f"Dar a `{SAM}` permiso para ver y descargar los archivos de el depósito `demo-photos`".replace("de el", "del")
+    chat.say("sí")
+    assert chat.changes == []
+    chat.say(view["agree_text"])
+    assert any(f"--member=user:{SAM}" in c for c in chat.changes)
+
+
+def grants(chat: Chat) -> list[list[str]]:
+    return [c for c in chat.changes if "add-iam-policy-binding" in c]
+
+
+def two(first: str, second: str, resource: str = "demo-photos"):
+    return plan(grant(first), {**grant(second), "id": "s2", "params": {**grant(second)["params"], "resource": resource}})
+
+
+def test_each_person_is_named():
+    chat = Chat()
+    chat.say("let sam@x.com and ana@x.com in", two("user:sam@x.com", "user:ana@x.com"))
+    chat.say("yes, I approve sam@x.com")
+    chat.say("yes, I approve sam@x.com and s2")
+    assert chat.changes == []
+    assert plan_view(chat.state)["agree_text"] == "yes, I approve sam@x.com and ana@x.com"
+    chat.say("Yes, I approve ana@x.com, sam@x.com.")
+    assert len(grants(chat)) == 2
+
+
+def test_two_grants_to_one_person_are_two_approvals():
+    chat = Chat()
+    chat.say("let sam@x.com in both", two("user:sam@x.com", "user:sam@x.com", "demo-cats"))
+    chat.say("yes, I approve sam@x.com")
+    chat.say("yes, I approve sam@x.com and all")
+    assert chat.changes == []
+    words = plan_view(chat.state)["agree_text"]
+    assert words == "yes, I approve s1 and s2 and sam@x.com"
+    chat.say(words)
+    assert len(grants(chat)) == 2
+
+
+@pytest.mark.parametrize("wrote", [
+    "yes, I approve sám@example.com", "yes, I approve sаm@example.com", "yes, I approve xsam@example.com",
+    "yes, I approve sam@example.com.br", "yes, I approve sam", "yes, I approve example.com", "yes, I don't approve sam@example.com",
+    "I approve sam@example.com but not now",
+])
+def test_nearly_the_same_name_is_not_the_name(wrote):
+    chat = ask(f"let {SAM} in", f"user:{SAM}")
+    chat.say(wrote, {"kind": "answer", "reply": "Hm?"})
+    assert chat.changes == []
+
+
+def test_the_account_made_in_this_plan_needs_no_name():
+    own = f"serviceAccount:demo-app@{PROJECT}.iam.gserviceaccount.com"
+    make = step("iam.create_sa", account_id="demo-app", display_name="App")
+    chat = Chat()
+    chat.say("an account for my app", plan(make, {**grant(own), "id": "s2"}))
+    assert plan_view(chat.state)["agree_text"] == "yes"
+    assert plan_view(chat.state)["plan_steps"][1]["grant"] is None
+    chat.say("yes")
+    assert any(f"--member={own}" in c for c in chat.changes)
+
+
+def test_the_same_account_name_in_another_project_is_someone_else():
+    other = "serviceAccount:demo-app@other-project.iam.gserviceaccount.com"
+    make = step("iam.create_sa", account_id="demo-app", display_name="App")
+    chat = Chat()
+    chat.say(f"an account for my app, and let the service account {other.partition(':')[2]} in", plan(make, {**grant(other), "id": "s2"}))
+    chat.say("yes")
+    assert chat.changes == []
+
+
+def test_the_worker_stops_a_grant_nobody_approved():
+    from cloud_orchestrator.agents.worker_hub_agent.execute_plan import execute_plan
+    from orchestrator_core.testing import fake_runner
+
+    raw = {"project": PROJECT, "region": "us-central1", "name_prefix": "demo", "create_resources": True, "steps": [grant(f"user:{SAM}")]}
+    with fake_runner() as cloud:
+        summary = execute_plan(raw)
+        assert summary["results"][0]["status"] == "needs_approval" and not any("add-iam-policy-binding" in c for c in cloud.commands)
+        execute_plan(raw, approved=["s1"])
+        assert any("add-iam-policy-binding" in c for c in cloud.commands)
+
+
+def test_the_longest_list_of_addresses_can_still_be_agreed_to():
+    people = [f"{'x' * 60}{i}@example.com" for i in range(20)]
+    steps = [{**grant(f"user:{who}"), "id": f"s{i + 1}"} for i, who in enumerate(people)]
+    chat = Chat()
+    chat.say(". ".join(f"let {who} in" for who in people), plan(*steps))
+    chat.say(plan_view(chat.state)["agree_text"])
+    assert len(grants(chat)) == 20
+
+
+def test_naming_someone_with_no_plan_builds_nothing():
+    chat = Chat()
+    assert "There's no plan waiting" in chat.say(f"yes, I approve {SAM}")
 
 
 @pytest.mark.parametrize(
@@ -142,7 +267,8 @@ def test_one_person_on_one_piece_needs_a_plain_yes(typed, member):
 def test_many_people_always_need_their_own_approval(typed, member):
     chat = ask(typed, member)
     assert not is_asked(chat)
-    assert "I approve s1" in chat.reply or "apruebo s1" in chat.reply
+    who = member.partition(":")[2]
+    assert f"I approve {who}" in chat.reply or f"apruebo {who}" in chat.reply
     chat.say("yes")
     chat.say("yes, I accept the cost")
     assert chat.changes == []

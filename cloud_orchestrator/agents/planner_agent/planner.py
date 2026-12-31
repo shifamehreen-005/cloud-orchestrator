@@ -544,7 +544,7 @@ def _resource_label(step: PlanStep) -> str:
 
 def _needs_approval(step: PlanStep) -> bool:
     action = get(step.action)
-    return bool(action and action.needs_approval) or consent.needs_own_approval(step)
+    return bool(action and action.needs_approval) or bool(step.params.get("member")) or consent.needs_own_approval(step)
 
 
 def _number_steps(plan: Plan) -> dict[str, str]:
@@ -966,7 +966,7 @@ def _consent_turn(state: Any, decision: consent.Decision, language: str) -> Plan
             language,
         )
     if decision.kind == consent.NOT_COVERED:
-        agree = consent.how_to_agree(plan.steps, language)
+        agree = consent.how_to_agree(plan.steps, language, plan.project)
         return _say(state, _t(language, "Nothing was built yet. ", "Todavía no se construyó nada. ") + agree, language)
     _state_set(state, consent.WAITING, None)
     if decision.kind == consent.CANCEL:
@@ -1056,7 +1056,7 @@ def _model_turn(prompt: str, state: Any, complete_fn: Optional[CompleteFn]) -> P
     """Ask Gemini. The result is words or a new plan, never a build."""
     # Whatever comes back, the old plan no longer waits. A plain answer puts it back.
     waiting = _state_get(state, consent.WAITING)
-    waiting_steps = plan.steps if (plan := consent.waiting_plan(state)) else []
+    waiting_steps, waiting_project = (plan.steps, plan.project) if (plan := consent.waiting_plan(state)) else ([], "")
     _state_set(state, consent.WAITING, None)
     latest = (prompt or "").strip()
     language = detect_language(
@@ -1161,7 +1161,7 @@ def _model_turn(prompt: str, state: Any, complete_fn: Optional[CompleteFn]) -> P
                 # Nothing about the plan changed, so it still waits for a yes.
                 _state_set(state, consent.WAITING, waiting)
                 still = _t(language, "Your plan has not changed. ", "Tu plan no ha cambiado. ")
-                still += consent.how_to_agree(waiting_steps, language)
+                still += consent.how_to_agree(waiting_steps, language, waiting_project)
                 # The line about what was built stays last.
                 text = f"{still}\n\n{text}" if kind == "status" else f"{text}\n\n{still}".strip()
             return _message_turn(state, kind, text, parsed, language, (), before)

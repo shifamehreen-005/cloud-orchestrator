@@ -38,25 +38,27 @@ def decide(message: str, state: Any) -> Decision:
 
     BUILD needs a plan from an earlier turn that is still waiting, that has not
     changed since it was shown, and a message that is nothing but a yes. Paid
-    steps and steps with their own approval must be covered by that same message.
+    steps and steps with their own approval must be covered by that same message,
+    and it must name everyone who gets access.
     """
     state = {} if state is None else state
     plan = waiting_plan(state)
     steps = plan.steps if plan else []
     if plan and _only(_plain(message), _NO, _NO_POLITE):
         return Decision(CANCEL, spanish=_is_spanish(message))
-    covered = _yes(message, steps)
+    people = plan_facts.people_to_name(steps, plan.project) if plan else {}
+    covered = _yes(message, steps, people)
     if covered is None:
         return Decision(ASK_MODEL)
     spanish = _is_spanish(message)
     if plan is None:
         asked = state.get("needs_clarification") and state.get("clarification_questions")
         return Decision(ASK_MODEL if asked else NO_PLAN, spanish=spanish)  # "yes" may answer a question.
-    if not _covers(covered, steps):
+    if not _covers(covered, steps, people):
         return Decision(NOT_COVERED, spanish=spanish)
     if not _claim(state.get(WAITING)["id"]):
         return Decision(NO_PLAN, spanish=spanish)  # A second click got here first.
-    gated = {step.id for step in [*paid_steps(steps), *own_approval_steps(steps)]}
+    gated = {*people, *(step.id for step in [*paid_steps(steps), *own_approval_steps(steps)])}
     return Decision(BUILD, sorted(gated), spanish)
 
 
@@ -83,7 +85,7 @@ def waiting_plan(state: Any) -> Plan | None:
 def reads_as_yes(message: str, state: Any) -> bool:
     """True when `decide` could take this message as a yes to the waiting plan, whole or in part."""
     plan = waiting_plan(state)
-    return bool(plan and _yes(message, plan.steps) is not None)
+    return bool(plan and _yes(message, plan.steps, plan_facts.people_to_name(plan.steps, plan.project)) is not None)
 
 
 def is_waiting(state: Any, plan_id: str, plan_hash: str) -> bool:
@@ -128,39 +130,47 @@ def approval_text(step: PlanStep, language: str) -> str:
     return (". ".join(risks) or purpose(step.action, language)) + (f" (`{name}`)" if name else "")
 
 
-def agree_text(steps: list[PlanStep], language: str) -> str:
+def _to_name(steps: list[PlanStep], people: dict[str, str]) -> tuple[list[str], list[str]]:
+    """The step ids and the people an approval must name. Someone with two grants needs both steps named too."""
+    given = list(people.values())
+    ids = [s.id for s in steps if (given.count(people[s.id]) > 1 if s.id in people else needs_own_approval(s))]
+    return ids, list(dict.fromkeys(given))
+
+
+def agree_text(steps: list[PlanStep], language: str, project: str = "") -> str:
     """The exact sentence that builds this plan. `decide` accepts it."""
     es = language == "es"
-    gated = own_approval_steps(steps)
-    ids = (" y " if es else " and ").join(s.id for s in gated)
+    people = plan_facts.people_to_name(steps, project)
+    ids, names = _to_name(steps, people)
+    both = " y " if es else " and "
 
-    def sentence(named: str) -> str:
+    def sentence(ids: list[str]) -> str:
+        named = both.join([*ids, *names])
         parts = ([("acepto el costo" if es else "I accept the cost")] if paid_steps(steps) else []) + (
-            [f"apruebo {named}" if es else f"I approve {named}"] if gated else []
+            [f"apruebo {named}" if es else f"I approve {named}"] if named else []
         )
-        return ", ".join(["sí" if es else "yes", *([(" y " if es else " and ").join(parts)] if parts else [])])
+        return ", ".join(["sí" if es else "yes", *([both.join(parts)] if parts else [])])
 
     text = sentence(ids)
     # Too long, or ids that are not read as names: approve them together.
-    return text if _covers(_yes(text, steps), steps) else sentence("todo" if es else "all")
+    return text if _covers(_yes(text, steps, people), steps, people) else sentence(["todo" if es else "all"])
 
 
-def how_to_agree(steps: list[PlanStep], language: str) -> str:
+def how_to_agree(steps: list[PlanStep], language: str, project: str = "") -> str:
     """The exact words that build this plan."""
     es = language == "es"
-    paid, gated = paid_steps(steps), own_approval_steps(steps)
+    people = plan_facts.people_to_name(steps, project)
+    paid, gated = paid_steps(steps), [s for s in steps if s.id in people or needs_own_approval(s)]
     if not paid and not gated:
         return "Responde **sí** para construirlo." if es else "Reply **yes** to build it."
-    # The approval names a step id, so say what that step does.
+    # The approval names a step id or a person, so say what that step does.
     own = "El paso {} necesita su propia aprobación: {}." if es else "Step {} needs its own approval: {}."
-    what = " ".join(own.format(s.id, approval_text(s, language)) for s in gated)
-    if es:
-        why = "Este plan puede costar dinero." if paid else ""
-        why = f"{why} {what}"
-        return f"{why.strip()} Para aceptar, escribe: **{agree_text(steps, language)}**"
-    why = "This plan can cost money." if paid else ""
-    why = f"{why} {what}"
-    return f"{why.strip()} To agree, type: **{agree_text(steps, language)}**"
+    what = " ".join(
+        own.format(s.id, plan_facts.grant_text(s, language) if s.id in people else approval_text(s, language)) for s in gated
+    )
+    why = ("Este plan puede costar dinero." if es else "This plan can cost money.") if paid else ""
+    ask = "Para aceptar, escribe" if es else "To agree, type"
+    return f"{f'{why} {what}'.strip()} {ask}: **{agree_text(steps, language, project)}**"
 
 
 # --- Reading the message. Every word must be on a list; one other word means it is not a yes. ---
@@ -208,24 +218,35 @@ def _is_spanish(message: str) -> bool:
 @dataclass
 class _Covered:
     named: set[str] = field(default_factory=set)  # Steps approved by name, or with "all".
+    ids: set[str] = field(default_factory=set)  # Steps approved by name.
+    people: set[str] = field(default_factory=set)  # Addresses, spelled exactly as in the plan.
     cost: bool = False
 
 
-def _covers(covered: _Covered | None, steps: list[PlanStep]) -> bool:
-    """Accepting the cost never stands in for a step's own approval."""
+def _covers(covered: _Covered | None, steps: list[PlanStep], people: dict[str, str]) -> bool:
+    """Accepting the cost never stands in for a step's own approval, and nothing stands in for a person's name."""
     if covered is None:
         return False
-    own = {s.id for s in own_approval_steps(steps)}
+    ids, names = _to_name(steps, people)
+    if not covered.people.issuperset(names) or not covered.ids.issuperset(set(ids) & set(people)):
+        return False
+    own = set(ids) - set(people)
     paid = {s.id for s in paid_steps(steps)}
     return own <= covered.named and (covered.cost or paid <= covered.named)
 
 
-def _yes(message: str, steps: list[PlanStep]) -> _Covered | None:
-    """What this yes covers, or None when it is not a plain yes."""
+_ADDRESS = r"[^\s@]+@[^\s@]+"
+
+
+def _yes(message: str, steps: list[PlanStep], people: dict[str, str] | None = None) -> _Covered | None:
+    """What this yes covers, or None when it is not a plain yes. `people` are the addresses it may name."""
     text = _plain(message)
-    if len(text) > _MAX_LENGTH:
+    addresses = set((people or {}).values())
+    if len(text) > _MAX_LENGTH + sum(len(address) + 10 for address in addresses):
         return None
     covered = _Covered()
+    # Compared as typed: a letter that only looks the same is someone else.
+    typed = {word.strip("*`\"“”.!¡;:()<>") for word in re.split(r"[\s,]+", (message or "").lower())}
 
     def cost(_match: re.Match) -> str:
         covered.cost = True
@@ -235,13 +256,17 @@ def _yes(message: str, steps: list[PlanStep]) -> _Covered | None:
         said = f" {match.group('names')} "
         for step in steps:
             named = any(f" {_plain(name)} " in said for name in (step.id, step.action) if _plain(name))
+            if named:
+                covered.ids.add(step.id)
             if named or re.search(r" (?:all|everything|todo|todos|todas) ", said):
                 covered.named.add(step.id)
+        covered.people.update(a for a in addresses if a in typed and f" {_plain(a)} " in said)
         return "yes"
 
     names = {_plain(n) for s in steps for n in (s.id, s.action)} - {""}
     known = sorted(map(re.escape, names), key=len, reverse=True) if steps else [r"s\d+", r"[a-z_]+\.[a-z_]+"]
-    name = "|".join([*known, "all|everything|todo|todos|todas"])
+    known += sorted((re.escape(_plain(a)) for a in addresses), key=len, reverse=True)
+    name = "|".join([*known, "all|everything|todo|todos|todas", _ADDRESS])
     text = re.sub(rf"(?<!\S){_COST}(?!\S)", cost, text)
     text = re.sub(
         rf"(?<!\S)(?:(?:i|we) )?(?:approved?|autorizo|apruebo) (?P<names>(?:{name})(?: (?:(?:and|y) )?(?:{name}))*)(?!\S)",

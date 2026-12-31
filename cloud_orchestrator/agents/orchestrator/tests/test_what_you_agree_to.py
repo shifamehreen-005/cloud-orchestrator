@@ -68,7 +68,7 @@ def test_a_risky_step_needs_its_own_approval(name):
         assert "needs its own approval" in chat.say(text)
         assert chat.changes == []
     words = plan_view(chat.state)["agree_text"] or consent.agree_text([PlanStep(**raw)], "en")
-    assert "I approve s1" in words
+    assert ("I approve s1" if name != "role" else f"I approve {EMAIL}") in words
     chat.say(words)
     assert chat.changes
     assert "needs_approval" not in [r["status"] for r in chat.state[sess.WORKER_RESULTS]]

@@ -26,7 +26,7 @@ const passwords = createBoxes(); // What is typed on the plan. Never put in S, w
 // Kept while the tab is open, so visiting another page and coming back loses nothing.
 const fresh = () => ({
   step: CONNECT, far: CONNECT, chat: [], draft: IDEAS[0].text, snap: null, plan: null, pieces: [], states: [],
-  busy: false, live: null, ticked: false, stopped: null, lost: false, unsure: false, asking: "",
+  busy: false, live: null, ticked: false, given: new Set(), stopped: null, lost: false, unsure: false, asking: "",
   error: null, notice: "", cleared: 0,
 });
 let S = fresh();
@@ -330,9 +330,9 @@ function drawCheck() {
   const problem = sample ? null : planProblem(S.plan);
   const canAgree = sample || Boolean(S.plan?.agree_text);
   const n = S.pieces.length;
-  const ready = () => mayBuild(S.pieces, S.ticked) && (Boolean(sample) || passwords.filled(S.pieces));
+  const ready = () => mayBuild(S.pieces, S.ticked, S.given) && (Boolean(sample) || passwords.filled(S.pieces));
   const update = () => { yes.disabled = !ready(); };
-  const yes = button("main", S.pieces.some(ownApproval) ? "Yes, go ahead" : n === 1 ? "Yes, build it" : `Yes, build these ${n}`, build, !ready());
+  const yes = button("main", S.pieces.some((p) => ownApproval(p) || p.grant) ? "Yes, go ahead" : n === 1 ? "Yes, build it" : `Yes, build these ${n}`, build, !ready());
   return [
     h("h1", null, problem ? "This plan can't be built yet" : "Here's the plan"),
     h("p", null, pieceCount(n), projectName() && !sample && [", in ", h("strong", null, projectName())], "."),
@@ -348,6 +348,8 @@ function drawCheck() {
     line && (paid ? redLine("", spans(parseSpans(line))) : h("p", { class: "box" }, spans(parseSpans(line)), " ", out(FREE_PAGE, "See Google's free limits"))),
     canAgree && !sample && wanted(S.pieces).map((want) => passwordBox(want, update)),
     !canAgree && !problem && h("p", { class: "box info" }, "This plan isn't waiting for a yes any more. Ask for it again if you still want it."),
+    canAgree && S.pieces.filter((p) => p.grant).map((p) => h("label", { class: "tick" },
+      h("input", { type: "checkbox", checked: S.given.has(p.id), onchange: (e) => { S.given[e.target.checked ? "add" : "delete"](p.id); update(); } }), plainText(p.grant.text))),
     canAgree && needsTick(S.pieces) && h("label", { class: "tick" },
       h("input", { type: "checkbox", checked: S.ticked, onchange: (e) => { S.ticked = e.target.checked; update(); } }), plainText(tickText(S.pieces))),
     !sample && cardLine(wallet) && h("p", { class: "cardline" }, cardLine(wallet)),
@@ -392,7 +394,7 @@ function emptyPasswords() {
 }
 
 function build() {
-  if (S.busy || !(sample || passwords.filled(S.pieces)) || !mayBuild(S.pieces, S.ticked) || !(sample || S.plan?.agree_text)) return;
+  if (S.busy || !(sample || passwords.filled(S.pieces)) || !mayBuild(S.pieces, S.ticked, S.given) || !(sample || S.plan?.agree_text)) return;
   S.stopped = null;
   S.states = S.pieces.map(() => ({ state: "waiting" }));
   landed = 0;
@@ -600,6 +602,7 @@ function takeSnapshot(snap) {
 function showPlan(snap) {
   if (snap?.plan_id !== S.plan?.plan_id) {
     S.ticked = false;
+    S.given = new Set();
     emptyPasswords();
   }
   S.plan = snap;
@@ -690,7 +693,10 @@ function land(snap, before, building) {
     S.cleared = 0;
     S.step = ran ? CLOUD : BUILD;
     S.far = Math.max(S.far, running.count() || ran ? CLOUD : CHECK);
-    if (S.step === CLOUD) S.ticked = false;
+    if (S.step === CLOUD) {
+      S.ticked = false;
+      S.given = new Set();
+    }
     return;
   }
   if (outcome === "plan") {

@@ -592,3 +592,23 @@ def test_a_password_typed_in_the_chat_is_not_kept(site, page):
     button(page, "Change something").click()
     expect(page.locator(".chat")).to_contain_text("my password is ***")
     assert "sunshine99" not in page.content() + saved(page)
+
+
+# --- access ---
+
+
+def test_each_person_gets_their_own_tick(site, page):
+    def let_in(sid, who):
+        return step(sid, "iam.grant_resource_role", resource_type="bucket", resource="demo-photos", member=f"user:{who}", role="roles/storage.objectViewer")
+
+    site.answers = [plan(let_in("s1", "sam@x.com"), let_in("s2", "ana@x.com"))]
+    get_plan(page, "let sam@x.com and ana@x.com see the photos")
+    go = button(page, "Yes, go ahead")
+    expect(go).to_be_disabled()
+    page.get_by_label("Give sam@x.com permission to see and download the files in the bucket demo-photos").check()
+    expect(go).to_be_disabled()
+    page.get_by_label("Give ana@x.com permission to see and download the files in the bucket demo-photos").check()
+    go.click()
+    expect(page.locator("#also li")).to_have_count(2)
+    ran = [" ".join(c) for c in site.cloud.commands if "add-iam-policy-binding" in c]
+    assert len(ran) == 2 and "sam@x.com" in ran[0] and "ana@x.com" in ran[1]

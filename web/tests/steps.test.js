@@ -169,3 +169,10 @@ test("what the user must know comes along, whatever the state", () => {
   const [quiet] = stepStates(pieces, [], [{ action: "storage.create_bucket", resource: "dorm-photos", status: "created", message: "created in eu", note: "" }]);
   assert.equal(quiet.message, "");
 });
+
+test("a yes that names a person belongs on the plan too", () => {
+  const pieces = planPieces({ plan_steps: [{ id: "s1", label: "Access", grant: { who: "sam@x.com", text: "Give sam" } }] });
+  assert.equal(pieces[0].grant.who, "sam@x.com");
+  assert.equal(isYes("Yes, I approve sam@x.com.", pieces), true);
+  assert.equal(isYes("let sam@x.com in", pieces), false);
+});

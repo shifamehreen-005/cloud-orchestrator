@@ -13,7 +13,7 @@ const plainWords = (text) => String(text || "").toLowerCase().normalize("NFKD").
   .replace(/[,!¡;:]|\.+(?=\s|$)/g, " ").split(/\s+/).filter(Boolean);
 export function isYes(text, pieces = []) {
   const said = plainWords(text);
-  const names = new Set(pieces.flatMap((p) => [...plainWords(p.id), ...plainWords(p.action)]));
+  const names = new Set(pieces.flatMap((p) => [...plainWords(p.id), ...plainWords(p.action), ...plainWords(p.grant?.who)]));
   return said.length > 0 && said.every((word) => YES_WORDS.has(word) || names.has(word));
 }
 
@@ -103,6 +103,7 @@ export function planPieces(snap) {
         facts: Array.isArray(p.facts) ? p.facts : [],
         approval: p.approval || "",
         secrets: Array.isArray(p.secrets) ? p.secrets : [],
+        grant: p.grant || null,
       };
     });
   }

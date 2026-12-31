@@ -258,7 +258,7 @@ def _reply(state: Any, latest: str) -> str:
         language=language,
         mermaid=mermaid,
         user_text=user_text,
-        agree=consent.how_to_agree(Plan.model_validate(plan).steps, language),
+        agree=consent.how_to_agree(Plan.model_validate(plan).steps, language, str(plan.get("project") or "")),
         offers=offers,
         whys=whys,
         notes=notes,

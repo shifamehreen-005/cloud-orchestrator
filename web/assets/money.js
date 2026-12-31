@@ -96,12 +96,16 @@ export function costText(piece) {
 /** Paid pieces need the tick box. So does a piece whose cost we don't know, or that needs its own approval. */
 const maySpend = (p) => !p.removes && p.cost !== "free" && p.cost !== "low";
 export const ownApproval = (p) => Boolean(p.destructive || p.approval);
-export const needsTick = (pieces) => pieces.some((p) => maySpend(p) || ownApproval(p));
+/** Every grant of access has its own tick, so the shared one leaves it out. */
+const inSharedTick = (p) => ownApproval(p) && !p.grant;
+export const needsTick = (pieces) => pieces.some((p) => maySpend(p) || inSharedTick(p));
 /** What the tick agrees to, piece by piece. */
 export const tickText = (pieces) => ["I agree.",
   ...pieces.filter(maySpend).map((p) => `${p.label} can cost money.`),
-  ...pieces.filter(ownApproval).map((p) => (p.approval ? `${p.approval.replace(/`/g, "")}.` : `${p.why || p.label}${p.name ? ` (${p.name})` : ""}.`))].join(" ");
-export const mayBuild = (pieces, ticked) => pieces.length > 0 && (ticked || !needsTick(pieces));
+  ...pieces.filter(inSharedTick).map((p) => (p.approval ? `${p.approval.replace(/`/g, "")}.` : `${p.why || p.label}${p.name ? ` (${p.name})` : ""}.`))].join(" ");
+/** `given` holds the ids of the grants that were ticked. */
+export const mayBuild = (pieces, ticked, given = new Set()) => pieces.length > 0 && (ticked || !needsTick(pieces))
+  && pieces.every((p) => !p.grant || given.has(p.id));
 
 const wentAway = (r) => r.status === "deleted" || r.outcome === "removed" || r.outcome === "gone";
 /** The pieces a delete took along, such as the databases on a server, by "action:name". */

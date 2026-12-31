@@ -33,6 +33,7 @@ def plan_view(state: Any) -> dict[str, Any]:
         return no_plan()
     language = str(state.get(sess.REPLY_LANGUAGE) or "en")
     whys = (state[consent.WAITING]["whys"] if waiting else state.get(sess.STEP_WHYS)) or {}
+    people = plan_facts.people_to_name(plan.steps, plan.project)
     steps = []
     for step in plan.steps:
         found = get(step.action)
@@ -51,6 +52,7 @@ def plan_view(state: Any) -> dict[str, Any]:
                 "removes": costs.removes(step.action),
                 "facts": plan_facts.facts(step.action, step.params, language, name),
                 "approval": consent.approval_text(step, language),
+                "grant": {"who": people[step.id], "text": plan_facts.grant_text(step, language)} if step.id in people else None,
                 "secrets": [
                     {"field": field, "label": plan_facts.secret_label(field, language)} for field in secret_fields(step.action)
                 ],
@@ -66,7 +68,7 @@ def plan_view(state: Any) -> dict[str, Any]:
         "plan_steps": steps,
         "cost_line": costs.cost_line(plan.steps, language),
         "warnings": warning_words(waiting_reasons(state), language) if waiting else [],
-        "agree_text": consent.agree_text(plan.steps, language) if waiting else "",
+        "agree_text": consent.agree_text(plan.steps, language, plan.project) if waiting else "",
         "plan_id": state[consent.WAITING]["id"] if waiting else "",
         "plan_hash": state[consent.WAITING]["hash"] if waiting else "",
         "blocked": blocked,

@@ -9,7 +9,7 @@ from __future__ import annotations
 import ipaddress
 import json
 import re
-from typing import Any, Mapping
+from typing import Any, Iterable, Mapping
 
 from orchestrator_core import naming, secrecy
 from orchestrator_core.registry import get, secret_fields
@@ -207,6 +207,53 @@ def _grant(action: str, left: dict[str, Any], language: str) -> tuple[str, bool]
         text += _t(language, " That role can change or delete almost everything.",
                    " Ese rol puede cambiar o borrar casi todo.")
     return text, whole or _is_many(member)
+
+
+_PERMISSIONS = {
+    "roles/viewer": ("see everything in", "ver todo lo que hay en"),
+    "roles/editor": ("change or delete almost everything in", "cambiar o borrar casi todo en"),
+    "roles/owner": ("do anything, even remove you, in", "hacer todo, incluso quitarte a ti, en"),
+    "roles/storage.objectviewer": ("see and download the files in", "ver y descargar los archivos de"),
+    "roles/storage.objectcreator": ("add files to", "agregar archivos a"),
+    "roles/storage.objectuser": ("see, add, change and delete the files in", "ver, agregar, cambiar y borrar los archivos de"),
+    "roles/storage.objectadmin": ("see, add, change and delete the files in", "ver, agregar, cambiar y borrar los archivos de"),
+    "roles/pubsub.publisher": ("send messages to", "enviar mensajes a"),
+    "roles/pubsub.subscriber": ("read the messages from", "leer los mensajes de"),
+    "roles/secretmanager.secretaccessor": ("read the password or key in", "leer la contraseña o clave de"),
+    "roles/datastore.viewer": ("see the records in", "ver los registros de"),
+    "roles/datastore.user": ("see, add, change and delete the records in", "ver, agregar, cambiar y borrar los registros de"),
+}
+
+
+def people_to_name(steps: Iterable[Any], project: str) -> dict[str, str]:
+    """Who the user must name before each step gives them access, by step id.
+
+    Everyone counts, except the app account that the same plan makes.
+    """
+    steps = list(steps)
+    own = {
+        f"serviceaccount:{step.params.get('account_id')}@{project}.iam.gserviceaccount.com".lower()
+        for step in steps if step.action == "iam.create_sa" and project
+    }
+    people = {}
+    for step in steps:
+        member = str(step.params.get("member") or "").strip().lower()
+        if member and member not in own:
+            people[step.id] = member.partition(":")[2].strip() or member
+    return people
+
+
+def grant_text(step: Any, language: str = "en") -> str:
+    """What the tick box for this grant says."""
+    member, role = str(step.params.get("member") or ""), str(step.params.get("role") or "")
+    kind, resource = str(step.params.get("resource_type") or ""), _clean(str(step.params.get("resource") or ""))
+    can = _PERMISSIONS.get(role.lower()) or (f"use the role `{_clean(role)}` on", f"usar el rol `{_clean(role)}` en")
+    kinds = {"bucket": "el depósito", "topic": "el tema", "secret": "el secreto"}
+    if language == "es":
+        where = f"{kinds.get(kind, _clean(kind))} `{resource}`" if resource else "todo tu proyecto"
+        text = f"Dar a {_who(member, language)} permiso para {can[1]} {where}"
+        return text.replace(" de el ", " del ").replace(" a el ", " al ")
+    return f"Give {_who(member, language)} permission to {can[0]} " + (f"the {_clean(kind)} `{resource}`" if resource else "your whole project")
 
 
 def _parts(member: str) -> list[str]:

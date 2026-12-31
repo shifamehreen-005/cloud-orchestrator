@@ -174,3 +174,15 @@ test("a piece on the list keeps what the user must know", () => {
   const [later] = mergeStanding([vm], { results: [] });
   assert.deepEqual([later.tell, later.note], ["It has no public address.", WAS_BUILT]);
 });
+
+test("each grant has its own tick, and the shared tick leaves it out", () => {
+  const sam = { id: "s1", label: "Access", cost: "free", approval: "Gives sam", grant: { who: "sam@x.com", text: "Give `sam@x.com` permission to read" } };
+  const vm = { id: "s2", label: "Server", cost: "paid" };
+  assert.equal(needsTick([sam]), false);
+  assert.equal(mayBuild([sam], true), false);
+  assert.equal(mayBuild([sam], false, new Set(["s1"])), true);
+  assert.equal(mayBuild([sam, vm], false, new Set(["s1"])), false);
+  assert.equal(mayBuild([sam, vm], true, new Set(["s1"])), true);
+  assert.equal(mayBuild([sam, { ...sam, id: "s3" }], true, new Set(["s1"])), false);
+  assert.equal(tickText([sam, vm]), "I agree. Server can cost money.");
+});
