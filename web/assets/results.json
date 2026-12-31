@@ -1,5 +1,5 @@
 {
-  "summary": "Automated tests on 30 December 2026: all 1261 passed. They use a fake Gemini and a fake Google Cloud, so they cost nothing to run.",
+  "summary": "Automated tests on 31 December 2026: all 1698 passed. They use a fake Gemini and a fake Google Cloud, so they cost nothing to run.",
   "parts": [
     {
       "name": "Real chats",
@@ -31,30 +31,30 @@
     },
     {
       "name": "Worker",
-      "tag": "33 tests",
+      "tag": "44 tests",
       "how": "We ran plans against a fake Google Cloud, including steps that fail halfway.",
-      "what": "All 33 passed.",
+      "what": "All 44 passed.",
       "gap": "A full build in a real account with this version."
     },
     {
       "name": "Chat replies",
-      "tag": "127 tests",
+      "tag": "294 tests",
       "how": "We checked that replies are short, plain and never claim something was built when it wasn't.",
-      "what": "All 127 passed.",
+      "what": "All 294 passed.",
       "gap": "Every way a person might ask."
     },
     {
       "name": "Cloud services",
-      "tag": "474 tests",
-      "how": "We checked the exact commands for 18 services.",
-      "what": "All 474 passed.",
+      "tag": "592 tests",
+      "how": "We checked the exact commands for 19 services.",
+      "what": "All 592 passed.",
       "gap": "That each service builds for real."
     },
     {
       "name": "Website",
-      "tag": "100 tests",
+      "tag": "102 tests",
       "how": "We checked the server, the pages, the cost labels and that pieces show up one at a time.",
-      "what": "All 100 passed.",
+      "what": "All 102 passed.",
       "gap": "Every button in every browser."
     },
     {

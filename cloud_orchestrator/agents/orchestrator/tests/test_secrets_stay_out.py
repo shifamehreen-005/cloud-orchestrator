@@ -125,12 +125,17 @@ def test_a_typed_secret_reaches_only_the_command(page, form, secret):
 
 
 def test_values_are_wiped_on_reset_and_at_the_end(page):
+    before = set(secrecy._held)  # Other tests in this process may have left chats open.
+
+    def mine() -> str:
+        return next(k for k in secrecy._held if k not in before and S in secrecy.kept(k))
+
     page.say(f"password: {S}", keep_it)
-    key = next(k for k in secrecy._held if S in secrecy.kept(k))
+    key = mine()
     page.client.post("/api/session/reset")
     assert secrecy.kept(key) == ()
     page.say(f"password: {S}", keep_it)
-    key = next(k for k in secrecy._held if S in secrecy.kept(k))
+    key = mine()
     page.client.__exit__(None, None, None)
     assert secrecy.kept(key) == ()
     page.client.__enter__()
