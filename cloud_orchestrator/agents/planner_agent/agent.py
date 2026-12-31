@@ -37,7 +37,8 @@ When the tool returns a plan:
 2. Reply with the summary, the Mermaid diagram, and the step list
 3. If create_resources is false, say this is a plan only
 4. If a resource was already created and the plan changed, say so and offer a delete step
-5. Stop
+5. Name every resource exactly as it appears in the tool result steps
+6. Stop
 
 If the tool returns an error, show it and stop.
 Do not claim resources already exist unless the session says they were created.

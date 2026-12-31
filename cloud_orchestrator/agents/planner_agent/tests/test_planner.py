@@ -471,3 +471,97 @@ def test_logs_redact_model_reply_secrets(caplog):
     joined = "\n".join(r.message for r in caplog.records)
     assert "DummyPass-123" not in joined
     assert "DummyPass-123" not in result.reply
+
+
+def test_yes_after_plan_creates_even_if_model_keeps_plan_only():
+    state: dict[str, Any] = {}
+    steps = [
+        {"id": "s1", "action": "pubsub.create_topic", "params": {"topic": "events"}, "depends_on": []}
+    ]
+    model = Scripted(
+        [
+            _plan(region="", name_prefix="events", steps=steps, create_resources=False),
+            _plan(region="", name_prefix="events", steps=steps, create_resources=False),
+        ]
+    )
+    first = plan_turn("Plan a Pub/Sub topic called events. Diagram only.", state=state, complete_fn=model)
+    assert first.create_resources is False
+    second = plan_turn("yes", state=state, complete_fn=model)
+    assert second.create_resources is True
+    assert state[sess.CREATE_RESOURCES] is True
+
+
+def test_shell_characters_in_a_named_bucket_are_rejected():
+    state: dict[str, Any] = {}
+    model = Scripted([])
+    result = plan_turn(
+        "Create a Cloud Storage bucket named live1227-photos;touch in us-central1.",
+        state=state,
+        complete_fn=model,
+    )
+    assert result.needs_clarification
+    assert result.plan is None
+    assert "live1227-photos;touch" in result.reply
+    assert state[sess.PLANNED_TOOL_CALLS] == []
+    assert model.prompts == []
+
+
+def test_unasked_default_firestore_db_is_renamed(monkeypatch):
+    monkeypatch.setenv("NAME_PREFIX", "demo")
+    state: dict[str, Any] = {}
+    steps = [
+        {
+            "id": "s1",
+            "action": "firestore.create_db",
+            "params": {"database": "(default)", "location": "us-central1"},
+            "depends_on": [],
+        }
+    ]
+    model = Scripted([_plan(steps=steps)])
+    result = plan_turn(
+        "Keep a live list of records in a database in us-central1. Plan only.",
+        state=state,
+        complete_fn=model,
+    )
+    assert result.plan is not None
+    assert result.plan.steps[0].params["database"] == "demo-db"
+    assert "(default)" not in result.reply
+
+
+def test_listening_request_adds_a_subscription_when_the_model_omits_it():
+    state: dict[str, Any] = {}
+    steps = [
+        {"id": "s1", "action": "pubsub.create_topic", "params": {"topic": "found"}, "depends_on": []}
+    ]
+    model = Scripted([_plan(region="", steps=steps)])
+    result = plan_turn(
+        "Create a topic so the app can notify whoever is listening. Plan only.",
+        state=state,
+        complete_fn=model,
+    )
+    assert result.plan is not None
+    actions = [step.action for step in result.plan.steps]
+    assert actions == ["pubsub.create_topic", "pubsub.create_subscription"]
+    assert result.plan.steps[1].params["topic"] == "found"
+
+
+def test_plan_reply_shows_prefixed_resource_names(monkeypatch):
+    monkeypatch.setenv("NAME_PREFIX", "demo")
+    state: dict[str, Any] = {}
+    steps = [
+        {
+            "id": "s1",
+            "action": "storage.create_bucket",
+            "params": {"bucket": "photos", "location": "us-central1"},
+            "depends_on": [],
+        }
+    ]
+    model = Scripted([_plan(steps=steps)])
+    result = plan_turn(
+        "Plan a bucket for photos in us-central1. Diagram only.",
+        state=state,
+        complete_fn=model,
+    )
+    assert result.plan is not None
+    assert result.plan.steps[0].params["bucket"] == "demo-photos"
+    assert "demo-photos" in result.reply

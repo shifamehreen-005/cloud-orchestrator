@@ -27,7 +27,12 @@ def _state(tool_context: Optional[ToolContext]) -> Any:
 
 def _typed_message(tool_context: Optional[ToolContext]) -> str:
     """The text the user really sent this turn, or "" when there is none."""
+    if tool_context is None:
+        return ""
     content = getattr(tool_context, "user_content", None)
+    if content is None:
+        invocation = getattr(tool_context, "_invocation_context", None)
+        content = getattr(invocation, "user_content", None)
     parts = getattr(content, "parts", None) or []
     return "\n".join(part.text for part in parts if getattr(part, "text", None)).strip()
 

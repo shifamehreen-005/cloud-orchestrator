@@ -89,6 +89,29 @@ _FIRESTORE_ASKED = re.compile(
     r"live list|base de datos|registros)\b",
     re.I,
 )
+_DEFAULT_DB_ASKED = re.compile(r"\(default\)|\bdefault database\b", re.I)
+_WANTS_SUBSCRIPTION = re.compile(
+    r"\b(subscription|subscribe|listener|listening|notify|mailbox|"
+    r"send a message|suscripci[oó]n|avisar)\b",
+    re.I,
+)
+_TOPIC_ONLY = re.compile(
+    r"\b(only (a |the )?topic|topic only|do not (add|create) a subscription)\b",
+    re.I,
+)
+_NAMED_TOKEN = re.compile(r"\b(?:named|called|nombre)\s+([^\s,]+)", re.I)
+_SHELLISH = re.compile(r"[;|&$`<>]|\$\(")
+_DISPLAY_NAME_KEYS = (
+    "bucket",
+    "topic",
+    "subscription",
+    "database",
+    "account_id",
+    "secret_id",
+    "display_name",
+    "instance",
+    "name",
+)
 _REGION_Q = re.compile(r"\b(region|región|location|zona|zone)\b", re.I)
 
 _MAX_STEPS = 40
@@ -433,6 +456,71 @@ def _validate_step_names(step: PlanStep) -> list[str]:
     return problems
 
 
+def _unsafe_requested_names(latest: str) -> list[str]:
+    """Return user-typed resource names that contain shell or illegal characters."""
+    bad: list[str] = []
+    for match in _NAMED_TOKEN.finditer(latest or ""):
+        token = match.group(1).strip(".,")
+        if not token:
+            continue
+        if _SHELLISH.search(token) or not re.fullmatch(r"[A-Za-z0-9._()-]+", token):
+            bad.append(token)
+    return bad
+
+
+def _step_label(step: PlanStep) -> str:
+    for key in _DISPLAY_NAME_KEYS:
+        value = (step.params or {}).get(key)
+        if isinstance(value, str) and value:
+            return f"{step.action} ({value})"
+    return step.action
+
+
+def _avoid_unasked_default_db(plan: Plan, conversation: str) -> None:
+    """Keep demo databases findable. Use (default) only when the user asked for it."""
+    if _DEFAULT_DB_ASKED.search(conversation or ""):
+        return
+    prefix = plan.name_prefix or naming.env_prefix() or "app"
+    replacement = prefix if prefix.endswith("-db") else f"{prefix}-db"
+    rewritten = False
+    for step in plan.steps:
+        params = step.params or {}
+        if step.action == "firestore.create_db" and str(params.get("database") or "") in ("", "(default)"):
+            params["database"] = replacement
+            rewritten = True
+        if str(params.get("firestore_database") or "") == "(default)":
+            params["firestore_database"] = replacement
+            rewritten = True
+        step.params = params
+    if rewritten:
+        _apply_name_prefix(plan)
+
+
+def _ensure_listening_subscription(plan: Plan, conversation: str) -> None:
+    """If the user asked to notify listeners, a topic needs a subscription."""
+    text = conversation or ""
+    if not _WANTS_SUBSCRIPTION.search(text) or _TOPIC_ONLY.search(text):
+        return
+    if any(step.action == "pubsub.create_subscription" for step in plan.steps):
+        return
+    topic_step = next((step for step in plan.steps if step.action == "pubsub.create_topic"), None)
+    if topic_step is None:
+        return
+    topic = str((topic_step.params or {}).get("topic") or "")
+    if not topic:
+        return
+    sub_name = topic if topic.endswith("-sub") else f"{topic}-sub"
+    plan.steps.append(
+        PlanStep(
+            id=f"s{len(plan.steps) + 1}",
+            action="pubsub.create_subscription",
+            params={"subscription": sub_name, "topic": topic},
+            depends_on=[topic_step.id],
+        )
+    )
+    _apply_name_prefix(plan)
+
+
 def _created_resources(state: Any) -> list[dict[str, Any]]:
     created = list(_state_get(state, sess.CREATED_RESOURCES) or [])
     if created:
@@ -500,12 +588,16 @@ def _create_intent(latest: str, pending: str) -> str:
 def _decide_create_resources(latest: str, intent: str, had_plan: bool, model_flag: Any) -> bool:
     if intent == "explicit":
         return True
+    held = _PLAN_ONLY.search(latest or "") or _NOT_NOW.search(latest or "")
+    # A bare "yes" after a shown plan means create, even if the model still
+    # echoes the earlier plan-only wording.
+    if had_plan and not held and bool(_AFFIRM.search(latest or "")):
+        return True
     if model_flag is not True:
         return False
     if intent == "verb":
         return True
-    held = _PLAN_ONLY.search(latest or "") or _NOT_NOW.search(latest or "")
-    return had_plan and not held and bool(_AFFIRM.search(latest or ""))
+    return False
 
 
 def _user_approved(latest: str, plan: Plan, shown: Any, executed: bool) -> list[str]:
@@ -869,6 +961,22 @@ def plan_turn(
             ]
         )
     )
+    unsafe = _unsafe_requested_names(latest)
+    if unsafe:
+        reply = _t(
+            language,
+            f"I will not use the name {unsafe[0]!r}. "
+            "Pick a name with letters, digits, dots, or hyphens only.",
+            f"No usaré el nombre {unsafe[0]!r}. "
+            "Elige un nombre con letras, números, puntos o guiones solamente.",
+        )
+        _write_clarification(state, [reply], language, reply)
+        return PlannerResult(
+            reply=reply,
+            questions=[reply],
+            needs_clarification=True,
+            language=language,
+        )
     _state_set(state, sess.REPLY_LANGUAGE, language)
     # Read last turn's values before this turn overwrites them.
     shown_plan = _state_get(state, sess.CURRENT_PLAN)
@@ -975,6 +1083,8 @@ def plan_turn(
     # Before the questions are collected, so the prefixed names are what gets
     # validated and what the user sees.
     _apply_name_prefix(plan)
+    _avoid_unasked_default_db(plan, conversation)
+    _ensure_listening_subscription(plan, conversation)
 
     # Drop model region questions for Pub/Sub-only plans.
     if plan.steps and all(service_of(s.action) == "pubsub" for s in plan.steps):
@@ -1057,7 +1167,7 @@ def plan_turn(
         _t(language, "Here is the plan:", "Este es el plan:"),
     ]
     for step in plan.steps:
-        summary_lines.append(f"- {step.id}: {step.action}")
+        summary_lines.append(f"- {step.id}: {_step_label(step)}")
     if plan.create_resources:
         summary_lines.append(
             _t(
