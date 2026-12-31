@@ -379,14 +379,14 @@ def left_out(actions: Iterable[str], language: str) -> list[str]:
             shown = re.sub(r"[^\w. -]", "", str(action))[:60] or "?"
             note = _t(
                 language,
-                f"I left out `{shown}` because I can't build it. You can add it yourself in your Google Cloud console: https://console.cloud.google.com/",
+                f"Not in this plan: `{shown}`. I can't build it. You can add it yourself in your Google Cloud console: https://console.cloud.google.com/",
                 f"Dejé fuera `{shown}` porque no puedo crearlo. Puedes agregarlo tú en la consola de Google Cloud: https://console.cloud.google.com/",
             )
         else:
             name, phrase = type_name(action, language), add_phrase(action, language)
             note = _t(
                 language,
-                f'I left out one piece: {name}. To add it, say "{phrase}".',
+                f'Not in this plan: {name}. To add it, say "{phrase}".',
                 f'Dejé fuera una pieza: {name}. Para agregarla, di "{phrase}".',
             )
         if note not in notes:

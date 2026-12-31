@@ -83,7 +83,7 @@ def test_a_waiting_plan_is_described_in_plain_words():
 
 
 def test_nothing_waiting_means_nothing_to_agree_to():
-    empty = {"plan_steps": [], "cost_line": "", "warnings": [], "agree_text": "", "plan_id": "", "plan_hash": "", "blocked": None}
+    empty = {"plan_steps": [], "cost_line": "", "notes": [], "warnings": [], "agree_text": "", "plan_id": "", "plan_hash": "", "blocked": None}
     assert plan_view({}) == empty
     chat = Chat()
     chat.say("a place for photos", plan(BUCKET))

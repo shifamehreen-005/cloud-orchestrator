@@ -24,6 +24,7 @@ from cloud_orchestrator.agents import consent
 from .access import member_to_use
 from .diagram import diagram_payload
 from .menu import load_registry, menu_json, service_of, user_named_service
+from . import asked as asked_for
 from . import replies
 from . import state_questions
 from . import session as sess
@@ -330,6 +331,7 @@ JSON shape:
       "why": "what it is for, a full phrase of 8 words or fewer, not copied from the message"}}
   ],
   "questions": [],
+  "left_out": ["what the user asked for that no step does, in the user's own words, or nothing"],
   "reply": "short reply in the user's language",
   "service": "only for not_supported: the short product name",
   "closest_action": "only for not_supported: the action name from the menu that comes closest, or empty string",
@@ -850,6 +852,14 @@ def _history(state: Any) -> dict[str, Any]:
     }
 
 
+def _what_was_asked(state: Any, latest: str, was_asked: bool) -> str:
+    """The words this plan is for: the last message, and the ones before it when we had asked something back."""
+    if not was_asked or re.search(r"\binstead\b", latest, re.I):
+        return latest
+    said = [str(text) for text in _state_get(state, sess.CONVERSATION) or []]
+    return "\n".join([*(said[-2:] if _state_get(state, sess.PLANNED_PLAN) else said), latest])
+
+
 def _questions_of(parsed: dict[str, Any]) -> list[Any]:
     questions = parsed.get("questions") or []
     return list(questions) if isinstance(questions, (list, tuple)) else [questions]
@@ -1099,6 +1109,7 @@ def _model_turn(prompt: str, state: Any, complete_fn: Optional[CompleteFn]) -> P
         )
     _state_set(state, sess.REPLY_LANGUAGE, language)
     before = _history(state)
+    was_asked = bool(_state_get(state, sess.NEEDS_CLARIFICATION))
     names_here = _names_here(state)
     combined = merge_user_context(latest, state)
     conversation = _conversation_text(state) or latest
@@ -1308,6 +1319,11 @@ def _model_turn(prompt: str, state: Any, complete_fn: Optional[CompleteFn]) -> P
         )
 
     offers = _followup_delete_offers(state, plan, language)
+    request = _what_was_asked(state, latest, was_asked)
+    forgotten = [action for action in asked_for.forgotten(request, plan.steps) if get(action) is not None]
+    notes.extend(line for line in replies.left_out(forgotten, language) if line not in notes)
+    notes.extend(f"Not in this plan: {item}." for item in asked_for.models_list(parsed.get("left_out"), request, plan.steps))
+    _state_set(state, sess.PLAN_NOTES, notes)
     diagram = diagram_payload(plan.steps)
     summary_lines = [
         _t(language, "Here is the plan:", "Este es el plan:"),

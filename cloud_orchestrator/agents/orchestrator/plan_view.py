@@ -20,7 +20,7 @@ def waiting_reasons(state: Any) -> list[str]:
 
 def no_plan() -> dict[str, Any]:
     return {
-        "plan_steps": [], "cost_line": "", "warnings": [], "agree_text": "", "plan_id": "", "plan_hash": "", "blocked": None,
+        "plan_steps": [], "cost_line": "", "notes": [], "warnings": [], "agree_text": "", "plan_id": "", "plan_hash": "", "blocked": None,
     }
 
 
@@ -69,6 +69,7 @@ def plan_view(state: Any) -> dict[str, Any]:
     return {
         "plan_steps": steps,
         "cost_line": costs.cost_line(plan.steps, language),
+        "notes": list((state[consent.WAITING].get("notes") if waiting else state.get(sess.PLAN_NOTES)) or []),  # What is not in it.
         "warnings": warning_words(waiting_reasons(state), language) if waiting else [],
         "agree_text": consent.agree_text(plan.steps, language, plan.project) if waiting else "",
         "plan_id": state[consent.WAITING]["id"] if waiting else "",

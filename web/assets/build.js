@@ -351,6 +351,7 @@ function drawCheck() {
         h("div", { class: "small soft" }, [p.service, p.name].filter(Boolean).join(" · "), costText(p) && [" · ", h("span", { class: p.cost === "paid" ? "paid" : "" }, costText(p))]),
         p.facts?.length > 0 && h("ul", { class: "small" }, p.facts.map((fact) => h("li", null, spans(parseSpans(fact)))))))),
     ),
+    !sample && (S.plan?.notes || []).map((text) => h("p", { class: "box info" }, spans(parseSpans(text)))),
     canAgree && !sample && (S.plan?.warnings || []).map((text) => h("p", { class: "box bad", role: "alert" }, spans(parseSpans(text)))),
     line && (paid ? redLine("", spans(parseSpans(line))) : h("p", { class: "box" }, spans(parseSpans(line)), " ", out(FREE_PAGE, "See Google's free limits"))),
     canAgree && !sample && wanted(S.pieces).map((want) => passwordBox(want, update)),

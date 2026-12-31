@@ -175,7 +175,7 @@ def test_dorm_keeps_the_list_of_items():
     assert "| Message topic | `demo-found` |" in reply
     assert "| Subscription | `demo-found-sub` |" in reply
     assert "| Alert | `found-alert` |" in reply
-    assert "left out" not in reply
+    assert "Not in this plan" not in reply
 
 
 def test_free_file_storage_is_planned():
@@ -243,15 +243,15 @@ def test_left_out_database_is_named_and_can_be_added():
     database = step("firestore.create_db", "s2", database="x")
     dependent = step("pubsub.create_topic", "s3", deps=("s2",), topic="t-one")
     reply, _ = say("a place for photos", {"reply": "You get a database too.", "steps": [BUCKET, database, dependent]}, state=state)
-    assert 'I left out one piece: Database. To add it, say "add a database".' in reply
+    assert 'Not in this plan: Database. To add it, say "add a database".' in reply
     assert state[sess.PLANNED_PLAN]["steps"][1]["depends_on"] == []
     reply, _ = say("add a database", {"steps": [BUCKET, database]}, state=state)
-    assert "| Database |" in reply and "left out" not in reply
+    assert "| Database |" in reply and "Not in this plan" not in reply
 
 
 def test_left_out_when_nothing_else_remains_and_in_spanish():
     reply, state = say("a place for photos", {"reply": "Your database is planned.", "steps": [step("firestore.create_db")]})
-    assert "I left out one piece: Database." in reply and "planned" not in reply
+    assert "Not in this plan: Database." in reply and "planned" not in reply
     assert nothing_to_build(state)
     reply, _ = say("¿un lugar para fotos?", {"steps": [BUCKET, step("firestore.create_db", "s2")]})
     assert 'Dejé fuera una pieza: Base de datos. Para agregarla, di "agrega una base de datos".' in reply
@@ -260,14 +260,14 @@ def test_left_out_when_nothing_else_remains_and_in_spanish():
 def test_left_out_note_covers_unknown_experimental_questions_and_builds():
     steps = [BUCKET, step("spanner.create", "s2"), step("gke.create_autopilot_cluster", "s3", cluster="c")]
     reply, _ = say("a place for photos", {"steps": steps})
-    assert "I left out `spanner.create` because I can't build it." in reply
+    assert "Not in this plan: `spanner.create`. I can't build it." in reply
     assert 'To add it, say "use gke".' in reply
     reply, _ = say("a place for photos", {"steps": steps, "questions": ["How many photos?"]})
-    assert reply.startswith("How many photos?") and "I left out" in reply
+    assert reply.startswith("How many photos?") and "Not in this plan:" in reply
     state: dict[str, Any] = {}
     say("create a place for photos", {"steps": steps}, state=state)
     reply, _ = say("yes", state=state)
-    assert "### Results" in reply and "I left out" in reply
+    assert "### Results" in reply and "Not in this plan:" in reply
 
 
 @pytest.mark.parametrize("name", sorted(n for n in ["gke.create_autopilot_cluster", "vertex.train_custom", "firestore.create_db"]))

@@ -959,3 +959,19 @@ def test_a_piece_nobody_is_sure_of_stays_in_red_until_the_user_checked_it(site, 
     expect(bar(page)).to_have_count(0)
     page.reload()
     expect(bar(page)).to_have_count(0)
+
+
+# --- a wait is never silent, and nothing is dropped in silence ---
+
+
+def test_the_page_says_what_it_waits_for_and_what_is_not_in_the_plan(site, page, monkeypatch):
+    monkeypatch.setattr("orchestrator_core.events.EVERY_S", 0.3)
+    site.answers = [plan(PHOTOS)]
+    site.hold.clear()
+    open_describe(page)
+    send(page, "a bucket for photos and a dashboard")
+    expect(page.locator("#live")).to_contain_text("Working out your plan", timeout=1500)
+    expect(page.locator("#live")).to_contain_text("Working out your plan (1 s)")
+    site.hold.set()
+    title(page, "Here's the plan")
+    expect(page.locator("#card")).to_contain_text('Not in this plan: Status page. To add it, say "add a status page".')
