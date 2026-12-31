@@ -45,8 +45,8 @@ const MAKES = /\.(create|deploy|launch|submit|train|batch|snapshot|build|helm)/;
 
 // Taking something away has no cost, and nothing new lands in the cloud.
 const REMOVES = /\.(delete|cancel)_/;
-/** A failed step can leave something behind, unless it says that it changed nothing. */
-export const partMayExist = (piece) => piece.state === "failed" && !/nothing was changed/i.test(piece.message || "");
+/** A failed step can leave something behind, unless the server is sure or it says that it changed nothing. */
+export const partMayExist = (piece) => piece.state === "failed" && !piece.nothingMade && !/nothing was changed/i.test(piece.message || "");
 /** The pieces that land as blocks, each with its place in the plan. */
 export const landing = (pieces) => pieces.map((piece, at) => ({ piece, at })).filter(({ piece }) => !piece.removes);
 
@@ -87,7 +87,7 @@ export function planPieces(snap) {
   const costs = new Map((snap?.diagram?.nodes || []).map((n) => n?.data || n || {}).map((n) => [n.id, n.cost]));
   const place = placesOf(snap?.plan_graph);
   if (Array.isArray(snap?.plan_steps)) {
-    return snap.plan_steps.map((p) => {
+    const pieces = snap.plan_steps.map((p) => {
       const step = steps.find((s) => s.id === p.id);
       const known = describe(step?.action);
       return {
@@ -109,6 +109,7 @@ export function planPieces(snap) {
         ...place(p.id),
       };
     });
+    return pieces.sort((a, b) => (a.turn ?? 0) - (b.turn ?? 0)); // In the order they are built.
   }
   return steps.map((s) => ({ id: s.id, action: s.action, name: nameOf(s), ...describe(s.action), cost: costs.get(s.id) || "", cost_text: "", removes: REMOVES.test(s.action), facts: [], approval: "", ...place(s.id) }));
 }
@@ -155,7 +156,7 @@ export function stepStates(pieces, events, results) {
     const at = left.findIndex((r) => r.action === p.action && (!r.resource || !p.name || sameName(r.resource, p.name)));
     if (at >= 0) {
       const [r] = left.splice(at, 1);
-      return { state: stateOf(r), message: r.note ?? r.message ?? "", url: r.console_url || "" };
+      return { state: stateOf(r), message: r.note ?? r.message ?? "", details: r.details || "", url: r.console_url || "", ...(r.nothing_made === true && { nothingMade: true }) };
     }
     if (now.state === "waiting") return { state: "skipped", message: "" };
     if (now.state === "building") return { state: "unknown", message: "" };
@@ -176,12 +177,39 @@ export function keepBuilt(before, now) {
 
 const isPiece = (p, x) => x.action === p.action && Boolean(x.name && p.name) && sameName(x.name, p.name);
 
-/** The state of each piece of the last plan on the last step: what the build said, or what the list says. "" when neither does. */
+/** The state of each piece of the last plan on the last step: what the build said, or what the list says. "" for all when nothing is known. */
 export function cloudStates(pieces, states, list) {
-  return pieces.map((p, i) => {
+  const now = pieces.map((p, i) => {
     const there = list.find((x) => isPiece(p, x));
     if (LEFT[there?.left]) return there.left;
     return states[i]?.state || (there ? "ready" : "");
+  });
+  return now.some(Boolean) ? now.map((state) => state || "unfinished") : now;
+}
+
+/** How each piece of the last build ended, for a page that was opened again. [] when the plan on show was not built. */
+export function endedStates(pieces, snap) {
+  if (!pieces.length || !snap || snap.plan_id) return [];
+  let run = [], now = [];
+  for (const e of snap.progress || []) {
+    if (e.kind === "plan") now = []; // Each plan starts a new part of the chat.
+    if (e.kind !== "step_end") continue;
+    now.push(e);
+    run = now;
+  }
+  // Another plan can have the same step ids.
+  const about = (p, e) => {
+    const name = String(e.message || "").split(" ")[1];
+    return (!e.action || e.action === p.action) && (!name || !p.name || /\.grant_/.test(p.action) || sameName(name, p.name));
+  };
+  if (!run.length || run.some((e) => !pieces.some((p) => p.id === e.step_id && about(p, e)))) return [];
+  const results = snap.results || [];
+  const deleted = results.filter((r) => r.status === "deleted" && r.resource);
+  return stepStates(pieces, run, results).map((s, i) => {
+    const p = pieces[i];
+    const gone = s.state === "ready" && p.name && !(snap.standing || []).some((x) => isPiece(p, x))
+      && deleted.some((r) => r.action.split(".")[0] === p.action.split(".")[0] && sameName(r.resource, p.name));
+    return gone ? { state: "removed", message: "" } : s;
   });
 }
 

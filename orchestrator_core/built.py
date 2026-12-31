@@ -52,6 +52,12 @@ def left_behind(item: Mapping[str, Any]) -> str:
     return str(left) if left in ("partly", "unsure") else ""
 
 
+def nothing_made(item: Mapping[str, Any]) -> bool:
+    """True when a step failed and surely left nothing behind. The worker notes it. Not sure is False."""
+    details = item.get("details")
+    return item.get("status") == "failed" and isinstance(details, Mapping) and details.get("nothing_made") is True
+
+
 def _dry(item: Mapping[str, Any]) -> bool:
     details = item.get("details")
     return isinstance(details, Mapping) and bool(details.get("dry_run"))

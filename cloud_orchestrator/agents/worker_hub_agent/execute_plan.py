@@ -674,6 +674,7 @@ def execute_plan(
                     step.action,
                     Status.FAILED,
                     message=f"failed to enable APIs: {enable_result.message}",
+                    details={"nothing_made": True},  # No step ran.
                 )
                 for step, *_ in work
             ]
@@ -696,6 +697,8 @@ def execute_plan(
     for step, action, params, precomputed in work:
         known = precomputed or _not_started(step) or _blocked_by_dependency(step, by_id_result)
         if known is not None:
+            if not known.ok:
+                known.details["nothing_made"] = True  # It never ran.
             results.append(known)
             by_id_result[step.id] = known
             _tell_end(step, known, secrets)

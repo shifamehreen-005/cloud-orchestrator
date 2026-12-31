@@ -35,7 +35,8 @@ def test_a_whole_build_in_short_lines(monkeypatch, lines):
         "🧠 Thinking", "🔍 Checking the plan", "📋 Plan ready: 3 pieces", "✋ Waiting for your yes"]
     assert planned[-1] == "✋ Waiting for your yes"
     assert built[0].startswith("🔧 Building ") and built[1].startswith("✅ Built ") and "demo-photos" in built[0] and "demo-photos" in built[1]
-    assert "❌ Failed: Message topic: demo-found. PERMISSION_DENIED: you may not make topics" in built
+    assert any(line.startswith("❌ Failed: Message topic: demo-found. Google says this account is not allowed to do this.") for line in built)
+    assert not any("PERMISSION_DENIED" in line for line in built)
     assert "❌ Failed: Subscription. Something it needs was not built." in built
     assert any("Still in your Google Cloud" in line for line in built)
     assert not any("{" in line or "INFO" in line for line in planned + built)
@@ -55,6 +56,21 @@ def test_every_end_of_a_piece(lines, status, data, said):
     [line] = lines()
     assert line.startswith(said) and "demo-x" in line and "more" not in line
     assert ("no permission" in line) is (status == "failed")
+
+
+RAW = f"ERROR: (gcloud.x) PERMISSION_DENIED: no, password={PASSWORD}"
+
+
+@pytest.mark.parametrize("verbose", [False, True])
+def test_googles_words_are_only_shown_with_verbose(lines, monkeypatch, verbose):
+    monkeypatch.setattr(logging.getLogger(), "level", logging.INFO if verbose else logging.ERROR)
+    events.emit("step_end", "gcloud", "failed demo-x", action="storage.create_bucket", status="failed", data={"resource": "demo-x", "why": RAW})
+    terminal.after_clean_up([Result(piece("demo-sql"), "failed", f"Google said no: {RAW}")], ledger.Ledger())
+    said = lines()
+    assert "not allowed to do this" in said[0] and "Ask the project owner" in said[0]
+    assert any(line.startswith("❌ demo-sql: ") and "not allowed to do this" in line for line in said)
+    assert ("PERMISSION_DENIED" in "".join(said)) is verbose
+    assert PASSWORD not in "".join(said)
 
 
 def test_a_practice_run_builds_nothing_and_says_so(lines):

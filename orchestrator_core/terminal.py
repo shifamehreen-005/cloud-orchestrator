@@ -12,7 +12,7 @@ import threading
 import warnings
 from typing import Any, Iterable, Optional, TextIO
 
-from orchestrator_core import clean_up, costs, ledger, runner, secrecy, secret_box
+from orchestrator_core import clean_up, costs, ledger, plain_errors, runner, secrecy, secret_box
 from orchestrator_core.clean_up import COMMAND
 from orchestrator_core.events import Event
 from orchestrator_core.plain_words import type_name
@@ -87,7 +87,11 @@ def _write(text: str, out: TextIO, wait: bool = False) -> None:
 
 def _can_replace(out: TextIO) -> bool:
     # With --verbose the logs write here too, and one of them could be wiped.
-    return out.isatty() and os.environ.get("TERM") not in ("dumb", "linux") and logging.getLogger().level != logging.INFO
+    return out.isatty() and os.environ.get("TERM") not in ("dumb", "linux") and not _verbose()
+
+
+def _verbose() -> bool:
+    return logging.getLogger().level == logging.INFO
 
 
 def _wait_line(doing: str, waited: int) -> None:
@@ -115,6 +119,10 @@ def fit(text: str, out: TextIO) -> str:
 def line(emoji: str, text: str) -> None:
     if not _quiet():
         _write(f"{emoji} {text}\n", _stream())
+
+
+def _no_secrets(text: str) -> str:
+    return plain(str(secrecy.for_people(text, secret_box.known())))
 
 
 def short(text: Any) -> str:
@@ -167,9 +175,8 @@ def _step_end(event: Event) -> None:
     status, outcome = event.status, str(event.data.get("outcome") or "")
     what = _piece(event.action, plain(str(event.data.get("resource") or "")))
     if status in ("failed", "not_supported", "needs_approval"):
-        why = short(event.data.get("why") or "")
-        why = "Something it needs was not built." if why.startswith("blocked by") else why
-        line("❌", f"Failed: {what}{f'. {why}' if why else ''}")
+        said = str(event.data.get("why") or "")
+        _failed(f"Failed: {what}", ". ", *(plain_errors.why(said) if said else ("", "")))
     elif outcome in _ENDS:
         line(_ENDS[outcome][0], f"{_ENDS[outcome][1]} {what}")
     elif status == "exists_owned":
@@ -178,13 +185,21 @@ def _step_end(event: Event) -> None:
         line("✅", f"Built {what}")
 
 
+def _failed(what: str, joined: str, why: str, details: str) -> None:
+    """Why it failed in plain words. What Google said itself is only shown with --verbose."""
+    words = _no_secrets(why) if details else short(why)
+    line("❌", f"{what}{joined}{words}" if words else what)
+    if details and _verbose():
+        line("🔎", f"Google said: {_no_secrets(details)}")
+
+
 def after_clean_up(results: Iterable[clean_up.Result], book: ledger.Ledger) -> None:
     for result in results:
         name = plain(result.piece.name)
         if result.status == "gone":
             line("🧹", f"Removed {name}")
         else:
-            line("❌", f"{name}: {short(result.message)}")
+            _failed(name, ": ", *plain_errors.why_still_there(result.message, result.piece.project))
     if items := book.pieces:
         _say(_list(items), _can_cost())
 

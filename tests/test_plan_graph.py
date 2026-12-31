@@ -104,3 +104,23 @@ def test_one_piece_needs_no_tree(monkeypatch, screen):  # noqa: F811
         _happy_cloud(cloud)
         client.post("/api/chat", json={"message": "photos"})
     assert "What gets built first" not in screen.getvalue()
+
+
+def test_the_diagram_and_the_dag_route_show_the_same_arrows(monkeypatch):
+    with fake_runner() as cloud, TestClient(scripted_server(monkeypatch, [ALERTS])) as client:
+        _happy_cloud(cloud)
+        shown = client.post("/api/chat", json={"message": "photos, an alert and a status page"}).json()
+        dag = client.get("/dag").json()
+    for picture in (shown["diagram"], dag, dag["graph"]):
+        assert pairs(picture) == pairs(shown["plan_graph"])
+
+
+def test_the_about_page_quotes_the_sample():
+    import re
+
+    from orchestrator_core.server import WEB_DIR
+
+    about = (WEB_DIR / "index.html").read_text(encoding="utf-8")
+    sample = (WEB_DIR / "assets" / "sample.js").read_text(encoding="utf-8")
+    quote = re.search(r'<p class="quote">"([^"]+)"</p>', about)[1]
+    assert quote == re.search(r'text: "([^"]+)"', sample)[1]

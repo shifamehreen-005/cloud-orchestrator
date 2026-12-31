@@ -74,3 +74,50 @@ def test_the_website_gets_the_line_too_and_drops_it_with_the_plan():
     assert plan_view(state)["notes"] == ['Not in this plan: Status page. To add it, say "add a status page".']
     say("cancel", plan(BUCKET), state)
     assert plan_view(state)["notes"] == []
+
+
+# --- a database nobody asked for, and the steps that name it ---
+
+DATABASE = step("firestore.create_db", "s2", database="demo-items")
+PAGE = step("monitoring.create_dashboard", "s3", display_name="demo-status", bucket="demo-photos", firestore_database="demo-items")
+
+
+def steps_of(state):
+    return {s["action"]: s["params"] for s in (state.get("planned_plan") or {}).get("steps", [])}
+
+
+def test_a_dropped_database_is_not_named_by_the_status_page_either():
+    state: dict = {}
+    reply = say("photos and a status page", plan(BUCKET, DATABASE, PAGE), state)
+    assert "### Plan" in reply and "exact name" not in reply
+    assert "demo-items" not in json.dumps(state["planned_plan"])
+    assert steps_of(state)["monitoring.create_dashboard"]["bucket"] == "demo-photos"
+
+
+def test_a_database_that_is_only_named_and_never_asked_for_is_dropped_too():
+    state: dict = {}
+    assert "### Plan" in say("photos and a status page", plan(BUCKET, PAGE), state)
+    assert "demo-items" not in json.dumps(state["planned_plan"])
+
+
+def test_a_step_that_was_only_about_the_dropped_database_goes_too():
+    state: dict = {}
+    seed = step("iam.grant_role", "s4", member="serviceAccount:demo-app@demo-project.iam.gserviceaccount.com", role="roles/datastore.user")
+    alone = step("monitoring.create_alert", "s5", display_name="demo-alert", firestore_database="demo-items")
+    app = step("iam.create_sa", "s6", account_id="demo-app")
+    reply = say("photos and an app account", plan(BUCKET, DATABASE, app, seed, alone), state)
+    assert "### Plan" in reply
+    assert set(steps_of(state)) == {"storage.create_bucket", "iam.create_sa"}
+    assert "Not in this plan: Database." in reply
+
+
+def test_a_database_that_was_asked_for_stays_on_the_status_page():
+    state: dict = {}
+    say("photos, a database and a status page", plan(BUCKET, DATABASE, PAGE), state)
+    assert steps_of(state)["monitoring.create_dashboard"]["firestore_database"] == "demo-items"
+
+
+def test_a_database_name_the_user_typed_stays():
+    state: dict = {}
+    reply = say("a status page for demo-items", plan(PAGE | {"params": {"display_name": "demo-status", "firestore_database": "demo-items"}}), state)
+    assert "demo-items" in reply

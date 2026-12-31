@@ -122,3 +122,73 @@ def test_the_sample_shows_its_arrows(site, page):
     button(page, "Make a plan").click()
     title(page, "Here's the plan")
     assert len(arrows(page)) >= 2
+
+
+def names(page, where):
+    return page.locator(where).all_text_contents()
+
+
+def test_the_lists_are_in_build_order_on_every_step(site, page):
+    start(site, page)
+    order = ["Storage bucket", "Message topic", "Status page"]
+    assert names(page, ".pieces .piece strong") == order
+    site.block_on = "topics"
+    site.cloud_ok.clear()
+    page.locator("#card .btn.main").click()
+    title(page, "Building it now")
+    assert names(page, "#card .lines li strong") == order
+    site.cloud_ok.set()
+    title(page, "It's in your cloud")
+    assert names(page, "#card .lines li strong") == order
+
+
+def test_what_failed_is_also_in_build_order(site, page):
+    site.fails = {"demo-found"}
+    start(site, page)
+    page.locator("#card .btn.main").click()
+    title(page, "Some of it is in your cloud")
+    assert names(page, "#card .lines li strong") == ["Storage bucket", "Message topic", "Status page"]
+
+
+def test_a_failure_is_plain_and_googles_words_are_behind_details(site, page):
+    site.fails = {"demo-found"}
+    start(site, page)
+    page.locator("#card .btn.main").click()
+    title(page, "Some of it is in your cloud")
+    row = page.locator("#card .lines .failed")
+    expect(row).to_contain_text("not allowed to do this")
+    expect(row).to_contain_text("Ask the project owner for access")
+    expect(row).not_to_contain_text("Part of it may exist")  # Google clearly said no.
+    raw = row.get_by_text("PERMISSION_DENIED")
+    expect(raw).to_be_hidden()
+    row.locator("summary").click()
+    expect(raw).to_be_visible()
+
+
+def test_a_clean_up_that_failed_is_plain_too(site, page):
+    exists(site)
+    site.answers = [plan(PHOTOS)]
+    get_plan(page, "photos")
+    page.locator("#card .btn.main").click()
+    title(page, "It's in your cloud")
+    site.fails = {"demo-photos"}
+    button(page, "Remove everything").click()
+    button(page, "Yes, remove them").click()
+    row = page.locator("#card .lines li").first
+    expect(row).to_contain_text("not allowed to do this")
+    expect(row.get_by_text("PERMISSION_DENIED")).to_be_hidden()
+
+
+def test_after_a_reload_what_failed_and_what_was_skipped_is_still_said(site, page):
+    site.fails = {"demo-found"}
+    start(site, page)
+    page.locator("#card .btn.main").click()
+    title(page, "Some of it is in your cloud")
+    page.once("dialog", lambda dialog: dialog.accept())
+    page.reload()
+    page.get_by_role("button", name="Your cloud").click()
+    title(page, "Some of it is in your cloud")
+    expect(node(page, "s2")).to_contain_text("Ready")
+    expect(node(page, "s3")).to_contain_text("Didn't work")
+    expect(node(page, "s1")).to_contain_text("Skipped")
+    expect(page.locator("#card .lines .failed")).to_contain_text("not allowed to do this")

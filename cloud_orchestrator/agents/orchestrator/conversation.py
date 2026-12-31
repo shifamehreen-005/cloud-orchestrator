@@ -11,7 +11,7 @@ from types import SimpleNamespace
 from typing import Any, Callable, Optional
 
 from orchestrator_core import notes as result_notes
-from orchestrator_core import secrecy, secret_box, terminal
+from orchestrator_core import plain_errors, secrecy, secret_box, terminal
 from orchestrator_core.built import outcome
 from orchestrator_core.events import emit
 from orchestrator_core.messages import (
@@ -206,7 +206,7 @@ def _reply(state: Any) -> str:
             if failed:
                 first = failed[0]
                 text += "\n\n" + error_card(
-                    result_notes.note(first) or str(first.get("status") or "A step did not finish."),
+                    result_notes.note(first, str(plan.get("project") or "")) or str(first.get("status") or "A step did not finish."),
                     "Tell me how you want to fix that step, then ask me to try again.",
                 )
         elif _really_ran(worker_summary):
@@ -216,6 +216,7 @@ def _reply(state: Any) -> str:
 
     if create and not worker_results:
         error = str(worker_summary.get("error") or "") if isinstance(worker_summary, dict) else ""
+        error = plain_errors.explain(error, str(plan.get("project") or ""))[0] if error else ""
         emit_error("a yes was given but nothing ran")
         return sanitize_user_text(error_card(f"Nothing was created. {error}".strip()), secrets)
 

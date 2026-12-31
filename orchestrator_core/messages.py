@@ -502,7 +502,7 @@ def results_card(
             "partly": "partly set up, and it can cost money",
             "unsure": "not sure it was made, check Google Cloud",
         }.get(became) or status_label(str(item.get("status") or ""))
-        if said := result_notes.note(item):
+        if said := result_notes.note(item, project):
             status += ". " + said.replace("|", "/")  # A bar would start a new cell.
         lines.append(f"| `{label}` | {purpose(action)} | {'–' if gone else link} | {_cost_cell(action)} | {status} |")
     lines.append("")

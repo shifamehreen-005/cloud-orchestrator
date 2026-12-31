@@ -3,7 +3,7 @@ import { createApi, friendlyError } from "./api.js";
 import { blob } from "./blobs.js";
 import { h, out, s } from "./dom.js";
 import { parseReply, parseSpans, plainText, pointToButton } from "./format.js";
-import { colorsOf, graph, inOrder } from "./graph.js";
+import { colorsOf, graph } from "./graph.js";
 import { KEY_WARNING } from "./keyshape.js";
 import { keys } from "./keys.js";
 import {
@@ -14,7 +14,7 @@ import { running } from "./running.js";
 import { IDEAS, SAMPLE_COST } from "./sample.js";
 import { createBoxes, problem as passwordProblem, strongPassword, wanted } from "./secrets.js";
 import {
-  STEP_NAMES, blockSpots, buildTitle, cloudStates, cloudTitle, describe, isYes, keepBuilt, landing, partMayExist, planKey, planPieces,
+  STEP_NAMES, blockSpots, buildTitle, cloudStates, cloudTitle, describe, endedStates, isYes, keepBuilt, landing, partMayExist, planKey, planPieces,
   progressLine, stepStates, stillWorking, takenAway, turnOutcome,
 } from "./steps.js";
 
@@ -78,6 +78,8 @@ function replyParts(text) {
     return h("p", null, spans(b.spans));
   }));
 }
+/** What Google itself said, for who wants to know. */
+const detailsOf = (text) => text && h("details", { class: "small said" }, h("summary", null, "Details"), h("div", null, text));
 const errorBox = (at = "") => S.error && (S.error.at || "") === at && h("p", { class: "box bad", role: "alert" }, plainText(S.error.text), S.error.url && [" ", out(S.error.url, S.error.link)]);
 const noticeBox = () => S.notice && h("p", { class: "box info", role: "status" }, plainText(S.notice));
 const sampleTag = () => sample && h("p", { class: "sample" }, "Sample: made-up data, nothing real");
@@ -425,7 +427,7 @@ function build() {
 const STATE_WORDS = {
   waiting: "Waiting", building: "Building…", ready: "Ready", built: "Was built. Check Google Cloud", practice: "Practice run, not built", approval: "Needs your yes",
   kept: "Already there. Your new password was not saved", removed: "Removed", gone: "Was already gone", asked: "Asked for, not finished yet", ...LEFT,
-  failed: "Didn't work", blocked: "Skipped. One it needs didn't work", skipped: "Not started", unknown: "Not sure. Check Google Cloud",
+  failed: "Didn't work", blocked: "Skipped. One it needs didn't work", skipped: "Not started", unfinished: "Not finished", unknown: "Not sure. Check Google Cloud",
 };
 
 /** "After Files and An alert", for screen readers. */
@@ -443,7 +445,7 @@ function planGraph(states = null, line = true) {
   return [
     drawing,
     line && S.pieces.some((p) => p.needs?.length) && h("p", { class: "small soft dag-line" }, S.pieces.every((p) => p.removes) ? "Arrows show what goes first." : "Arrows show what gets built first."),
-    h("ol", { class: `sr${S.step === BUILD ? " lines" : ""}`, "aria-label": "The order" }, inOrder(S.pieces).map(({ piece, at }) => h("li", { class: states?.[at] },
+    h("ol", { class: `sr${S.step === BUILD ? " lines" : ""}`, "aria-label": "The order" }, S.pieces.map((piece, at) => h("li", { class: states?.[at] },
       h("strong", null, piece.label), piece.name && ` ${piece.name}.`, afterWords(piece), states && h("span", null, STATE_WORDS[states[at]]), S.states[at]?.message && states && ` ${plainText(S.states[at].message)}`))),
   ];
 }
@@ -500,14 +502,14 @@ function drawCloud() {
     noticeBox(), errorBox(),
     picture,
     list.length > 0 && h("ul", { class: "plain lines" }, list.map((p) => h("li", null,
-      h("div", null, h("strong", null, labelOf(p)), h("div", { class: "small soft" }, [p.name, LEFT[p.left] || "Still running"].filter(Boolean).join(" · ")), [p.tell, p.note].filter(Boolean).map((text) => h("div", { class: "small" }, plainText(text))), p.warning && h("div", { class: "small costs" }, plainText(p.warning)),
+      h("div", null, h("strong", null, labelOf(p)), h("div", { class: "small soft" }, [p.name, LEFT[p.left] || "Still running"].filter(Boolean).join(" · ")), [p.tell, p.note].filter(Boolean).map((text) => h("div", { class: "small" }, plainText(text))), p.warning && h("div", { class: "small costs" }, plainText(p.warning)), detailsOf(p.details),
         !sample && !S.busy && p.can_say_gone && button("link", "I checked, it's gone", () => checkedGone(p))),
       !sample && toCloud(p.console_url)))),
     !sample && also.length > 0 && [h("h2", { class: "gap" }, "Also done"), h("ul", { class: "plain lines", id: "also", style: "margin-top: 8px" }, also.map((p) => h("li", null,
       h("div", null, h("strong", null, p.label), h("div", { class: "small soft" }, [p.name, STATE_WORDS[p.state]].filter(Boolean).join(" · ")), p.message && h("div", { class: "small" }, plainText(p.message))),
       !removed.includes(p) && toCloud(p.url))))],
     rows.length > 0 && [h("h2", { class: "gap" }, "Not finished"), h("ul", { class: "plain lines", style: "margin-top: 8px" }, rows.map((p) => h("li", { class: ["skipped", "blocked"].includes(p.state) ? "" : "failed" },
-      h("div", null, h("strong", null, p.label), h("div", { class: "small" }, plainText(p.message) || STATE_WORDS[p.state]), partMayExist(p) && h("div", { class: "small" }, "Part of it may exist, so check Google Cloud.")),
+      h("div", null, h("strong", null, p.label), h("div", { class: "small" }, plainText(p.message) || STATE_WORDS[p.state]), partMayExist(p) && h("div", { class: "small" }, "Part of it may exist, so check Google Cloud."), detailsOf(p.details)),
       p.state !== "blocked" && toCloud(p.url))))],
     command && (earlier || (!canRemove && list.length > 0)) && h("div", { class: "box info" }, h("p", null, earlier || "To delete them all at once, run this in your terminal. It asks before it deletes."), h("p", { style: "margin-top: 10px" }, h("code", null, command))),
     S.busy ? liveLine() : S.asking === "remove" ? h("div", { class: "sure", role: "group", tabindex: "-1", "aria-label": "Confirm removal" },
@@ -1000,7 +1002,8 @@ async function follow(first) {
 function adopt(snap) {
   takeSnapshot(snap);
   showPlan(snap);
-  if (running.count()) S.far = CLOUD;
+  S.states = endedStates(S.pieces, snap);
+  if (running.count() || S.states.length) S.far = CLOUD;
   if (!snap.empty && S.pieces.length) S.far = Math.max(S.far, CHECK);
   S.chat = (snap.messages || []).filter((m) => !(m.role === "user" && isYes(m.text, S.pieces)))
     .map((m) => ({ me: m.role === "user", text: String(m.text) }));

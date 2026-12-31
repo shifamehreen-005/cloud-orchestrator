@@ -1394,6 +1394,10 @@ def _model_turn(prompt: str, state: Any, complete_fn: Optional[CompleteFn]) -> P
     plan.steps, skipped_fs = _drop_unasked_firestore(plan.steps, wished)
     plan.steps, skipped_exp = _filter_experimental(plan.steps, wished)
     skipped = skipped_fs + skipped_exp
+    if not _FIRESTORE_ASKED.search(wished or ""):
+        about_it = existing.without_databases(plan, "\n".join([wished or "", *made_here]), bool(skipped_fs))
+        plan.steps = [step for step in plan.steps if step not in about_it]
+        skipped += [step.action for step in about_it]
     kept_ids = {step.id for step in plan.steps}
     replies.remove_steps(plan.steps, {step.id for step in planned} - kept_ids)
     notes = [*picked, *replies.left_out(skipped), *out_of_questions]

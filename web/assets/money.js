@@ -132,9 +132,13 @@ function deletedLast(service, name, progress) {
 /** Pieces from this session that still exist. */
 export function standingFrom(snap) {
   const results = Array.isArray(snap?.results) ? snap.results : [];
+  const more = (r) => (r?.details ? { details: r.details } : {});
   const tell = (r) => r?.note || (r?.outcome === "asked" ? "Asked for, not finished yet." : "");
   if (Array.isArray(snap?.standing)) {
-    return snap.standing.map((p) => ({ ...p, tell: tell(results.find((r) => r.action === p.action && r.resource === p.name)) }));
+    return snap.standing.map((p) => {
+      const r = results.find((x) => x.action === p.action && x.resource === p.name);
+      return { ...p, tell: tell(r), ...more(r) };
+    });
   }
   const service = (r) => String(r.action).split(".")[0];
   const deleted = new Set(results.filter(wentAway).map((r) => `${service(r)}:${r.resource}`));
@@ -201,6 +205,7 @@ export function afterCleanup(pieces, answer) {
       const next = { ...p, ...listed.get(String(p.id)) };
       if (!r || r.status === "gone") return { ...next, note: "We couldn't confirm this one is gone." };
       next.note = r.message || (r.status === "by_hand" ? "Remove this one in Google Cloud." : "We couldn't remove this one.");
+      next.details = r.details || "";
       next.outcome = r.outcome || "";
       if (r.warning) next.warning = r.warning;
       if (r.console_url) next.console_url = r.console_url;
@@ -216,7 +221,7 @@ export function afterChecked(pieces, answer) {
     .filter((p) => results.get(String(p.id))?.status !== "gone")
     .map((p) => {
       const r = results.get(String(p.id));
-      return r ? { ...p, note: r.message || p.note, warning: r.warning || p.warning } : p;
+      return r ? { ...p, note: r.message || p.note, details: r.details || "", warning: r.warning || p.warning } : p;
     });
 }
 

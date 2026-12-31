@@ -202,6 +202,11 @@ test("a step that changed nothing never says that a part may exist", () => {
   assert.equal(partMayExist({ state: "failed", message: "This service is already there. Nothing was changed. Use another name." }), false);
   assert.equal(partMayExist({ state: "failed", message: "Already there. Nothing was changed." }), false);
   assert.equal(partMayExist({ state: "failed", message: "permission denied" }), true);
+  const failed = { action: "storage.create_bucket", resource: "dorm-photos", status: "failed", note: "Not allowed." };
+  const after = (more) => stepStates(planPieces(snap()), [], [{ ...failed, ...more }])[0];
+  assert.equal(partMayExist(after({ nothing_made: true })), false); // Google clearly said no.
+  assert.equal(partMayExist(after({ nothing_made: false })), true);
+  assert.equal(partMayExist(after({})), true);
   assert.equal(partMayExist({ state: "failed" }), true);
   assert.equal(partMayExist({ state: "skipped", message: "" }), false);
 });

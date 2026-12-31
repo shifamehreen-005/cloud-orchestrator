@@ -14,9 +14,6 @@ export function colorsOf(pieces) {
   return pieces.map((p) => COLORS[services.indexOf(p.service) % COLORS.length]);
 }
 
-/** The pieces in the order they are built, each with its place in the plan. */
-export const inOrder = (pieces) => pieces.map((piece, at) => ({ piece, at })).sort((a, b) => (a.piece.turn ?? a.at) - (b.piece.turn ?? b.at));
-
 export function costMark(piece) {
   if (piece.removes) return "gets removed";
   return { free: "usually $0", low: "usually $0", paid: "can cost money" }[piece.cost] || "cost not known";
@@ -189,7 +186,7 @@ const LOOKS = {
   ready: ["done", "✓", "Ready"], built: ["done", "✓", "Was built"], kept: ["done", "✓", "Already there"],
   practice: ["", "", "Practice run"], approval: ["off", "", "Needs your yes"], asked: ["now", "", "Not finished yet"],
   failed: ["bad", "✕", "Didn't work"], partly: ["bad", "!", "Partly set up"], unsure: ["ask", "?", "Not sure"], unknown: ["ask", "?", "Not sure"],
-  blocked: ["off", "–", "Skipped"], skipped: ["off", "–", "Not started"],
+  blocked: ["off", "–", "Skipped"], skipped: ["off", "–", "Not started"], unfinished: ["off", "–", "Not finished"],
   removed: ["gone", "", "Removed"], gone: ["gone", "", "Already gone"],
 };
 
