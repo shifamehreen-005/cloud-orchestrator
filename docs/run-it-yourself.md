@@ -75,10 +75,18 @@ Quote pass rates only from your own `evals/results` files.
 ## Clean up
 
 ```bash
+python scripts/cleanup.py
+```
+
+This lists what the tool made, asks for a yes, removes each piece and checks that it is gone. The list is in `.ledger/pieces.json` on your computer. It holds names, never passwords. The page's **Remove everything** button does the same for one session. `--list-only` only lists.
+
+It leaves a piece alone when it can't check it, when it isn't the one the tool made, or when a bucket still has files the tool didn't upload. It tells you which ones and links to each.
+
+```bash
 python scripts/cleanup.py --prefix demo
 ```
 
-It lists matches and asks once before deleting. `--list-only` only lists. Then check the console: paid resources bill until deleted. It does not delete Cloud Deploy pipelines.
+This goes by name only, so it may include things the tool did not make. It shows the full list and asks you to type the prefix again. Then check the console: paid resources bill until deleted.
 
 ## Common errors
 
@@ -88,7 +96,7 @@ It lists matches and asks once before deleting. `--list-only` only lists. Then c
 | No active account | `gcloud auth login` |
 | Default credentials missing | `gcloud auth application-default login` |
 | Quota or API not enabled | `gcloud auth application-default set-quota-project YOUR_PROJECT_ID`, then enable the API |
-| Billing errors | `gcloud billing projects describe YOUR_PROJECT_ID` |
+| "Google has paused billing on this project" | If your free trial ended, upgrade to a paid account in the [console](https://console.cloud.google.com/billing) |
 | Model not found (404) | Use the default `MODEL` with location `global` |
 | Project is blocked | Check `ALLOWED_PROJECTS` in `.env`, restart |
 | `.sh` will not run on Windows | Run the matching `.py` script |

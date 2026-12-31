@@ -31,7 +31,7 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Stre
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, SecretStr, StrictBool, field_validator
 
-from orchestrator_core import built, clean_up, ledger, notes, pieces, secrecy, secret_box
+from orchestrator_core import built, clean_up, ledger, notes, pieces, secrecy, secret_box, terminal
 from orchestrator_core.console import console_url
 from orchestrator_core.events import Event, subscribe
 from orchestrator_core.plain_words import type_name
@@ -786,6 +786,8 @@ def main(argv: Optional[list[str]] = None) -> None:
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     logger.info("starting web app on http://%s:%s", args.host, args.port)
+    terminal.start()
+    terminal.watch_exit()
     import uvicorn
 
     uvicorn.run(

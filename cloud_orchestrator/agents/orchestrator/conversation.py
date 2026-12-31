@@ -11,7 +11,7 @@ from types import SimpleNamespace
 from typing import Any, Callable, Optional
 
 from orchestrator_core import notes as result_notes
-from orchestrator_core import secrecy, secret_box
+from orchestrator_core import secrecy, secret_box, terminal
 from orchestrator_core.built import outcome
 from orchestrator_core.events import emit
 from orchestrator_core.messages import (
@@ -273,6 +273,7 @@ def _reply(state: Any, latest: str) -> str:
         building="skipped",
     )
     consent.offer(state)
+    terminal.before_build(Plan.model_validate(plan).steps, language)
     emit_summary("plan shown")
     return sanitize_user_text(f"{progress}\n\n{card}", secrets)
 

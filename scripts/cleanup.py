@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""List and delete Google Cloud resources whose names match a prefix.
+"""Remove what this tool made in your Google Cloud. It asks before it deletes.
 
 Usage:
-    python scripts/cleanup.py --prefix demo
-    python scripts/cleanup.py --prefix eval-1224 --yes
+    python scripts/cleanup.py                  Only the pieces on the saved list of what this tool made.
+    python scripts/cleanup.py --list-only      Show that list and stop.
+    python scripts/cleanup.py --prefix demo    Everything whose name starts with a prefix, whoever made it.
 """
 
 from __future__ import annotations
@@ -22,7 +23,8 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from cloud_orchestrator.load_env import load_repo_env
-from orchestrator_core import runner, validate
+from orchestrator_core import clean_up, events, ledger, runner, terminal, validate
+from orchestrator_core.console import console_url
 from orchestrator_core.validate import ValidationError
 
 PREFIX_RE = re.compile(r"^[a-z][a-z0-9-]{1,28}[a-z0-9]$")
@@ -470,8 +472,8 @@ def delete_all(resources: list[Resource]) -> list[tuple[Resource, bool, str]]:
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--prefix", required=True, help="Resource name prefix to clean up")
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--prefix", default="", help="Everything whose name starts with this, also what this tool did not make")
     parser.add_argument(
         "--project",
         default=os.getenv("GOOGLE_CLOUD_PROJECT", ""),
@@ -482,13 +484,59 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=os.getenv("GOOGLE_CLOUD_LOCATION", "us-central1"),
         help="Region for regional services when GOOGLE_CLOUD_LOCATION is global",
     )
-    parser.add_argument("--yes", action="store_true", help="Delete without asking")
     parser.add_argument("--list-only", action="store_true", help="List matches and exit")
     return parser.parse_args(argv)
 
 
+def _ask(prompt: Prompt, message: str) -> str:
+    try:
+        return prompt(message).strip()
+    except EOFError:  # Nobody is there to answer.
+        return ""
+
+
+def clean_saved_list(list_only: bool, prompt: Prompt) -> int:
+    """Removes the pieces this tool made, from every session on this computer."""
+    language = terminal.own_language()
+
+    def t(english: str, spanish: str) -> str:
+        return spanish if language == "es" else english
+
+    try:
+        book = ledger.saved()
+    except ledger.Unreadable:
+        print(t("I couldn't read the saved list, so nothing was removed:", "No pude leer la lista guardada, así que no se quitó nada:"), ledger.default_path())
+        return 1
+    rows = clean_up.standing(book, language)
+    if not rows:
+        print(t("There is nothing to remove. The saved list is empty.", "No hay nada que quitar. La lista guardada está vacía."))
+        return 0
+    projects = {piece.id: piece.project for piece in book.pieces}
+    print(t("Made by this tool and still on the list:", "Hecho por esta herramienta y todavía en la lista:"))
+    for row in rows:
+        print(f"  - {row['label']} {row['name']} ({projects[row['id']]})" + (f". {row['note']}" if row["note"] else ""))
+    if list_only:
+        return 0
+    question = t(f'Remove these {len(rows)} and everything in them? You can\'t undo this. Type "yes": ',
+                 f'¿Quitar estas {len(rows)} y todo lo que tienen? No se puede deshacer. Escribe "sí": ')
+    if _ask(prompt, question).lower() not in {"yes", "sí", "si"}:
+        print(t("Nothing was removed.", "No se quitó nada."))
+        return 0
+    stop = events.subscribe(lambda event: print(f"  {event.message}...", flush=True) if event.agent == "worker" else None)
+    try:
+        results = clean_up.clean_up(book, [row["id"] for row in rows], language)
+    finally:
+        stop()
+    for r in results:
+        link = "" if r.status == "gone" else f" {console_url(r.piece.action, r.piece.name, r.piece.project, r.piece.region)}"
+        print(f"- {r.piece.name}: {r.message}{link}")
+    return 0 if all(r.status == "gone" for r in results) else 1
+
+
 def run_cleanup(argv: list[str] | None = None, prompt: Prompt = _prompt) -> int:
     args = parse_args(argv)
+    if not args.prefix:
+        return clean_saved_list(args.list_only, prompt)
     try:
         prefix = check_prefix(args.prefix)
         project = validate.check("project", args.project)
@@ -501,13 +549,14 @@ def run_cleanup(argv: list[str] | None = None, prompt: Prompt = _prompt) -> int:
     if args.list_only or not resources:
         return 0
 
-    if not args.yes:
-        answer = prompt(
-            f"Delete these {len(resources)} resource(s) in {project}? [y/N] "
-        ).strip().lower()
-        if answer not in {"y", "yes"}:
-            print("No resources deleted.")
-            return 0
+    print(
+        "WARNING: this list goes by name only. It may include things this tool did not make. "
+        "Without --prefix, only what this tool made is removed."
+    )
+    answer = _ask(prompt, f"To delete all {len(resources)} in {project}, type the prefix again: ")
+    if answer != prefix:
+        print("No resources deleted.")
+        return 0
 
     failed = 0
     for item, ok, message in delete_all(resources):

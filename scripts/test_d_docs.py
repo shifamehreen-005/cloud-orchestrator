@@ -328,12 +328,12 @@ def test_cleanup_lists_prefix_matches_and_asks_once(capsys):
     assert not any(cmd[1:3] == ["storage", "rm"] for cmd in fr.commands)
 
 
-def test_cleanup_yes_deletes_matching_bucket():
+def test_cleanup_deletes_matching_bucket_when_the_prefix_is_typed_again():
     with fake_runner() as fr:
         fr.on("gcloud", "storage", "buckets", "list", stdout=_bucket_list())
         code = cleanup.run_cleanup(
-            ["--prefix", "demo", "--project", "demo-proj-1", "--yes"],
-            prompt=lambda _m: "n",
+            ["--prefix", "demo", "--project", "demo-proj-1"],
+            prompt=lambda _m: "demo",
         )
     assert code == 0
     deletes = [cmd for cmd in fr.commands if cmd[1:3] == ["storage", "rm"]]

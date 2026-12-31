@@ -26,6 +26,7 @@ if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
 from cloud_orchestrator.load_env import load_repo_env
+from orchestrator_core import terminal
 
 DEFAULT_PROMPT = "I need a storage bucket for photos in us-central1. Just plan it, do not create anything."
 
@@ -120,6 +121,8 @@ def main() -> int:
     try:
         if args.model_only:
             return _check_model()
+        terminal.start()
+        terminal.watch_exit()
         return asyncio.run(_run_turns(args.prompt or [DEFAULT_PROMPT]))
     except Exception:
         traceback.print_exc()
