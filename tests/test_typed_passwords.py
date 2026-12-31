@@ -37,6 +37,8 @@ def test_the_reviewers_phrasings(phrase, value):
     ("the password I picked is P@ss, word1!", "word1"), ("mysql -u root -pX9kitty", "X9kitty"),
     ("my pasword is kitty", "kitty"), ("the PASS\u200bWORD: kitty", "kitty"), ("my ｐａｓｓｗｏｒｄ is kitty", "kitty"),
     ("passphrase kitty dragon river", "dragon"), ("the PIN is 4821", "4821"), ("api key kitty", "kitty"),
+    ("p@ssword kitty", "kitty"), ("P4$$w0rd: kitty", "kitty"), ("psswrd kitty", "kitty"), ("p a s s w o r d kitty", "kitty"),
+    ("log into it with kitty", "kitty"), ("access code kitty", "kitty"), ("el código de acceso es kitty", "kitty"),
     ("password:photos", "photos"), ("my password is called kitty99", "kitty99"), ("DB_PASS = kitty", "kitty"),
     ("contrasena kitty", "kitty"), ("inicia sesión con sam y kitty99", "kitty99"), ("signing in as sam / kitty99", "kitty99"),
 ])

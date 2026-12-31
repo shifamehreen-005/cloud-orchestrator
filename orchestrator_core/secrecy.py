@@ -515,7 +515,8 @@ def _structure_is_clean(value: str, text: str) -> bool:
 
 # A message with one of these is read word by word. "pass" and "key" too: hiding too much is fine.
 _TALKS_OF_ONE = re.compile(
-    r"(?<![\w-])(?:pass|pass[ _-]?(?:words?|phrases?|codes?|wds?|keys?)|p/?wd?s?|pswd|psw|pins?|(?:log|sign)(?:s|ged|ging|ed|ing)?[ -]?(?:in|on)s?|"
+    r"(?<![\w-])(?:pass|pass[ _-]?(?:words?|phrases?|codes?|wds?|keys?)|p/?wd?s?|pswd|psw|pins?|(?:log|sign)(?:s|ged|ging|ed|ing)?[ -]?(?:in|on)(?:s|to)?|"
+    r"p a s s ?w o r d|(?:access|security|secret|door|entry) codes?|codigos? de (?:acceso|seguridad)|"
     r"user ?names?|(?:api[ _-]?)?keys?|secrets?|tokens?|creds?|credentials?|contrasen(?:i?as?)|claves?|llaves?|secretos?|"
     r"credencial(?:es)?|inici\w* (?:de )?sesion|palabras? de paso)(?![\w-])"
 )
@@ -541,9 +542,10 @@ def talks_of_a_password(text: str) -> bool:
     folded = _folded(text)
     if _TALKS_OF_ONE.search(folded):
         return True
+    folded = folded.translate(str.maketrans("@4$50", "aasso"))  # p@ssw0rd
     for word in set(re.findall(r"\w+", folded)):
         near = {"p": "password", "c": "contrasena"}.get(word[0])
-        if near and 7 <= len(word) <= 12 and SequenceMatcher(None, word, near).ratio() >= 0.85:
+        if near and 6 <= len(word) <= 12 and SequenceMatcher(None, word, near).ratio() >= 0.85:
             return True
     return any(is_secret_name(name, sure=True) for name in set(re.findall(r"[^\W\d]\w{2,60}", text)))
 

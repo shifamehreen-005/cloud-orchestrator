@@ -207,7 +207,7 @@ a.btn.main:hover { color: #fff; }
 .secret p.small .btn.link { margin: 0 0 0 8px; }
 .card .secret label.name { margin-top: 0; }
 .tick { display: flex; gap: 12px; align-items: center; margin-top: 18px; font-weight: 700; }
-.tick input { width: 24px; height: 24px; margin: 0; accent-color: #a92f12; }
+.tick input { flex: none; width: 24px; height: 24px; margin: 0; accent-color: #a92f12; }
 .card .cardline { margin-top: 14px; font-weight: 600; }
 .sure { margin-top: 28px; padding: 20px 22px; background: #ffe0d3; border-radius: 16px; }
 .sure .row { margin-top: 14px; }
