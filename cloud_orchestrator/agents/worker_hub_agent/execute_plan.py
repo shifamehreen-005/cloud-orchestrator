@@ -412,6 +412,10 @@ def _tell_end(step: PlanStep, result: ActionResult, secrets: tuple[str, ...], st
     data: dict[str, Any] = {"resource": resource}
     if became := built.outcome({"action": step.action, "status": result.status.value, "message": result.message, "details": result.details}):
         data["outcome"] = became  # So the page never calls a delete, or a job that is still going, ready.
+    if not result.ok:
+        data["why"] = str(redact(result.message, secrets))
+    if result.details.get("dry_run"):
+        data["practice"] = True
     if started is not None:
         data["duration_s"] = time.time() - started
     emit(

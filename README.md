@@ -14,20 +14,13 @@ It is a bring-your-own-cloud tool. You run it on your own machine with your own 
 
 ## Run it locally (5-minute quickstart)
 
-You need Python 3.11+, the Google Cloud CLI, and a project with billing on. On macOS or Linux:
+You need Python 3.11+. To build something you also need the [Google Cloud CLI](https://cloud.google.com/sdk/docs/install) and a project with billing on.
 
 ```bash
-python3 -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
-pip install -e .
-gcloud auth login
-gcloud auth application-default login
-./scripts/setup.sh --project YOUR_PROJECT_ID --name-prefix demo
-python -m orchestrator_core.server
+python start.py
 ```
 
-Then open http://127.0.0.1:8080. Windows steps and common errors are in [Run it yourself](docs/run-it-yourself.md).
+It installs what is needed the first time, then opens the page. You can look around without a Google login. To connect your own project, see [Run it yourself](docs/run-it-yourself.md).
 
 ## Docs
 

@@ -104,7 +104,7 @@ _NOUN = (
     r"(?:api|access|secret|private|auth|client|signing|encryption|admin|account)[ -](?:key|secret|token|login))"
 )
 _WHOSE = r"(?:\s+(?:for|of|to|on|in|from)(?:\s+[\w.'-]+){1,5}?)?"
-_IS = r"(?:is|are|was|will be|should be|must be|equals)"
+_IS = r"(?:is|es|are|was|will be|should be|must be|equals)"
 _IDENTIFIER = re.compile(
     rf"(?<![\w.-])-{{0,2}}(?P<id>[^\W\d](?:[\w.\-]|\\u00f1){{1,60}})\\?[\"'`]?[ \t]*(?P<sep>=>|:|=)[ \t]*\n?[ \t]*{_VALUE}"
 )

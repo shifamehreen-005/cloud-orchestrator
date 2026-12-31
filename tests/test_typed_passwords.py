@@ -30,6 +30,13 @@ def test_the_reviewers_phrasings(phrase, value):
     assert hide_typed(hidden) == hidden
 
 
+@pytest.mark.parametrize("value", ["sunshine99", "Tomato-77x", "kitty", "photos"])
+@pytest.mark.parametrize("phrase", ["contraseña es {}", "mi contraseña es {}", "la clave es {}", "contraseña: {}"])
+def test_these_spanish_ones_are_hidden_too(phrase, value):
+    """Anybody can type a password this way, also in a chat that works in English only."""
+    assert value not in hide_typed(phrase.format(value)) and value not in secrecy.clean(phrase.format(value))
+
+
 @pytest.mark.parametrize("text, secret", [
     ("the password I picked is P@ss, word1!", "word1"), ("mysql -u root -pX9kitty", "X9kitty"),
     ("my pasword is kitty", "kitty"), ("the PASS\u200bWORD: kitty", "kitty"), ("my ｐａｓｓｗｏｒｄ is kitty", "kitty"),
