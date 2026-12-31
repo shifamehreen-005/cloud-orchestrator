@@ -2,6 +2,9 @@
 
 import os
 import tempfile
+from pathlib import Path
+
+import pytest
 
 # Tests must not see the developer's .env or shell. This runs before any test module
 # is imported. Tests that need a value set it with monkeypatch.
@@ -31,6 +34,13 @@ os.environ["PUBLIC_HOST"] = "testserver,localhost,127.0.0.1"
 os.environ["FAKE_LLM"] = "1"
 
 from orchestrator_core.registry import discover
+
+
+@pytest.fixture(autouse=True)
+def empty_saved_list():
+    """Every test starts without pieces from another one."""
+    for old in Path(os.environ["LEDGER_FILE"]).parent.glob("pieces*.json"):
+        old.unlink()
 
 
 def pytest_configure(config):  # noqa: ARG001

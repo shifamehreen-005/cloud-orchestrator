@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {
   readyPieces,
   BUDGET, DONE_NOTE, MONEY_NOTE, NO_BILLING, doneNote, moneyLines, WALLETS, afterCleanup, barText, leftoverText, cardLine, costText,
-  WAS_BUILT, isBillingBlock, mayBuild, mergeStanding, needsTick, safeConsoleUrl, safeGoogleUrl, standingFrom, tickText,
+  WAS_BUILT, cleanupIds, earlierText, isBillingBlock, keptText, mayBuild, mergeStanding, needsTick, safeConsoleUrl, safeGoogleUrl, standingFrom, tickText,
 } from "../assets/money.js";
 
 const LIMITS = "https://cloud.google.com/free/docs/free-cloud-features#free-tier-usage-limits";
@@ -215,4 +215,22 @@ test("a piece whose step failed still counts, and the words don't say more than 
   const piece = { id: "s1", action: "cloud_sql.create_instance", name: "demo-sql" };
   assert.deepEqual(readyPieces([piece], [{ state: "partly" }]).map((p) => [p.name, p.left]), [["demo-sql", "partly"]]);
   assert.deepEqual(readyPieces([piece], [{ state: "failed" }]), []);
+});
+
+test("a clean-up asks about every piece the server knows, and only those", () => {
+  const list = [{ id: "1", can_remove: true }, { id: "2", can_remove: false }, { id: "old", can_remove: false }];
+  assert.deepEqual(cleanupIds(list, { standing: [{ id: "1" }, { id: "2" }] }), ["1", "2"]);
+  assert.deepEqual(cleanupIds([{ id: "a:b", can_remove: true }], null), ["a:b"]);
+});
+
+test("pieces of an earlier session come with the command that removes them", () => {
+  const cleanup = { command: "python scripts/cleanup.py", earlier: 2 };
+  assert.match(earlierText({ cleanup }), /2 pieces from earlier/);
+  assert.match(earlierText({ cleanup: { ...cleanup, earlier: 1 } }), /1 piece from earlier/);
+  for (const snap of [null, {}, { cleanup: { command: "", earlier: 2 } }, { cleanup: { ...cleanup, earlier: 0 } }]) assert.equal(earlierText(snap), "");
+});
+
+test("where the list is kept is said as it is", () => {
+  assert.match(keptText("python scripts/cleanup.py"), /saved on this computer/);
+  assert.match(keptText(""), /this tab only/);
 });

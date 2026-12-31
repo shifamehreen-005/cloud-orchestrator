@@ -78,15 +78,17 @@ Quote pass rates only from your own `evals/results` files.
 python scripts/cleanup.py
 ```
 
-This lists what the tool made, asks for a yes, removes each piece and checks that it is gone. The list is in `.ledger/pieces.json` on your computer. It holds names, never passwords. The page's **Remove everything** button does the same for one session. `--list-only` only lists.
+This lists what the tool made, asks for a yes, removes each piece and checks that it is gone. The list is in `.ledger/pieces.json` on your computer. It holds names and marks, never passwords. A piece goes on it before Google is asked to make it, so a crash can't hide it. The page's **Remove everything** button does the same for one session. `--list-only` only lists.
 
-It leaves a piece alone when it can't check it, when it isn't the one the tool made, or when a bucket still has files the tool didn't upload. It tells you which ones and links to each.
+The tool puts a random mark on what it makes (you will see a label called `cloud-orchestrator-id`), or remembers the id Google gave it. It removes a piece only when that still matches, so a new one with the same name is safe. Don't remove the label.
+
+Some pieces say "Check this one yourself": a network connector, a database server whose creation was cut off, or a database on a server you already had. The tool can't prove or remove those, so delete them in Google Cloud. The ones in red can cost money until you do.
 
 ```bash
 python scripts/cleanup.py --prefix demo
 ```
 
-This goes by name only, so it may include things the tool did not make. It shows the full list and asks you to type the prefix again. Then check the console: paid resources bill until deleted.
+This goes by name only, so it may include things the tool did not make. It shows the full list and asks you to type the prefix again. It says when you are signed out or when it couldn't list something, and it looks again before it says "deleted". Then check the console: paid resources bill until deleted.
 
 ## Common errors
 

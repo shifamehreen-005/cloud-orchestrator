@@ -482,6 +482,19 @@ def _diagram(session_state: Mapping[str, Any], history: list[dict[str, Any]], bu
     return diagram_payload({} if busy else session_state, history)
 
 
+def _saved_list(book: ledger.Ledger, items: list[ledger.Piece]) -> dict[str, Any]:
+    """The command that cleans up the saved list, and how many pieces on it are from another session.
+    The list is on this computer, so a visitor online has no use for either."""
+    if book.path is None:
+        return {"command": "", "earlier": 0}
+    here = {piece.id for piece in items}
+    try:
+        earlier, damaged = sum(piece.id not in here for piece in ledger.saved(book.path).pieces), bool(ledger.set_aside(book.path))
+    except ledger.Unreadable:
+        earlier, damaged = 0, True
+    return {"command": clean_up.COMMAND if items or earlier or damaged else "", "earlier": earlier}
+
+
 def build_snapshot(
     state: Mapping[str, Any],
     hub: EventHub,
@@ -509,8 +522,7 @@ def build_snapshot(
         "results": resource_cards(state, history),
         "standing": clean_up.standing(book, str(state.get("reply_language") or "en")),
         "standing_hash": ledger.list_hash(items),
-        # The saved list is on this computer, so a visitor online has no use for the command.
-        "cleanup": {"command": clean_up.COMMAND if items and book.path else ""},
+        "cleanup": _saved_list(book, items),
         "diagram": _diagram(state, history, busy),
         "needs_clarification": bool(state.get("needs_clarification")),
         "guard_status": state.get("guard_status") or "",

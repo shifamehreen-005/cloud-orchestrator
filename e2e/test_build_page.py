@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime, timezone
 
 from playwright.sync_api import expect
 
@@ -161,7 +160,7 @@ def test_from_words_to_the_cloud(site, page):
     title(page, "It's in your cloud")
     expect(standing(page)).to_contain_text("demo-photos")
     expect(standing(page)).to_contain_text("demo-found")
-    expect(page.locator("#card")).to_contain_text("This list is kept in this tab only")
+    expect(page.locator("#card")).to_contain_text("This list is saved on this computer too")
     expect(bar(page)).to_contain_text("2 pieces are still running")
     assert len(site.changes()) == 2
 
@@ -193,7 +192,7 @@ def test_after_a_delete_the_page_says_removed(site, page):
 
 
 def test_what_the_user_must_know_is_on_the_last_step(site, page):
-    site.cloud.on("gcloud", "compute", "instances", "describe", returncode=1, stderr="The resource was not found")
+    site.cloud.on("gcloud", "compute", "instances", "describe", returncode=1, stderr="ERROR: (gcloud.compute.instances.describe) Could not fetch resource:\n - The resource 'projects/demo-project/zones/us-central1-a/instances/demo-vm' was not found")
     site.answers = [plan(step("s1", "compute.create_vm", instance="demo-vm", zone="us-central1-a", machine_type="e2-micro"))]
     get_plan(page, "a small server")
     expect(page.locator("#card")).to_contain_text("It has no public address")
@@ -286,9 +285,9 @@ def test_starting_over_keeps_the_list(site, page):
 
 
 def exists(site):
-    """Google Cloud shows both pieces as made just now, until they are deleted."""
+    """Google Cloud shows both pieces, until they are deleted."""
     site.shows = {
-        "demo-photos": {"name": "demo-photos", "creation_time": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S+0000")},
+        "demo-photos": {"name": "demo-photos", "location": "US-CENTRAL1"},
         "demo-found": {"name": "projects/demo-project/topics/demo-found"},
     }
 
@@ -323,14 +322,25 @@ def test_one_that_stays_says_why_and_the_button_works_again(site, page):
 
 
 def test_a_server_that_was_made_but_not_finished_is_shown_and_removed(site, page):
+    server = {"name": "demo-sql"}
+
     class Admin:
-        def __getattr__(self, _name):
-            return lambda *a, **k: self
+        asked = ""
+
+        def __getattr__(self, name):
+            def call(**more):
+                self.asked = name
+                if name == "patch":
+                    server.update(more["body"])
+                return self
+            return call
 
         def execute(self):
-            raise RuntimeError("the password was refused")
+            if self.asked == "update":
+                raise RuntimeError("the password was refused")
+            return {"status": "DONE"}
 
-    site.cloud.on("gcloud", "sql", "instances", "describe", returncode=1, stderr="HTTPError 404: does not exist")
+    site.cloud.on("gcloud", "sql", "instances", "describe", returncode=1, stderr="ERROR: (gcloud.sql.instances.describe) HTTPError 404: does not exist")
     cloud_sql.set_sqladmin_factory(Admin)
     try:
         site.answers = [plan(step("s1", "cloud_sql.create_instance", instance="demo-sql"))]
@@ -346,7 +356,7 @@ def test_a_server_that_was_made_but_not_finished_is_shown_and_removed(site, page
     expect(page.locator("#card")).not_to_contain_text("Nothing from this session is running")
     expect(page.locator("#card")).to_contain_text("can cost money")
     expect(bar(page)).to_contain_text("1 piece is still running")
-    site.shows = {"demo-sql": {"name": "demo-sql", "createTime": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}}
+    site.shows = {"demo-sql": server}
     button(page, "Remove everything").click()
     button(page, "Yes, remove them").click()
     title(page, "All cleared away")
@@ -512,18 +522,23 @@ def test_nothing_loads_from_another_site(site, context):
 
 
 def test_promises_change_by_themselves_when_a_feature_lands(site, page):
-    soon = page.get_by_text("coming soon", exact=False)
-    page.goto("/")
-    expect(soon.first).to_be_visible()
-    today = soon.count()
-    page.goto("/build")
+    now = {**LANDED, "features": {"cleanup": False, "keys": False, "google": False}}
+    page.route("**/api/config", lambda route: route.fulfill(json=now))
+
+    def visit(path):
+        with page.expect_response("**/api/config"):  # The words change once the answer is there.
+            page.goto(path)
+
+    promises = page.locator("[data-soon]:visible")
+    visit("/")
+    expect(promises.first).to_contain_text("coming soon", ignore_case=True)
+    visit("/build")
     expect(page.locator("#card .note")).to_contain_text("coming soon")
     expect(page.locator("#card")).not_to_contain_text("Remove everything")
-    page.route("**/api/config", lambda route: route.fulfill(json=LANDED))
-    page.goto("/")
-    expect(page.locator("[data-soon]:visible")).to_have_count(0)
-    assert today > 0
-    page.goto("/build")
+    now = LANDED
+    visit("/")
+    expect(promises).to_have_count(0)
+    visit("/build")
     expect(page.locator("#card .note")).to_contain_text("press Remove everything")
 
 
@@ -728,3 +743,29 @@ def test_a_step_that_changed_nothing_does_not_say_a_part_may_exist(site, page):
     card = page.locator("#card")
     expect(card).to_contain_text("Nothing was changed.")
     expect(card).not_to_contain_text("Part of it may exist")
+
+
+def test_a_piece_nobody_can_prove_is_yours_to_check_and_shown_in_red(site, page):
+    site.shows = {}
+    site.cloud.on("gcloud", "compute", "networks", "vpc-access", "connectors", "describe", returncode=1, stderr="ERROR: (gcloud.x) NOT_FOUND: gone")
+    site.answers = [plan(step("s1", "vpc.create_serverless_connector", connector="demo-link", network="demo-net", range="10.8.0.0/28"))]
+    get_plan(page, "link my app to my network")
+    page.locator(".tick input").check()
+    button(page, "Yes, build it").click()
+    title(page, "It's in your cloud")
+    row = standing(page).locator("li")
+    expect(row).to_contain_text("Check this one yourself")
+    expect(row.locator(".costs")).to_have_css("color", "rgb(143, 36, 16)")
+    expect(row.locator(".costs")).to_contain_text("It can cost money until you delete it.")
+    expect(button(page, "Remove everything")).to_have_count(0)
+
+
+def test_after_starting_over_the_page_names_the_command(site, page):
+    build_two(site, page)
+    title(page, "It's in your cloud")
+    button(page, "Start over").click()
+    button(page, "Start over anyway").click()
+    title(page, "What are you making?")
+    page.get_by_role("button", name="Your cloud").click()
+    expect(page.locator("#card")).to_contain_text("2 pieces from earlier are on this computer's saved list.")
+    expect(page.locator("#card code")).to_have_text("python scripts/cleanup.py")

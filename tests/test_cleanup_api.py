@@ -188,3 +188,26 @@ def test_online_the_server_keeps_no_file(monkeypatch):
     from orchestrator_core.server import create_app
 
     assert create_app(FakeChat(), load_env=False).state.ui.ledger.path is None
+
+
+def test_after_starting_over_the_page_still_names_the_command(built):
+    page, snap, _fr = built
+    assert snap["cleanup"] == {"command": "python scripts/cleanup.py", "earlier": 0}
+    page.post("/api/session/reset")
+    assert page.get("/api/snapshot").json()["cleanup"] == {"command": "python scripts/cleanup.py", "earlier": 1}
+
+
+def test_a_saved_list_that_cannot_be_read_still_names_the_command(built):
+    page, _snap, _fr = built
+    page.post("/api/session/reset")
+    ledger.default_path().write_text("{", encoding="utf-8")
+    assert page.get("/api/snapshot").json()["cleanup"]["command"] == "python scripts/cleanup.py"
+
+
+def test_a_piece_without_a_proof_comes_with_a_red_line():
+    from orchestrator_core import clean_up
+
+    connector = ledger.Piece("1", "vpc.create_serverless_connector", "demo-link", "demo-project", "us-central1",
+                             {"connector": "demo-link", "region": "us-central1"}, "paid", 1.0, 2.0)
+    [row] = clean_up.standing(ledger.Ledger(None, [connector]))
+    assert not row["can_remove"] and "cost money" in row["warning"] and "Check this one yourself" in row["note"]

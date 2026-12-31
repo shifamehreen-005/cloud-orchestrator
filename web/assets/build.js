@@ -7,7 +7,7 @@ import { KEY_WARNING } from "./keyshape.js";
 import { keys } from "./keys.js";
 import {
   BUDGET, MONEY_NOTE, NO_BILLING, WALLETS, WALLET_QUESTION, WALLET_TITLE,
-  afterCleanup, cardLine, costText, doneNote, isBillingBlock, LEFT, leftoverText, mayBuild, mergeStanding, moneyLines, needsTick, ownApproval, readyPieces, safeConsoleUrl, sameName, tickText,
+  afterCleanup, cardLine, cleanupIds, costText, doneNote, earlierText, isBillingBlock, keptText, LEFT, leftoverText, mayBuild, mergeStanding, moneyLines, needsTick, ownApproval, readyPieces, safeConsoleUrl, sameName, tickText,
 } from "./money.js";
 import { running } from "./running.js";
 import { IDEAS, SAMPLE_COST } from "./sample.js";
@@ -456,7 +456,8 @@ function drawCloud() {
   const removable = list.filter((p) => p.can_remove !== false);
   const unsure = tried.some((p) => p.state === "unknown");
   const canRemove = Boolean(sample) || live("cleanup");
-  const command = !canRemove && !config?.public && list.length ? S.snap?.cleanup?.command : "";
+  const command = !sample && !config?.public ? S.snap?.cleanup?.command : "";
+  const earlier = command ? earlierText(S.snap) : "";
   const text = sample ? "This is a sample, so nothing real was built."
     : practice ? "Practice mode is on, so nothing was built this time."
       : kept.length ? `It was already there, and it keeps its old password. ${list.length ? "Everything from this session is listed below." : "Nothing new was built."}`
@@ -466,7 +467,7 @@ function drawCloud() {
     h("p", null, text),
     noticeBox(), errorBox(),
     list.length > 0 && h("ul", { class: "plain lines" }, list.map((p) => h("li", null,
-      h("div", null, h("strong", null, labelOf(p)), h("div", { class: "small soft" }, [p.name, LEFT[p.left] || "Still running"].filter(Boolean).join(" · ")), [p.tell, p.note].filter(Boolean).map((text) => h("div", { class: "small" }, plainText(text)))),
+      h("div", null, h("strong", null, labelOf(p)), h("div", { class: "small soft" }, [p.name, LEFT[p.left] || "Still running"].filter(Boolean).join(" · ")), [p.tell, p.note].filter(Boolean).map((text) => h("div", { class: "small" }, plainText(text))), p.warning && h("div", { class: "small costs" }, plainText(p.warning))),
       !sample && toCloud(p.console_url)))),
     !sample && also.length > 0 && [h("h2", { class: "gap" }, "Also done"), h("ul", { class: "plain lines", id: "also", style: "margin-top: 8px" }, also.map((p) => h("li", null,
       h("div", null, h("strong", null, p.label), h("div", { class: "small soft" }, [p.name, STATE_WORDS[p.state]].filter(Boolean).join(" · ")), p.message && h("div", { class: "small" }, plainText(p.message))),
@@ -474,12 +475,12 @@ function drawCloud() {
     rows.length > 0 && [h("h2", { class: "gap" }, "Not finished"), h("ul", { class: "plain lines", style: "margin-top: 8px" }, rows.map((p) => h("li", { class: p.state === "skipped" ? "" : "failed" },
       h("div", null, h("strong", null, p.label), h("div", { class: "small" }, plainText(p.message) || STATE_WORDS[p.state]), partMayExist(p) && h("div", { class: "small" }, "Part of it may exist, so check Google Cloud.")),
       toCloud(p.url))))],
-    command && h("div", { class: "box info" }, h("p", null, "To delete them all at once, run this in your terminal. It asks before it deletes."), h("p", { style: "margin-top: 10px" }, h("code", null, command))),
+    command && (earlier || (!canRemove && list.length > 0)) && h("div", { class: "box info" }, h("p", null, earlier || "To delete them all at once, run this in your terminal. It asks before it deletes."), h("p", { style: "margin-top: 10px" }, h("code", null, command))),
     S.busy ? liveLine() : S.asking === "remove" ? h("div", { class: "sure", role: "group", tabindex: "-1", "aria-label": "Confirm removal" },
-      h("p", null, h("strong", null, removable.length === 1 ? "Remove this piece and everything in it?" : `Remove all ${removable.length} pieces and everything in them?`), " You can't undo this."),
+      h("p", null, h("strong", null, removable.length === 1 ? "Remove this piece and everything in it?" : `Remove ${removable.length < list.length ? "these" : "all"} ${removable.length} pieces and everything in them?`), " You can't undo this."),
       h("div", { class: "row" }, button("red", "Yes, remove them", remove), button("white", "Keep them", () => { S.asking = ""; draw(); focusOn("#remove-all"); })))
       : [
-        list.length > 0 && !sample && h("p", { class: "small soft", style: "margin-top: 14px" }, "This list is kept in this tab only. Close the tab and the list is gone, but the pieces stay."),
+        list.length > 0 && !sample && h("p", { class: "small soft", style: "margin-top: 14px" }, keptText(command)),
         list.length > 0 && redLine(doneNote(canRemove).strong, sample ? doneNote(canRemove).sample : doneNote(canRemove).text),
         h("div", { class: "row" },
           button("main", list.length ? "Add something else" : "Change something", () => goTo(DESCRIBE)),
@@ -492,7 +493,7 @@ function drawCloud() {
 
 async function remove() {
   const before = standing();
-  const ids = before.filter((p) => p.can_remove !== false).map((p) => p.id);
+  const ids = cleanupIds(before, S.snap);
   S.asking = "";
   S.error = null;
   S.notice = "";
@@ -545,8 +546,9 @@ function newSession() {
 }
 async function startOver() {
   try {
-    await api.reset();
+    const now = await api.reset();
     newSession();
+    S.snap = now?.cleanup ? { cleanup: now.cleanup } : null; // The saved list outlives the session.
   } catch (error) {
     fail(error);
   }

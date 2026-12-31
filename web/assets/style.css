@@ -195,7 +195,7 @@ a.btn.main:hover { color: #fff; }
 .piece { display: flex; gap: 16px; align-items: flex-start; }
 .piece > span { flex: 0 0 44px; height: 44px; border-radius: 10px; border: 3px solid #14213d; box-sizing: border-box; }
 .piece strong { font-size: 20px; }
-.piece .paid { color: #8f2410; font-weight: 700; }
+.piece .paid, .costs { color: #8f2410; font-weight: 700; }
 .lines { display: flex; flex-direction: column; gap: 14px; margin-top: 24px; }
 .lines li { padding: 16px 20px; border-radius: 14px; background: #eef1f6; display: flex; gap: 4px 16px; align-items: center; justify-content: space-between; }
 .lines li > div { min-width: 0; overflow-wrap: anywhere; }

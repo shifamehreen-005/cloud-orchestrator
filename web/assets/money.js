@@ -208,6 +208,22 @@ export function afterCleanup(pieces, answer) {
     });
 }
 
+/** What to send with a clean-up. The server also looks whether the ones it can't remove are gone by now. */
+export function cleanupIds(pieces, snap) {
+  const known = new Set((snap?.standing || []).map((p) => String(p.id)));
+  return pieces.filter((p) => p.can_remove !== false || known.has(String(p.id))).map((p) => p.id);
+}
+
+/** Pieces from another session that are on this computer's saved list. This page can't remove those. */
+export function earlierText(snap) {
+  const { command, earlier } = snap?.cleanup || {};
+  return command && earlier > 0 ? `${plural(earlier, "piece")} from earlier ${earlier === 1 ? "is" : "are"} on this computer's saved list. To remove what this tool made, run this in your terminal. It asks before it deletes.` : "";
+}
+
+/** `command` is only there when the list is saved on this computer. */
+export const keptText = (command) => (command ? "This list is saved on this computer too, so you can close the tab and remove the pieces another day."
+  : "This list is kept in this tab only. Close the tab and the list is gone, but the pieces stay.");
+
 /** What to say about the pieces a clean-up did not take away. */
 export function leftoverText(left) {
   if (!left.length) return "";

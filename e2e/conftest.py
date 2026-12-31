@@ -44,6 +44,7 @@ class Site:
         self.block_on = ""  # Only commands with this word wait.
         self.fails: set[str] = set()  # Names of pieces that Google Cloud refuses to make.
         self.shows: dict[str, dict] = {}  # What "describe" says about a piece, by name.
+        self.marks: dict[str, dict] = {}  # The label our create put on a piece, by name.
         self.refuses_delete = ""  # A bucket with this name is not empty.
         monkeypatch.setattr(fake_llm, "complete_json", self._model)
         runner.set_backend(self._google)
@@ -55,20 +56,22 @@ class Site:
         return json.dumps(answer)
 
     def _google(self, args, stdin, timeout, env):
+        if mark := next((arg.partition("cloud-orchestrator-id=")[2] for arg in args if "cloud-orchestrator-id=" in arg), ""):
+            self.marks[args[4].removeprefix("gs://")] = {"cloud-orchestrator-id": mark}
         if self.changes([args]):
             if not self.cloud_ok.is_set() and self.block_on in args:
                 self.waiting.set()
                 assert self.cloud_ok.wait(20)
             if any(name in str(arg) for name in self.fails for arg in args):
-                return runner.RunResult(list(args), 1, "", "ERROR: the name is taken")
+                return runner.RunResult(list(args), 1, "", "ERROR: (gcloud.x) PERMISSION_DENIED: the name is taken")
         name = next((n for n in self.shows if any(str(arg).endswith(n) for arg in args)), "")
         if name and "describe" in args:
-            return runner.RunResult(list(args), 0, json.dumps(self.shows[name]), "")
+            return runner.RunResult(list(args), 0, json.dumps({"labels": self.marks.get(name, {}), **self.shows[name]}), "")
         if name and "delete" in args:
             if name == self.refuses_delete:
-                return runner.RunResult(list(args), 1, "", "HTTPError 409: The bucket you tried to delete is not empty.")
+                return runner.RunResult(list(args), 1, "", "ERROR: (gcloud.x) HTTPError 409: The bucket you tried to delete is not empty.")
             del self.shows[name]
-            self.cloud.on(*args[:3], "describe", returncode=1, stderr="NOT_FOUND: not found: 404")
+            self.cloud.on(*args[:3], "describe", returncode=1, stderr="ERROR: (gcloud.x) NOT_FOUND: gone")
         return self.cloud(args, stdin, timeout, env)
 
     def changes(self, commands=None) -> list:
