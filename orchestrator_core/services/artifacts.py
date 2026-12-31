@@ -13,6 +13,7 @@ from pydantic import BaseModel
 from orchestrator_core import runner, validate
 from orchestrator_core.registry import Cost, Maturity, RunContext, action
 from orchestrator_core.results import ActionResult, Status
+from orchestrator_core.services._existing import compare, parsed
 from orchestrator_core.validate import ValidationError
 
 # Official Cloud Build Dockerfile builds: --tag must be in gcr.io or pkg.dev.
@@ -195,6 +196,10 @@ def _failed(action_name: str, resource: str, message: str) -> ActionResult:
     return ActionResult(action_name, Status.FAILED, resource, message[:500])
 
 
+def _existing_repo(name: str, resource: str, stdout: str) -> ActionResult:
+    return compare(name, resource, [("its kind", parsed(stdout).get("format"), "DOCKER")], "The repository already exists.")
+
+
 @action(
     "artifacts.create_repo",
     params=CreateRepo,
@@ -222,7 +227,7 @@ def create_repo(p: CreateRepo, ctx: RunContext) -> ActionResult:
     resource = _repo_resource(project, location, repository)
     described = runner.run_gcloud(_describe_repo_cmd(repository, location, project))
     if described.ok:
-        return ActionResult(name, Status.EXISTS_OWNED, resource)
+        return _existing_repo(name, resource, described.stdout)
     if not _is_not_found(described):
         return _failed(name, resource, _err_text(described))
 
@@ -234,7 +239,7 @@ def create_repo(p: CreateRepo, ctx: RunContext) -> ActionResult:
     if _is_already_exists(created):
         again = runner.run_gcloud(_describe_repo_cmd(repository, location, project))
         if again.ok:
-            return ActionResult(name, Status.EXISTS_OWNED, resource)
+            return _existing_repo(name, resource, again.stdout)
         return _failed(name, resource, _err_text(again) or _err_text(created))
     return _failed(name, resource, _err_text(created))
 
@@ -287,7 +292,8 @@ def build_image(p: BuildImage, ctx: RunContext) -> ActionResult:
             name,
             Status.EXISTS_OWNED,
             image_uri,
-            "image tag already exists; use a new tag to rebuild",
+            "An image with this tag already exists, so nothing was built. "
+            "I could not check if it was made from your files. Use a new tag to build again.",
         )
     if not _is_not_found(existing):
         return _failed(name, image_uri, _err_text(existing))

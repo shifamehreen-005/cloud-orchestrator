@@ -140,7 +140,7 @@ def test_create_sink_already_exists_different_destination_fails():
         result = logging_plugin.create_sink(_storage_params(), CTX)
 
     assert result.status == Status.FAILED
-    assert "already exists" in result.message
+    assert "already there, but different" in result.message
     assert "other-bucket" in result.message
 
 

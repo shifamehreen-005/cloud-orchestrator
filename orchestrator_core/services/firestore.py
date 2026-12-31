@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field
 from orchestrator_core import runner, validate
 from orchestrator_core.registry import Cost, Maturity, RunContext, action
 from orchestrator_core.results import ActionResult, Status, redact
+from orchestrator_core.services._existing import compare
 from orchestrator_core.validate import ValidationError
 
 # Official client is used only for seed_docs: gcloud has no document-write command.
@@ -23,7 +24,7 @@ _UUID_LIKE = re.compile(
 )
 _ID_SEGMENT = re.compile(r"__.*__")
 _EXPORT_PREFIX = re.compile(r"[A-Za-z0-9._/-]{1,900}")
-_DURATION = re.compile(r"[1-9][0-9]{0,5}[smhd]")
+_DURATION = re.compile(r"[1-9][0-9]{0,8}[smhd]")
 _TTL_FIELD = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,1499}")
 _MAX_DOCS = 100
 _MAX_DOC_BYTES = 1_048_576
@@ -177,6 +178,17 @@ def _ttl_field_names(payload: Any, collection: str) -> set[str]:
     return names
 
 
+def _ttl_wait(payload: Any, field: str) -> str:
+    for row in payload if isinstance(payload, list) else []:
+        if isinstance(row, dict) and str(row.get("name") or "").rsplit("/", 1)[-1] == field:
+            return str((row.get("ttlConfig") or {}).get("expirationOffset") or "no wait")
+    return "no wait"
+
+
+def _seconds(wait: str) -> int:
+    return int(wait[:-1]) * {"s": 1, "m": 60, "h": 3600, "d": 86400}[wait[-1]] if _DURATION.fullmatch(wait) else 0
+
+
 def _other_ttl_fields(payload: Any, collection: str, field: str) -> set[str]:
     return {name for name in _ttl_field_names(payload, collection) if name != field}
 
@@ -230,6 +242,13 @@ def _secret_strings(obj: Any) -> tuple[str, ...]:
     return tuple(found)
 
 
+def _existing_db(action_name: str, database: str, location: str, kind: str, payload: Any) -> ActionResult:
+    kinds = {"FIRESTORE_NATIVE": "firestore-native", "DATASTORE_MODE": "datastore-mode"}
+    now = kinds.get(str((payload or {}).get("type") or "")) if isinstance(payload, dict) else None
+    checks = [("its location", _db_location(payload) or None, location), ("its kind", now, kind)]
+    return compare(action_name, database, checks, "The database already exists in this project.")
+
+
 @action(
     "firestore.create_db",
     params=CreateDb,
@@ -256,15 +275,7 @@ def create_db(p: CreateDb, ctx: RunContext) -> ActionResult:
 
     described = runner.run_gcloud(_describe_args(database, project))
     if described.ok:
-        payload = _parse_json(described.stdout)
-        existing_location = _db_location(payload)
-        if p.location and existing_location and existing_location != p.location:
-            return _fail(
-                action_name,
-                database,
-                f"database {database} already exists in {existing_location}, not {p.location}",
-            )
-        return ActionResult(action_name, Status.EXISTS_OWNED, database, "database already exists in this project")
+        return _existing_db(action_name, database, location, p.type, _parse_json(described.stdout))
 
     describe_err = _err_text(described)
     if not _is_not_found(describe_err):
@@ -288,7 +299,7 @@ def create_db(p: CreateDb, ctx: RunContext) -> ActionResult:
     if _is_already_exists(create_err):
         again = runner.run_gcloud(_describe_args(database, project))
         if again.ok:
-            return ActionResult(action_name, Status.EXISTS_OWNED, database, "database already exists in this project")
+            return _existing_db(action_name, database, location, p.type, _parse_json(again.stdout))
         return _fail(action_name, database, _err_text(again) or create_err)
     return _fail(action_name, database, create_err or "create failed")
 
@@ -377,9 +388,10 @@ def seed_docs(p: SeedDocs, ctx: RunContext) -> ActionResult:
     }
     resource = f"{database}/{collection}"
     if created_ids:
-        return ActionResult(action_name, Status.CREATED, resource, "documents written", details)
+        replaced = f"; replaced what was in: {', '.join(updated_ids)}"[:400] if updated_ids else ""
+        return ActionResult(action_name, Status.CREATED, resource, f"documents written{replaced}", details)
     if updated_ids:
-        return ActionResult(action_name, Status.UPDATED, resource, "documents updated", details)
+        return ActionResult(action_name, Status.UPDATED, resource, f"replaced what was in: {', '.join(updated_ids)}"[:500], details)
     return ActionResult(action_name, Status.EXISTS_OWNED, resource, "documents already present", details)
 
 
@@ -432,11 +444,13 @@ def set_ttl(p: SetTtl, ctx: RunContext) -> ActionResult:
 
     payload = _parse_json(listed.stdout) or []
     if field in _ttl_field_names(payload, collection):
-        return ActionResult(
-            action_name,
-            Status.EXISTS_OWNED,
-            f"{database}/{collection}/{field}",
-            "TTL policy already enabled on this field",
+        # Without a wait in the answer, Google deletes a record as soon as the time in the field has passed.
+        now = _ttl_wait(payload, field)
+        wanted = p.expiration_offset or "no wait"
+        checks = [("the wait before it deletes", wanted if _seconds(now) == _seconds(wanted) else now, wanted)]
+        return compare(
+            action_name, f"{database}/{collection}/{field}", checks, "TTL policy already enabled on this field.",
+            "Turn it off on the database's Time-to-live page first, or ask for no wait.",
         )
     others = _other_ttl_fields(payload, collection, field)
     if others:
@@ -562,7 +576,13 @@ def delete_db(p: DeleteDb, ctx: RunContext) -> ActionResult:
         ]
     )
     if deleted.ok:
-        return ActionResult(action_name, Status.DELETED, database, "database deleted")
+        # gcloud returns before the delete is done, so look again.
+        after = runner.run_gcloud(_describe_args(database, project))
+        if not after.ok and _is_not_found(_err_text(after)):
+            return ActionResult(action_name, Status.DELETED, database, "database deleted")
+        return ActionResult(
+            action_name, Status.UPDATED, database, "Asked Google to delete the database. This is not finished yet."
+        )
     err = _err_text(deleted)
     if _is_not_found(err):
         return ActionResult(action_name, Status.DELETED, database, "database already absent")

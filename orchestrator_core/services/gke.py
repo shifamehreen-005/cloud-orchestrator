@@ -14,11 +14,13 @@ import tempfile
 from contextlib import contextmanager
 from typing import Any, Iterator, Optional
 
+import yaml
 from pydantic import BaseModel, Field
 
 from orchestrator_core import runner, validate
 from orchestrator_core.registry import Cost, Maturity, RunContext, action
 from orchestrator_core.results import ActionResult, Status
+from orchestrator_core.services._existing import compare, different, parsed
 from orchestrator_core.validate import ValidationError
 
 API = ("container.googleapis.com",)
@@ -301,6 +303,40 @@ def _get_credentials(project: str, region: str, cluster: str, env: dict[str, str
     )
 
 
+def _existing_cluster(action_name: str, cluster: str, channel: str, stdout: str) -> ActionResult:
+    info = parsed(stdout)
+    mode = None
+    if "autopilot" in info:
+        mode = "Autopilot" if (info["autopilot"] or {}).get("enabled") else "not Autopilot, so you manage its machines"
+    now = str((info.get("releaseChannel") or {}).get("channel") or "").lower() or None
+    checks = [("its mode", mode, "Autopilot"), ("its update channel", now, channel)]
+    return compare(action_name, cluster, checks, "The cluster already exists in this project.")
+
+
+def _existing_release(
+    action_name: str, release: str, chart: str, version: str, values_yaml: str, stdout: str
+) -> ActionResult:
+    info = parsed(stdout)
+    then = "Use another release name, or remove the old release first."
+    try:
+        wanted = yaml.safe_load(values_yaml) or {}
+    except yaml.YAMLError:
+        return _fail(action_name, release, "The settings (values_yaml) are not valid YAML. Nothing was changed.")
+    # Settings can hold passwords, so say only that they differ.
+    if "config" in info and (info["config"] or {}) != wanted:
+        return different(action_name, release, "its settings are not the ones in the plan", then)
+    now = (info.get("chart") or {}).get("metadata") or {}
+    checks = [
+        ("its state", (info.get("info") or {}).get("status"), "deployed"),
+        ("its chart", now.get("name"), chart.rsplit("/", 1)[-1].split(":")[0]),
+    ]
+    if version:
+        checks.append(("its version", now.get("version"), version))
+    if "config" not in info:
+        checks.append(("its settings", None, ""))
+    return compare(action_name, release, checks, "The Helm release already exists on this cluster.", then)
+
+
 @action(
     "gke.create_autopilot_cluster",
     params=CreateAutopilotCluster,
@@ -330,12 +366,7 @@ def create_autopilot_cluster(p: CreateAutopilotCluster, ctx: RunContext) -> Acti
 
     described = _describe_cluster(project, region, cluster)
     if described.ok:
-        return ActionResult(
-            action_name,
-            Status.EXISTS_OWNED,
-            cluster,
-            "Autopilot cluster already exists in this project",
-        )
+        return _existing_cluster(action_name, cluster, channel, described.stdout)
     if not _not_found(_err(described) + described.stdout):
         return _fail(action_name, cluster, _err(described))
 
@@ -360,7 +391,7 @@ def create_autopilot_cluster(p: CreateAutopilotCluster, ctx: RunContext) -> Acti
     if _already_exists(_err(created)):
         owned = _describe_cluster(project, region, cluster)
         if owned.ok:
-            return ActionResult(action_name, Status.EXISTS_OWNED, cluster)
+            return _existing_cluster(action_name, cluster, channel, owned.stdout)
         return _fail(
             action_name,
             cluster,
@@ -425,12 +456,7 @@ def helm_install(p: HelmInstall, ctx: RunContext) -> ActionResult:
                 timeout=KUBECTL_TIMEOUT_S,
             )
             if status.ok:
-                return ActionResult(
-                    action_name,
-                    Status.EXISTS_OWNED,
-                    release,
-                    "Helm release already exists on this cluster",
-                )
+                return _existing_release(action_name, release, chart, version, values_yaml, status.stdout)
             if not _release_missing(_err(status) + status.stdout):
                 return _fail(action_name, release, _err(status))
 

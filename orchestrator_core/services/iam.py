@@ -14,6 +14,7 @@ from pydantic import BaseModel
 from orchestrator_core import runner, validate
 from orchestrator_core.registry import Cost, Maturity, RunContext, action
 from orchestrator_core.results import ActionResult, Status
+from orchestrator_core.services._existing import different
 from orchestrator_core.validate import ValidationError
 
 _ALLOWED_RESOURCE_TYPES = ("bucket", "topic", "secret")
@@ -143,6 +144,15 @@ def _list_service_accounts(project: str) -> tuple[list[dict] | None, str]:
     return parsed, ""
 
 
+def _existing_sa(name: str, accounts: list[dict], email: str) -> ActionResult:
+    if any(a.get("email") == email and a.get("disabled") for a in accounts if isinstance(a, dict)):
+        return different(name, email, "this account is turned off", "Turn it on in IAM, Service accounts, or use another name.")
+    return ActionResult(
+        name, Status.EXISTS_OWNED, email,
+        "service account already exists in this project. It keeps any access it already had.",
+    )
+
+
 def _sa_in_project(accounts: list[dict], email: str) -> bool:
     for item in accounts:
         if isinstance(item, dict) and item.get("email") == email:
@@ -154,8 +164,8 @@ def _policy_has_binding(policy: Any, role: str, member: str) -> bool:
     if not isinstance(policy, dict):
         return False
     for binding in policy.get("bindings") or []:
-        if not isinstance(binding, dict):
-            continue
+        if not isinstance(binding, dict) or binding.get("condition"):
+            continue  # A grant with a condition gives less than the plan says.
         if binding.get("role") == role and member in (binding.get("members") or []):
             return True
     return False
@@ -205,7 +215,7 @@ def create_sa(p: CreateSa, ctx: RunContext) -> ActionResult:
     if accounts is None:
         return _fail(name, email, err)
     if _sa_in_project(accounts, email):
-        return ActionResult(name, Status.EXISTS_OWNED, email, "service account already exists in this project")
+        return _existing_sa(name, accounts, email)
 
     cmd = ["iam", "service-accounts", "create", account_id]
     if display_name:
@@ -222,9 +232,7 @@ def create_sa(p: CreateSa, ctx: RunContext) -> ActionResult:
         if accounts is None:
             return _fail(name, email, err)
         if _sa_in_project(accounts, email):
-            return ActionResult(
-                name, Status.EXISTS_OWNED, email, "service account already exists in this project"
-            )
+            return _existing_sa(name, accounts, email)
         return _fail(name, email, created.stderr)
     return _fail(name, email, _stderr(created))
 

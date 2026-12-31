@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field
 from orchestrator_core import runner, validate
 from orchestrator_core.registry import Cost, Maturity, RunContext, action
 from orchestrator_core.results import ActionResult, Status
+from orchestrator_core.services._existing import different
 
 # Official public hello container used by the Cloud Run quickstart and console.
 # https://cloud.google.com/run/docs/deploying
@@ -192,6 +193,38 @@ def _service_url(data: dict[str, Any]) -> str:
     return str(uri) if uri else ""
 
 
+# Set by `gcloud run deploy --no-invoker-iam-check`: anyone can open the service, whatever the policy says.
+# https://cloud.google.com/run/docs/securing/managing-access
+_NO_ACCESS_CHECK = "run.googleapis.com/invoker-iam-disabled"
+
+
+def _who_can_open(service: str, region: str, project: str, data: dict[str, Any]) -> str | None:
+    """Words for the public who can open it, "" when nobody public can, None when it can't be checked."""
+    notes = (data.get("metadata") or {}).get("annotations") or {}
+    if str(notes.get(_NO_ACCESS_CHECK) or "").lower() == "true":
+        return "anyone on the internet"
+    policy = runner.run_gcloud(
+        [
+            "run",
+            "services",
+            "get-iam-policy",
+            service,
+            f"--region={region}",
+            f"--project={project}",
+            "--quiet",
+            "--format=json",
+        ]
+    )
+    try:
+        found = json.loads(policy.stdout) if policy.ok else None
+        members = {m for binding in found.get("bindings") or [] for m in binding.get("members") or []}
+    except (AttributeError, TypeError, json.JSONDecodeError):
+        return None
+    if "allUsers" in members:
+        return "anyone on the internet"
+    return "anyone with a Google account" if "allAuthenticatedUsers" in members else ""
+
+
 def _deploy_args(
     service: str,
     image: str,
@@ -228,7 +261,11 @@ def _deploy_args(
     maturity=Maturity.OFFLINE_TESTED,
     apis=_RUN_API,
     creates=True,
-    docs=(_DOCS_DEPLOY, "https://cloud.google.com/run/docs/deploying"),
+    docs=(
+        _DOCS_DEPLOY,
+        "https://cloud.google.com/run/docs/deploying",
+        "https://cloud.google.com/sdk/gcloud/reference/run/services/get-iam-policy",
+    ),
 )
 def deploy_service(p: DeployService, ctx: RunContext) -> ActionResult:
     name = "cloud_run.deploy_service"
@@ -254,17 +291,37 @@ def deploy_service(p: DeployService, ctx: RunContext) -> ActionResult:
     if not described.ok and not _not_found(described.stderr, described.stdout):
         return _fail(name, service, described.stderr or described.stdout)
 
+    kept = ""
     if existed:
         current = _parse_service(described.stdout)
+        if not p.public:
+            who = _who_can_open(service, region, ctx.project, current)
+            if who is None:
+                return _fail(
+                    name,
+                    service,
+                    "This service is already there, and I could not check who can open it. The plan says only people "
+                    "you allow. Nothing was changed. Check its Security page in Cloud Run, or use another name.",
+                )
+            if who:
+                return different(
+                    name,
+                    service,
+                    f"{who} can open it, the plan says only people you allow",
+                    "Close it on its Security page in Cloud Run and ask again, use another name, or ask for a public one.",
+                    {"url": _service_url(current), "public": True},
+                )
         same_image = _current_image(current) == image
         current_env = _current_env(current)
+        if others := sorted(set(current_env) - set(env)):
+            kept = f" It keeps settings it already had: {', '.join(others)}."
         env_already = all(current_env.get(k) == v for k, v in env.items()) if env else True
         if same_image and env_already and not p.public:
             return ActionResult(
                 name,
                 Status.EXISTS_OWNED,
                 service,
-                "Cloud Run service already exists in this project.",
+                "Cloud Run service already exists in this project." + kept[:400],
                 {"url": _service_url(current), "image": _current_image(current) or image},
             )
 
@@ -277,7 +334,7 @@ def deploy_service(p: DeployService, ctx: RunContext) -> ActionResult:
     data = _parse_service(deployed.stdout)
     details = {"url": _service_url(data), "image": image, "public": p.public}
     if existed:
-        return ActionResult(name, Status.UPDATED, service, "Cloud Run service updated.", details)
+        return ActionResult(name, Status.UPDATED, service, "Cloud Run service updated." + kept[:400], details)
     return ActionResult(name, Status.CREATED, service, "Cloud Run service created.", details)
 
 

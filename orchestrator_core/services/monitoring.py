@@ -18,6 +18,7 @@ from pydantic import BaseModel, Field
 from orchestrator_core import runner, validate
 from orchestrator_core.registry import Cost, Maturity, RunContext, action
 from orchestrator_core.results import ActionResult, Status
+from orchestrator_core.services._existing import compare, different
 from orchestrator_core.validate import ValidationError
 
 # Verified against https://cloud.google.com/monitoring/api/metrics_gcp_p_z
@@ -364,6 +365,58 @@ def _failed(action_name: str, resource: str, message: str) -> ActionResult:
     return ActionResult(action_name, Status.FAILED, resource, message.strip()[:500])
 
 
+_TAKEN = "It already exists. I could not check if it matches the plan."
+_LAYOUTS = ("gridLayout", "mosaicLayout", "rowLayout", "columnLayout")
+
+
+def _best(results: list[ActionResult]) -> ActionResult:
+    """Two can share a display name. One that matches the plan is enough."""
+    return next((r for r in results if r.ok), results[0])
+
+
+def _queries(node: Any) -> set[str]:
+    """Every metric query in a dashboard, whatever its layout."""
+    if isinstance(node, list):
+        return set().union(*map(_queries, node))
+    if not isinstance(node, dict):
+        return set()
+    found = {" ".join(node[key].split()) for key in ("filter", "prometheusQuery") if isinstance(node.get(key), str)}
+    return found.union(*map(_queries, node.values()))
+
+
+def _existing_dashboard(p: CreateDashboard, ctx: RunContext, item: dict[str, Any]) -> ActionResult:
+    action_name, name = "monitoring.create_dashboard", str(item.get("name") or p.display_name)
+    details = {"display_name": p.display_name}
+    if not any(key in item for key in _LAYOUTS):
+        return ActionResult(action_name, Status.EXISTS_OWNED, name, _TAKEN, details)
+    there = _queries(item)
+    widgets = build_dashboard(p, ctx)["gridLayout"]["widgets"]
+    missing = [w["title"] for w in widgets if not _queries(w) <= there]
+    if missing:
+        return different(action_name, name, f"it does not show: {', '.join(missing)}", details=details)
+    return ActionResult(action_name, Status.EXISTS_OWNED, name, "A dashboard with these charts already exists.", details)
+
+
+def _existing_alert(display_name: str, policy: dict[str, Any], item: dict[str, Any]) -> ActionResult:
+    action_name, name = "monitoring.create_alert", str(item.get("name") or display_name)
+    details = {"display_name": display_name}
+    if item.get("enabled") is False:
+        return different(action_name, name, "this alert is turned off", "Turn it on in Monitoring, or use another name.", details)
+    if not item.get("conditions"):
+        return ActionResult(action_name, Status.EXISTS_OWNED, name, _TAKEN, details)
+    wanted = policy["conditions"][0]["conditionThreshold"]
+    now = item["conditions"][0].get("conditionThreshold") or {}
+    checks = [
+        # Google leaves a zero out.
+        ("its number", float(now.get("thresholdValue") or 0), float(wanted["thresholdValue"])),
+        ("its comparison", now.get("comparison"), wanted["comparison"]),
+        ("its wait", now.get("duration") or "0s", wanted["duration"]),
+        ("what it watches", " ".join(str(now.get("filter") or "nothing").split()), wanted["filter"]),
+        ("its count of conditions", len(item["conditions"]), 1),
+    ]
+    return compare(action_name, name, checks, "This alert already exists.", details=details)
+
+
 @action(
     "monitoring.create_dashboard",
     params=CreateDashboard,
@@ -422,14 +475,7 @@ def create_dashboard(p: CreateDashboard, ctx: RunContext) -> ActionResult:
             f"could not parse dashboard list: {exc}",
         )
     if existing:
-        name = str(existing[0].get("name") or p.display_name)
-        return ActionResult(
-            "monitoring.create_dashboard",
-            Status.EXISTS_OWNED,
-            name,
-            "dashboard with this display name already exists",
-            {"display_name": p.display_name},
-        )
+        return _best([_existing_dashboard(p, ctx, item) for item in existing])
 
     path = _write_temp_json(build_dashboard(p, ctx))
     try:
@@ -459,7 +505,7 @@ def create_dashboard(p: CreateDashboard, ctx: RunContext) -> ActionResult:
         )
     if "ALREADY_EXISTS" in created.stderr:
         return ActionResult(
-            "monitoring.create_dashboard", Status.EXISTS_OWNED, p.display_name
+            "monitoring.create_dashboard", Status.EXISTS_OWNED, p.display_name, _TAKEN
         )
     return _failed("monitoring.create_dashboard", p.display_name, created.stderr)
 
@@ -526,14 +572,7 @@ def create_alert(p: CreateAlert, ctx: RunContext) -> ActionResult:
             f"could not parse policy list: {exc}",
         )
     if existing:
-        name = str(existing[0].get("name") or p.display_name)
-        return ActionResult(
-            "monitoring.create_alert",
-            Status.EXISTS_OWNED,
-            name,
-            "alert policy with this display name already exists",
-            {"display_name": p.display_name},
-        )
+        return _best([_existing_alert(p.display_name, policy, item) for item in existing])
 
     path = _write_temp_json(policy)
     try:
@@ -563,7 +602,7 @@ def create_alert(p: CreateAlert, ctx: RunContext) -> ActionResult:
         )
     if "ALREADY_EXISTS" in created.stderr:
         return ActionResult(
-            "monitoring.create_alert", Status.EXISTS_OWNED, p.display_name
+            "monitoring.create_alert", Status.EXISTS_OWNED, p.display_name, _TAKEN
         )
     return _failed("monitoring.create_alert", p.display_name, created.stderr)
 

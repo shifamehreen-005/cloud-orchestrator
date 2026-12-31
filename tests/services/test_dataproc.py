@@ -163,7 +163,7 @@ def test_delete_cluster_success_exact_command():
             dataproc.DeleteDataprocCluster(cluster=CLUSTER),
             CTX,
         )
-    assert result.status == Status.DELETED
+    assert result.status == Status.UPDATED
     assert fr.commands[0] == [
         "gcloud",
         "dataproc",

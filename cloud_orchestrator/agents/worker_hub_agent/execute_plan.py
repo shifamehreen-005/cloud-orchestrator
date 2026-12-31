@@ -209,6 +209,129 @@ def topo_sort(steps: list[PlanStep]) -> list[PlanStep]:
     return ordered
 
 
+# What a step makes: action -> (kind, the params that name it).
+_MAKES: dict[str, tuple[str, tuple[str, ...]]] = {
+    "artifacts.create_repo": ("repository", ("repository",)),
+    "artifacts.build_image": ("image", ("repository", "image")),
+    "bigquery.create_dataset": ("dataset", ("dataset",)),
+    "bigquery.create_table": ("table", ("dataset", "table")),
+    "cloud_run.deploy_service": ("service", ("service",)),
+    "cloud_sql.create_instance": ("sql server", ("instance",)),
+    "cloud_sql.create_database": ("sql database", ("instance", "database")),
+    "compute.create_vm": ("vm", ("instance",)),
+    "firestore.create_db": ("firestore", ("database",)),
+    "gke.create_autopilot_cluster": ("gke cluster", ("cluster",)),
+    "iam.create_sa": ("account", ("account_id",)),
+    "pubsub.create_subscription": ("subscription", ("subscription",)),
+    "pubsub.create_topic": ("topic", ("topic",)),
+    "secret_manager.create_secret": ("secret", ("secret_id",)),
+    "storage.create_bucket": ("bucket", ("bucket",)),
+    "storage.upload_blob": ("file", ("bucket", "destination")),
+    "vertex.deploy_endpoint": ("endpoint", ("endpoint",)),
+    "vpc.create_network": ("network", ("network",)),
+}
+# A param that names a piece, for any service, and for one service only.
+_NAMES = {
+    "bucket": "bucket", "deps_bucket": "bucket", "topic": "topic", "subscription": "subscription", "dataset": "dataset",
+    "secret_id": "secret", "account_id": "account", "repository": "repository", "firestore_database": "firestore",
+    "cloud_run_service": "service",
+}
+_NAMES_IN = {
+    ("cloud_run", "service"): "service", ("cloud_sql", "instance"): "sql server", ("compute", "instance"): "vm",
+    ("firestore", "database"): "firestore", ("gke", "cluster"): "gke cluster", ("vertex", "endpoint"): "endpoint",
+    ("vpc", "network"): "network",
+}
+_SINK_KINDS = {"storage": "bucket", "bigquery": "dataset", "pubsub": "topic"}
+# Pieces named inside a longer text: a file address, an image address, a topic path, an account address.
+_INSIDE = (
+    ("bucket", re.compile(r"\bgs://([a-z0-9][a-z0-9._-]+)")),
+    ("file", re.compile(r"\bgs://([a-z0-9][a-z0-9._-]+/[^\s,]+)")),
+    ("repository", re.compile(r"-docker\.pkg\.dev/[^/\s]+/([^/\s]+)/")),
+    ("image", re.compile(r"-docker\.pkg\.dev/[^/\s]+/([^/\s]+/[^\s:@]+)")),
+    ("topic", re.compile(r"/topics/([\w.~+%-]+)")),
+    ("subscription", re.compile(r"/subscriptions/([\w.~+%-]+)")),
+    ("account", re.compile(r"\b([a-z][a-z0-9-]+)@[a-z0-9.:-]+\.iam\.gserviceaccount\.com")),
+    ("dataset", re.compile(r"^[a-z][a-z0-9-]+[:.](\w+)\.\w+$")),
+    ("table", re.compile(r"^[a-z][a-z0-9-]+[:.](\w+\.\w+)$")),
+)
+
+
+def _made_by(step: PlanStep) -> Optional[tuple[str, str]]:
+    kind, keys = _MAKES.get(step.action, ("", ()))
+    params = dict(step.params)
+    if kind == "file" and not params.get("destination"):
+        params["destination"] = os.path.basename(str(params.get("source") or ""))
+    parts = [str(params.get(key) or "") for key in keys]
+    return (kind, _piece(kind, parts)) if kind and all(parts) else None
+
+
+def _piece(kind: str, parts: list[str]) -> str:
+    return ("." if kind == "table" else "/").join(parts)
+
+
+def _texts(value: Any) -> list[str]:
+    if isinstance(value, Mapping):
+        return [text for item in value.values() for text in _texts(item)]
+    if isinstance(value, (list, tuple)):
+        return [text for item in value for text in _texts(item)]
+    return [value] if isinstance(value, str) else []
+
+
+def _named_by(step: PlanStep) -> set[tuple[str, str]]:
+    """Every piece this step's params name, as (kind, name). ("", name) is an app setting, of any kind."""
+    service, params = step.action.split(".")[0], step.params
+    found: set[tuple[str, str]] = set()
+    for key, value in params.items():
+        kind = _NAMES_IN.get((service, key)) or _NAMES.get(key)
+        if kind and isinstance(value, str):
+            found.add((kind, value))
+        for text in _texts(value):
+            found.update((inside, name) for inside, pattern in _INSIDE for name in pattern.findall(text))
+    if step.action == "iam.grant_resource_role":
+        found.add((str(params.get("resource_type")), str(params.get("resource"))))
+    if step.action == "logging.create_sink" and params.get("dest_type") in _SINK_KINDS:
+        found.add((_SINK_KINDS[params["dest_type"]], str(params.get("dest_id"))))
+    if service == "cloud_sql" and params.get("database"):
+        found.add(("sql database", _piece("sql database", [str(params.get("instance")), str(params["database"])])))
+    if service == "bigquery" and params.get("table"):
+        found.add(("table", _piece("table", [str(params.get("dataset")), str(params["table"])])))
+    found.update(("", text) for text in _texts(params.get("env")))
+    return found
+
+
+def with_real_dependencies(steps: list[PlanStep]) -> list[PlanStep]:
+    """Copies whose depends_on also has the steps that make what they use. The model often leaves them out.
+
+    A step that deletes something is never moved behind a later step that makes it again.
+    """
+    waits = {step.id: list(step.depends_on) for step in steps}
+
+    def reaches(start: str, goal: str) -> bool:
+        seen, todo = set(), [start]
+        while todo:
+            here = todo.pop()
+            if here == goal:
+                return True
+            if here not in seen:
+                seen.add(here)
+                todo.extend(waits.get(here, ()))
+        return False
+
+    makers = [(index, step, _made_by(step)) for index, step in enumerate(steps)]
+    for index, step in enumerate(steps):
+        named, action = _named_by(step), get(step.action)
+        for made_at, maker, piece in makers:
+            if piece is None or maker.id == step.id or piece == _made_by(step) or maker.id in waits[step.id]:
+                continue
+            if piece not in named and ("", piece[1]) not in named:
+                continue
+            if made_at > index and action is not None and action.destructive:
+                continue
+            if not reaches(maker.id, step.id):
+                waits[step.id].append(maker.id)
+    return [step.model_copy(update={"depends_on": waits[step.id]}) for step in steps]
+
+
 def _merge_context(
     plan: Plan,
     ctx: Optional[RunContext],
@@ -389,7 +512,8 @@ def execute_plan(
         logger.warning("plugin discover failed: %s", redact(str(exc), secrets))
 
     try:
-        ordered = topo_sort(parsed.steps)
+        topo_sort(parsed.steps)  # Reports a bad graph in the plan itself.
+        ordered = topo_sort(with_real_dependencies(parsed.steps))
     except ValueError as exc:
         results = [
             ActionResult(step.action, Status.FAILED, message=str(exc))

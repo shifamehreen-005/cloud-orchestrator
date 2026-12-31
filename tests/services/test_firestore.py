@@ -4,6 +4,7 @@ import json
 
 import pytest
 
+from orchestrator_core import runner
 from orchestrator_core.runner import RunResult
 from orchestrator_core.registry import Cost, Maturity, RunContext, discover, get
 from orchestrator_core.results import Status
@@ -154,7 +155,6 @@ def test_create_db_already_exists_after_race():
                 return RunResult(list(args), 0, _describe_ok(), "")
             return RunResult(list(args), 1, "", "ALREADY_EXISTS: database already exists")
 
-        from orchestrator_core import runner
 
         runner.set_backend(describe_then_race)
         result = fs.create_db(fs.CreateDb(database="app-db"), CTX)
@@ -191,11 +191,12 @@ def test_create_db_uuid_like_rejected():
     assert fr.commands == []
 
 
-def test_create_db_omitted_location_keeps_existing_owned():
+def test_create_db_omitted_location_means_the_location_of_the_plan():
     with fake_runner(strict=True) as fr:
         fr.on("gcloud", "firestore", "databases", "describe", stdout=_describe_ok("nam5"))
         result = fs.create_db(fs.CreateDb(database="app-db"), CTX)
-    assert result.status == Status.EXISTS_OWNED
+    assert result.status == Status.FAILED
+    assert "nam5" in result.message
     assert len(fr.commands) == 1
 
 
@@ -477,6 +478,13 @@ def test_delete_db_success_exact_commands():
     with fake_runner(strict=True) as fr:
         fr.on("gcloud", "firestore", "databases", "describe", stdout=_describe_ok())
         fr.on("gcloud", "firestore", "databases", "delete", returncode=0)
+
+        def gone_after_delete(args, stdin, timeout, env):
+            if args[3] == "delete":
+                fr.on("gcloud", "firestore", "databases", "describe", returncode=1, stderr=_not_found())
+            return fr(args, stdin, timeout, env)
+
+        runner.set_backend(gone_after_delete)
         result = fs.delete_db(fs.DeleteDb(database="app-db"), CTX)
     assert result.status == Status.DELETED
     assert fr.commands[1] == [

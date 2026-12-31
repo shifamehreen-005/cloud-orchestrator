@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field
 from orchestrator_core import runner, validate
 from orchestrator_core.registry import Cost, Maturity, RunContext, action
 from orchestrator_core.results import ActionResult, Status
+from orchestrator_core.services._existing import Check, compare, last
 from orchestrator_core.validate import ValidationError
 
 API = ("compute.googleapis.com",)
@@ -28,6 +29,7 @@ DOCS_STOP = "https://cloud.google.com/sdk/gcloud/reference/compute/instances/sto
 DOCS_DESCRIBE = "https://cloud.google.com/sdk/gcloud/reference/compute/instances/describe"
 DOCS_DELETE = "https://cloud.google.com/sdk/gcloud/reference/compute/instances/delete"
 DOCS_SNAPSHOT = "https://cloud.google.com/sdk/gcloud/reference/compute/disks/snapshot"
+DOCS_CONNECT = "https://cloud.google.com/compute/docs/connect/ssh-using-iap"
 DOCS_SNAP_DESCRIBE = "https://cloud.google.com/sdk/gcloud/reference/compute/snapshots/describe"
 
 
@@ -35,6 +37,7 @@ class CreateVm(BaseModel):
     instance: str
     zone: str
     machine_type: str = DEFAULT_MACHINE_TYPE
+    public: bool = Field(False, description="Give it a public internet address. Only when the user asks.")
 
 
 class InstanceRef(BaseModel):
@@ -148,15 +151,58 @@ def _boot_disk_name(info: dict[str, Any]) -> str:
     return name
 
 
+def _has_public_address(info: dict[str, Any]) -> Optional[bool]:
+    """A VM that is off keeps its access config, so look at that and not at the address."""
+    nics = info.get("networkInterfaces")
+    if not isinstance(nics, list):
+        return None
+    return any(nic.get("accessConfigs") or nic.get("ipv6AccessConfigs") for nic in nics if isinstance(nic, dict))
+
+
+def _how_to_connect(instance: str, zone: str, project: str, public: bool) -> str:
+    ssh = f"gcloud compute ssh {instance} --zone={zone} --project={project}"
+    if public:
+        return f"It has a public address. Connect with: {ssh}"
+    return (
+        f"It has no public address. Connect with: {ssh} --tunnel-through-iap. "
+        "That needs port 22 open to 35.235.240.0/20, which the default network already allows. "
+        "It can't reach the internet by itself."
+    )
+
+
+def _existing_vm(action_name: str, p: CreateVm, project: str, info: dict[str, Any]) -> ActionResult:
+    checks: list[Check] = [
+        ("its size", last(info.get("machineType")), p.machine_type),
+        ("its public address", _has_public_address(info), p.public),
+    ]
+    off = " It is turned off." if info.get("status") in {"TERMINATED", "STOPPED", "SUSPENDED"} else ""
+    how = _how_to_connect(p.instance, p.zone, project, p.public)
+    return compare(action_name, p.instance, checks, f"VM '{p.instance}' already exists in zone '{p.zone}'.{off} {how}")
+
+
+def _existing_snapshot(action_name: str, p: SnapshotDisk, project: str, stdout: str) -> ActionResult:
+    info = _parse_object(stdout) or {}
+    now, wanted = str(info.get("sourceDisk") or ""), ""
+    if now:
+        vm = _describe_instance(project, p.zone, p.instance)
+        wanted = _boot_disk_name(_parse_object(vm.stdout) or {}) if vm.ok else ""
+    disk = "/".join(now.split("/")[-3::2])  # .../zones/ZONE/disks/DISK
+    taken = str(info.get("creationTimestamp") or "")
+    message = f"Snapshot '{p.snapshot}' already exists{f', taken {taken}' if taken else ''}. No new copy was made."
+    return compare(
+        action_name, p.snapshot, [("its disk", disk if wanted else None, f"{p.zone}/{wanted}")], message
+    )
+
+
 @action(
     "compute.create_vm",
     params=CreateVm,
-    summary="Create a Compute Engine VM (e2-micro only, Debian 12, no firewall tags)",
+    summary="Create a Compute Engine VM (e2-micro only, Debian 12, no public address unless public=true)",
     cost=Cost.PAID,
     maturity=Maturity.OFFLINE_TESTED,
     apis=API,
     creates=True,
-    docs=(DOCS_CREATE, DOCS_DESCRIBE),
+    docs=(DOCS_CREATE, DOCS_DESCRIBE, DOCS_CONNECT),
 )
 def create_vm(p: CreateVm, ctx: RunContext) -> ActionResult:
     action_name = "compute.create_vm"
@@ -178,12 +224,7 @@ def create_vm(p: CreateVm, ctx: RunContext) -> ActionResult:
         info = _parse_object(described.stdout)
         if info is None:
             return _fail(action_name, instance, "describe returned invalid JSON")
-        return ActionResult(
-            action_name,
-            Status.EXISTS_OWNED,
-            instance,
-            f"VM '{instance}' already exists in zone '{zone}'",
-        )
+        return _existing_vm(action_name, p, project, info)
     if not _not_found(_err(described)):
         return _fail(action_name, instance, _err(described))
 
@@ -198,6 +239,7 @@ def create_vm(p: CreateVm, ctx: RunContext) -> ActionResult:
             f"--machine-type={machine_type}",
             f"--image-family={IMAGE_FAMILY}",
             f"--image-project={IMAGE_PROJECT}",
+            *([] if p.public else ["--no-address"]),
             "--quiet",
         ]
     )
@@ -206,19 +248,15 @@ def create_vm(p: CreateVm, ctx: RunContext) -> ActionResult:
             action_name,
             Status.CREATED,
             instance,
-            f"VM '{instance}' created in zone '{zone}' as {machine_type}",
+            f"VM '{instance}' created in zone '{zone}' as {machine_type}. {_how_to_connect(instance, zone, project, p.public)}",
             {"machine_type": machine_type, "image_family": IMAGE_FAMILY, "firewall_tags": []},
         )
     err = _err(created)
     if _already_exists(err):
         again = _describe_instance(project, zone, instance)
-        if again.ok and _parse_object(again.stdout) is not None:
-            return ActionResult(
-                action_name,
-                Status.EXISTS_OWNED,
-                instance,
-                f"VM '{instance}' already exists in zone '{zone}'",
-            )
+        info = _parse_object(again.stdout) if again.ok else None
+        if info is not None:
+            return _existing_vm(action_name, p, project, info)
         return _fail(action_name, instance, err or _err(again))
     return _fail(action_name, instance, err)
 
@@ -369,12 +407,7 @@ def snapshot_disk(p: SnapshotDisk, ctx: RunContext) -> ActionResult:
     if existing.ok:
         if _parse_object(existing.stdout) is None:
             return _fail(action_name, snapshot, "snapshot describe returned invalid JSON")
-        return ActionResult(
-            action_name,
-            Status.EXISTS_OWNED,
-            snapshot,
-            f"Snapshot '{snapshot}' already exists",
-        )
+        return _existing_snapshot(action_name, p, project, existing.stdout)
     if not _not_found(_err(existing)):
         return _fail(action_name, snapshot, _err(existing))
 
@@ -414,12 +447,7 @@ def snapshot_disk(p: SnapshotDisk, ctx: RunContext) -> ActionResult:
     if _already_exists(err):
         again = _describe_snapshot(project, snapshot)
         if again.ok:
-            return ActionResult(
-                action_name,
-                Status.EXISTS_OWNED,
-                snapshot,
-                f"Snapshot '{snapshot}' already exists",
-            )
+            return _existing_snapshot(action_name, p, project, again.stdout)
         return _fail(action_name, snapshot, err or _err(again))
     return _fail(action_name, snapshot, err)
 

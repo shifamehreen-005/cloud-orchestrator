@@ -56,7 +56,7 @@ def _vm_json(*, status: str = "RUNNING", nat_ip: str = "203.0.113.10", disk: str
                 ),
             }
         ],
-        "networkInterfaces": [{"accessConfigs": [{"natIP": nat_ip, "type": "ONE_TO_ONE_NAT"}]}],
+        "networkInterfaces": [{"accessConfigs": [{"natIP": nat_ip, "type": "ONE_TO_ONE_NAT"}]} if nat_ip else {}],
     }
     return json.dumps(payload)
 
@@ -124,17 +124,17 @@ def test_create_vm_success_command_and_defaults():
             "--machine-type=e2-micro",
             "--image-family=debian-12",
             "--image-project=debian-cloud",
+            "--no-address",
             "--quiet",
         ],
     ]
     create_cmd = fr.commands[1]
     assert not any(part.startswith("--tags") for part in create_cmd)
-    assert "--no-address" not in create_cmd
 
 
 def test_create_vm_already_exists():
     with fake_runner() as fr:
-        fr.on(*DESCRIBE_VM, stdout=_vm_json())
+        fr.on(*DESCRIBE_VM, stdout=_vm_json(nat_ip=""))
         result = compute.create_vm(compute.CreateVm(instance=INSTANCE, zone=ZONE), CTX)
     assert result.status == Status.EXISTS_OWNED
     assert fr.commands == [
@@ -163,7 +163,7 @@ def test_create_vm_already_exists_race_after_create():
                 calls["n"] += 1
                 if calls["n"] == 1:
                     return RunResult(list(args), 1, "", NOT_FOUND)
-                return RunResult(list(args), 0, _vm_json(), "")
+                return RunResult(list(args), 0, _vm_json(nat_ip=""), "")
             if list(args[: len(CREATE_VM)]) == list(CREATE_VM):
                 return RunResult(list(args), 1, "", ALREADY_EXISTS)
             return RunResult(list(args), 0, "", "")
@@ -521,3 +521,36 @@ def test_invalid_project_rejected_before_gcloud():
         result = compute.delete_vm(_ref(), RunContext(project="NOPE"))
     assert result.status == Status.FAILED
     assert fr.commands == []
+
+
+# --- public address ---
+
+
+def _create(there: str = "", **params):
+    with fake_runner() as fr:
+        fr.on(*DESCRIBE_VM, **({"stdout": there} if there else {"returncode": 1, "stderr": NOT_FOUND}))
+        result = compute.create_vm(compute.CreateVm(instance=INSTANCE, zone=ZONE, **params), CTX)
+    return result, fr.commands
+
+
+def test_a_new_vm_has_no_public_address_and_says_how_to_connect():
+    result, commands = _create()
+    assert "--no-address" in commands[1]
+    assert "no public address" in result.message
+    assert f"gcloud compute ssh {INSTANCE} --zone={ZONE} --project={PROJECT} --tunnel-through-iap" in result.message
+
+
+def test_a_vm_gets_a_public_address_only_when_the_plan_asks():
+    result, commands = _create(public=True)
+    assert "--no-address" not in commands[1]
+    assert "public address" in result.message and "--tunnel-through-iap" not in result.message
+
+
+def test_an_existing_vm_without_the_public_address_in_the_plan_is_different():
+    result, commands = _create(_vm_json(nat_ip=""), public=True)
+    assert result.status == Status.FAILED and len(commands) == 1
+
+
+def test_an_existing_vm_that_is_off_says_so():
+    result, _commands = _create(_vm_json(nat_ip="", status="TERMINATED"))
+    assert result.status == Status.EXISTS_OWNED and "turned off" in result.message

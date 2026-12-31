@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field, SecretStr
 from orchestrator_core import runner, validate
 from orchestrator_core.registry import Cost, Maturity, RunContext, action
 from orchestrator_core.results import ActionResult, Status, redact
+from orchestrator_core.services._existing import Check, compare, different, parsed
 from orchestrator_core.validate import ValidationError
 
 API = "sqladmin.googleapis.com"
@@ -248,14 +249,56 @@ def _admin_error(exc: Exception) -> str:
     return str(exc)
 
 
-def _user_exists(users: list[dict], username: str, host: str) -> bool:
-    for user in users:
-        if user.get("name") != username:
-            continue
-        user_host = user.get("host") or "%"
-        if host in ("", "%") or user_host in ("", "%", host):
-            return True
-    return False
+_NO_PASSWORD_CHANGE = "Its password was not changed, so yours only works if it is the same."
+
+
+def _networks(info: dict) -> list[str]:
+    """The addresses that can reach the server now, always written with a slash."""
+    rows = ((info.get("settings") or {}).get("ipConfiguration") or {}).get("authorizedNetworks") or []
+    return [_slash(str(row.get("value") or "") if isinstance(row, dict) else str(row)) for row in rows]
+
+
+def _slash(value: str) -> str:
+    try:
+        return str(ipaddress.ip_network(value.strip(), strict=False))
+    except ValueError:
+        return value
+
+
+def _reach(networks: list[str]) -> str:
+    text = ", ".join(networks)
+    return f"anyone on the internet ({text})" if any(n.endswith("/0") for n in networks) else text
+
+
+def _existing_instance(name: str, instance: str, version: str, region: str, stdout: str) -> ActionResult:
+    info = parsed(stdout)
+    settings = info.get("settings") or {}
+    networks = _networks(info)
+    if any(n.endswith("/0") for n in networks):
+        return different(name, instance, f"{_reach(networks)} can reach this server",
+                         "Remove that on its Connections page in Cloud SQL, or use another name.")
+    checks: list[Check] = [
+        ("its database version", info.get("databaseVersion"), version),
+        ("its location", info.get("region"), region),
+        ("its machine size", settings.get("tier"), DEFAULT_TIER),
+    ]
+    public = " It has a public address." if (settings.get("ipConfiguration") or {}).get("ipv4Enabled") else ""
+    return compare(name, instance, checks, f"The server already exists.{public} {_NO_PASSWORD_CHANGE}")
+
+
+def _existing_user(name: str, username: str, rows: list[dict], host: str) -> ActionResult:
+    """`rows` are the users with this name. MySQL keeps one for each place they can sign in from."""
+    places = sorted({str(row.get("host") or "%") for row in rows})
+    if places != [host]:
+        return different(name, username, f"this user can sign in from {_places(places)}, the plan says {_places([host])}",
+                         "Use another user name, or ask for it as it is now.")
+    kinds = sorted({str(row.get("type") or "BUILT_IN") for row in rows})
+    return compare(name, username, [("its sign-in type", ", ".join(kinds), "BUILT_IN")],
+                   f"The user already exists. {_NO_PASSWORD_CHANGE}")
+
+
+def _places(hosts: list[str]) -> str:
+    return " and ".join("any address (%)" if host == "%" else host for host in hosts)
 
 
 def _set_user_password(service: Any, project: str, instance: str, username: str, password: str, host: str) -> None:
@@ -313,7 +356,7 @@ def create_instance(p: CreateInstance, ctx: RunContext) -> ActionResult:
 
     described = _describe_instance(project, instance)
     if described.ok:
-        return ActionResult(name, Status.EXISTS_OWNED, instance)
+        return _existing_instance(name, instance, version, region, described.stdout)
     if not _not_found(described.stderr):
         return _fail(name, instance, described.stderr, secrets)
 
@@ -342,7 +385,7 @@ def create_instance(p: CreateInstance, ctx: RunContext) -> ActionResult:
         if _already(created.stderr):
             again = _describe_instance(project, instance)
             if again.ok:
-                return ActionResult(name, Status.EXISTS_OWNED, instance)
+                return _existing_instance(name, instance, version, region, again.stdout)
         return _fail(name, instance, created.stderr, secrets)
 
     try:
@@ -418,6 +461,12 @@ def create_database(p: CreateDatabase, ctx: RunContext) -> ActionResult:
     return _fail(name, database, created.stderr)
 
 
+def _engine(project: str, instance: str) -> str:
+    """MYSQL, POSTGRES or SQLSERVER. "" when it can't be read."""
+    described = _describe_instance(project, instance)
+    return str(parsed(described.stdout).get("databaseVersion") or "").split("_")[0] if described.ok else ""
+
+
 @action(
     "cloud_sql.create_user",
     params=CreateUser,
@@ -463,8 +512,15 @@ def create_user(p: CreateUser, ctx: RunContext) -> ActionResult:
         users = payload if isinstance(payload, list) else list(payload.get("items") or [])
     except json.JSONDecodeError:
         return _fail(name, username, "could not parse users list JSON", secrets)
-    if _user_exists(users, username, host):
-        return ActionResult(name, Status.EXISTS_OWNED, username)
+    same_name = [user for user in users if isinstance(user, dict) and user.get("name") == username]
+    engine = _engine(project, instance) if host != "%" or not same_name else "MYSQL"
+    if host != "%" and engine != "MYSQL":
+        # Only MySQL limits where a user signs in from. The other engines ignore it.
+        why = f"{engine} users can't be limited to an address" if engine else "I could not check if this server can limit a user to an address"
+        return _fail(name, username, f"{why}, so the limit to {host} would not work. Nothing was changed. "
+                     "Limit who can reach the server instead, or ask for a user without the limit.")
+    if same_name:
+        return _existing_user(name, username, same_name, host)
 
     try:
         service = _sqladmin()
@@ -472,15 +528,18 @@ def create_user(p: CreateUser, ctx: RunContext) -> ActionResult:
     except Exception as exc:
         err = _admin_error(exc)
         if _already(err):
-            return ActionResult(name, Status.EXISTS_OWNED, username)
+            return ActionResult(name, Status.EXISTS_OWNED, username, f"The user already exists. {_NO_PASSWORD_CHANGE}")
         return _fail(name, username, err, secrets)
-    return ActionResult(name, Status.CREATED, username)
+    if engine not in ("", "MYSQL"):
+        return ActionResult(name, Status.CREATED, username)
+    where = _places([host]) + (", as long as it can reach the server" if host == "%" else "")
+    return ActionResult(name, Status.CREATED, username, f"This user can sign in from {where}.")
 
 
 @action(
     "cloud_sql.set_authorized_network",
     params=SetAuthorizedNetwork,
-    summary="Add one IPv4 authorized network and enable public IP if needed (paid).",
+    summary="Let one IPv4 address, and no other, reach a server that already has a public address (paid).",
     cost=Cost.PAID,
     maturity=Maturity.OFFLINE_TESTED,
     apis=(API,),
@@ -507,35 +566,39 @@ def set_authorized_network(p: SetAuthorizedNetwork, ctx: RunContext) -> ActionRe
     except json.JSONDecodeError:
         return _fail(name, instance, "could not parse instance describe JSON")
 
-    ip_cfg = ((info.get("settings") or {}).get("ipConfiguration") or {})
-    existing = []
-    for item in ip_cfg.get("authorizedNetworks") or []:
-        value = item.get("value") if isinstance(item, dict) else item
-        if value:
-            existing.append(str(value))
-    ipv4_on = bool(ip_cfg.get("ipv4Enabled"))
-    already = network in existing or p.network in existing
-    if already and ipv4_on:
-        return ActionResult(name, Status.EXISTS_OWNED, instance)
+    # The plan says "only this address". --authorized-networks replaces the whole list, so
+    # it is sent only when the list is empty. Nothing here opens a server or re-sends a range.
+    there = _networks(info)
+    if not ((info.get("settings") or {}).get("ipConfiguration") or {}).get("ipv4Enabled"):
+        return _fail(
+            name,
+            instance,
+            "This server has no public address, so an address on the internet can't reach it. Nothing was changed. "
+            "I can't turn a public address on. Do that on its Connections page in Cloud SQL, then ask me again.",
+        )
+    if [n for n in there if n != _slash(network)]:
+        return different(
+            name,
+            instance,
+            f"the server lets in {_reach(there)}, the plan says only {network}",
+            "Remove the others on its Connections page in Cloud SQL, then ask me again.",
+        )
+    if there:
+        return ActionResult(name, Status.EXISTS_OWNED, instance, f"Only {network} can already reach this server.")
 
-    merged = list(existing)
-    if network not in merged:
-        merged.append(network)
     patch_args = [
         "sql",
         "instances",
         "patch",
         instance,
-        f"--authorized-networks={','.join(merged)}",
+        f"--authorized-networks={network}",
         f"--project={project}",
         "--quiet",
     ]
-    if not ipv4_on:
-        patch_args.insert(4, "--assign-ip")
     patched = _gcloud(patch_args, timeout=CREATE_TIMEOUT_S)
     if not patched.ok:
         return _fail(name, instance, patched.stderr)
-    return ActionResult(name, Status.UPDATED, instance)
+    return ActionResult(name, Status.UPDATED, instance, f"Only {network} can reach this server from the internet.")
 
 
 @action(

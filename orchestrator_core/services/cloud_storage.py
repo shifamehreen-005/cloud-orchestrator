@@ -1,6 +1,8 @@
 """Cloud Storage plugin. Actions register with the frozen orchestrator_core registry."""
 from __future__ import annotations
 
+import base64
+import hashlib
 import json
 import os
 import re
@@ -13,6 +15,7 @@ from pydantic import BaseModel, Field
 from orchestrator_core import runner, validate
 from orchestrator_core.registry import Cost, Maturity, RunContext, action
 from orchestrator_core.results import ActionResult, Status
+from orchestrator_core.services._existing import compare, different, parsed
 from orchestrator_core.validate import ValidationError
 
 _APIS = ("storage.googleapis.com",)
@@ -125,6 +128,15 @@ def _check_source_path(path: str) -> str:
     return path
 
 
+def _md5(path: str) -> str:
+    """The checksum Cloud Storage keeps for a file. https://cloud.google.com/storage/docs/data-validation"""
+    digest = hashlib.md5(usedforsecurity=False)
+    with open(path, "rb") as handle:
+        for block in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(block)
+    return base64.b64encode(digest.digest()).decode()
+
+
 def _write(args: list[str], ctx: RunContext, stdin: str | None = None) -> runner.RunResult:
     return runner.run_gcloud([*args, f"--project={ctx.project}", "--quiet"], stdin=stdin)
 
@@ -161,6 +173,14 @@ def _bucket_names_from_list(stdout: str) -> set[str] | None:
             raw = item.get("name") or item.get("id") or item.get("storage_url") or ""
             names.add(str(raw).removeprefix("gs://").rstrip("/").split("/")[-1])
     return names
+
+
+def _bucket_row(stdout: str, bucket: str) -> dict[str, Any]:
+    rows = _parse_json(stdout)
+    for row in rows if isinstance(rows, list) else []:
+        if isinstance(row, dict) and str(row.get("name") or "").removeprefix("gs://").rstrip("/") == bucket:
+            return row
+    return {}
 
 
 def _list_owned_bucket(bucket: str, ctx: RunContext) -> tuple[bool | None, runner.RunResult]:
@@ -210,18 +230,24 @@ def _lifecycle_payload(p: SetLifecycleRule) -> dict[str, Any]:
     return {"rule": rules}
 
 
-def _lifecycle_matches(describe_json: Any, desired: dict[str, Any]) -> bool:
+def _rule_kind(rule: Any) -> str:
+    """"age" or "versions" for a rule this action writes, "other" for any rule someone else made."""
+    if not isinstance(rule, dict) or (rule.get("action") or {}).get("type") != "Delete":
+        return "other"
+    return {("age",): "age", ("isLive", "numNewerVersions"): "versions"}.get(tuple(sorted(rule.get("condition") or {})), "other")
+
+
+def _lifecycle_rules(describe_json: Any) -> list[Any]:
     if not isinstance(describe_json, dict):
-        return False
+        return []
     current = (
         describe_json.get("lifecycle_config")
         or describe_json.get("lifecycle")
         or describe_json.get("lifecycleConfig")
     )
     if not isinstance(current, dict):
-        return False
-    current_rules = current.get("rule") or current.get("rules") or []
-    return current_rules == desired.get("rule")
+        return []
+    return current.get("rule") or current.get("rules") or []
 
 
 def _public_access_prevention(describe_json: Any) -> str:
@@ -298,12 +324,11 @@ def create_bucket(p: CreateBucket, ctx: RunContext) -> ActionResult:
             _stderr(listed) or "could not list buckets to verify ownership after HTTP 409",
         )
     if owned:
-        return ActionResult(
-            action_name,
-            Status.EXISTS_OWNED,
-            bucket,
-            "bucket already exists in this project",
-        )
+        info = _bucket_row(listed.stdout, bucket)
+        blocked = info.get("public_access_prevention")
+        note = " Public access is not blocked on it." if blocked and blocked != "enforced" else ""
+        place = str(info.get("location") or "").lower() or None
+        return compare(action_name, bucket, [("its location", place, location)], "The bucket already exists." + note)
     suggestion = _suggest_bucket_name(bucket, ctx)
     return _fail(
         action_name,
@@ -336,12 +361,13 @@ def upload_blob(p: UploadBlob, ctx: RunContext) -> ActionResult:
     object_url = f"gs://{bucket}/{destination}"
     described = _read(["storage", "objects", "describe", object_url], ctx)
     if described.ok:
-        return ActionResult(
-            action_name,
-            Status.EXISTS_OWNED,
-            object_url,
-            "object already exists; upload skipped",
-        )
+        info = parsed(described.stdout)
+        there = info.get("md5_hash") or info.get("md5Hash")
+        if there and there != _md5(source):
+            return different(action_name, object_url, "the file in the bucket is not the same as yours",
+                             "Upload it under another name, or delete the old one first.")
+        note = "It is the same file." if there else "I could not check if it is the same as yours."
+        return ActionResult(action_name, Status.EXISTS_OWNED, object_url, f"A file with this name already exists. {note} Upload skipped.")
     if not _is_not_found(described):
         return _fail(action_name, object_url, _stderr(described) or "object describe failed")
     uploaded = _write(["storage", "cp", source, object_url], ctx)
@@ -375,19 +401,26 @@ def set_lifecycle_rule(p: SetLifecycleRule, ctx: RunContext) -> ActionResult:
             "set expire_after_days and/or num_newer_versions; refusing to apply an empty lifecycle",
         )
     desired = _lifecycle_payload(p)
+    before: list[Any] = []
     described = _read(["storage", "buckets", "describe", f"gs://{bucket}"], ctx)
     if described.ok:
         try:
             current = _parse_json(described.stdout)
         except json.JSONDecodeError:
-            current = None
-        if _lifecycle_matches(current, desired):
+            return _fail(action_name, bucket, "I could not read the rules this bucket already has. Nothing was changed.")
+        before = _lifecycle_rules(current)
+        if before == desired["rule"]:
             return ActionResult(
                 action_name,
                 Status.EXISTS_OWNED,
                 bucket,
                 "lifecycle rules already match",
             )
+        # The update replaces the whole list, so it must not drop a rule the plan does not mention.
+        planned = {_rule_kind(rule) for rule in desired["rule"]}
+        if extra := [rule for rule in before if _rule_kind(rule) not in planned]:
+            return different(action_name, bucket, f"it has other rules that this would remove: {json.dumps(extra)[:250]}",
+                             "Remove them on the bucket's Lifecycle page and ask again, or use another bucket.")
     elif not described.ok and _is_not_found(described):
         return _fail(action_name, bucket, _stderr(described) or "bucket not found")
     elif not described.ok:
@@ -413,7 +446,8 @@ def set_lifecycle_rule(p: SetLifecycleRule, ctx: RunContext) -> ActionResult:
         except OSError:
             pass
     if updated.ok:
-        return ActionResult(action_name, Status.UPDATED, bucket)
+        was = f"Replaced the old rule: {json.dumps(before)}"[:500] if before else ""
+        return ActionResult(action_name, Status.UPDATED, bucket, was)
     return _fail(action_name, bucket, _stderr(updated) or "lifecycle update failed")
 
 

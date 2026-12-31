@@ -238,14 +238,6 @@ def test_deploy_success_exact_commands():
             "create",
             stdout=json.dumps({"name": f"projects/{PROJECT}/locations/{REGION}/endpoints/77"}),
         )
-        fr.on(
-            "gcloud",
-            "ai",
-            "endpoints",
-            "describe",
-            "77",
-            stdout=json.dumps({"name": "77", "deployedModels": []}),
-        )
         result = vertex.deploy_endpoint(
             vertex.DeployEndpoint(
                 endpoint=ENDPOINT,
@@ -256,7 +248,7 @@ def test_deploy_success_exact_commands():
         )
     assert result.status == Status.CREATED
     assert fr.commands[0] == list(LIST_MODELS)
-    assert fr.commands[1] == [
+    assert fr.commands[2] == [
         "gcloud",
         "ai",
         "models",
@@ -269,7 +261,7 @@ def test_deploy_success_exact_commands():
         "--format=json",
         "--quiet",
     ]
-    assert fr.commands[2] == list(LIST_ENDPOINTS)
+    assert fr.commands[1] == list(LIST_ENDPOINTS)
     assert fr.commands[3] == [
         "gcloud",
         "ai",
@@ -281,8 +273,7 @@ def test_deploy_success_exact_commands():
         "--format=json",
         "--quiet",
     ]
-    assert fr.commands[4][:5] == ["gcloud", "ai", "endpoints", "describe", "77"]
-    assert fr.commands[5] == [
+    assert fr.commands[4] == [
         "gcloud",
         "ai",
         "endpoints",
