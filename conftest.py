@@ -34,6 +34,9 @@ os.environ["PUBLIC_HOST"] = "testserver,localhost,127.0.0.1"
 os.environ["FAKE_LLM"] = "1"
 
 from orchestrator_core.registry import discover
+from scripts.check_commands import Watch
+
+_watch = Watch()
 
 
 @pytest.fixture(autouse=True)
@@ -43,5 +46,18 @@ def empty_saved_list():
         old.unlink()
 
 
+@pytest.fixture(autouse=True)
+def only_real_commands():
+    """A fake cloud says yes to anything. The installed gcloud knows which commands exist."""
+    _watch.wrong.clear()
+    yield
+    assert not _watch.wrong, f"our code runs a command that does not exist: {sorted(set(_watch.wrong))}"
+
+
 def pytest_configure(config):  # noqa: ARG001
     discover()
+    _watch.on()
+
+
+def pytest_sessionfinish(session):  # noqa: ARG001
+    _watch.save()

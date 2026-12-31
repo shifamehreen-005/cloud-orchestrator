@@ -7,3 +7,4 @@ import "./api.test.js";
 import "./memory.test.js";
 import "./style.test.js";
 import "./secrets.test.js";
+import "./checked.test.js";

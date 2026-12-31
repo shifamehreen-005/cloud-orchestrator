@@ -81,3 +81,11 @@ def test_bq_writes_its_errors_to_stdout():
 def test_a_warning_before_the_error_does_not_count():
     text = f"WARNING: NOT_FOUND: something else\n{SQL_403}"
     assert kind(RunResult(["gcloud"], 1, "", text)) == DENIED
+
+
+@pytest.mark.parametrize("why", ["ALREADY_EXISTS: the name is taken", "HTTPError 409: exists", "PERMISSION_DENIED: no", "INVALID_ARGUMENT: bad"])
+def test_an_operation_that_began_is_never_a_clear_no(why):
+    """Google had started, so a piece may be there whatever the line after it says."""
+    said = RunResult([], 1, "", f"ERROR: (gcloud.x) Operation [op-1] finished with error:\n{why}")
+    assert kind(said) == UNKNOWN and not refused(said)
+    assert refused(RunResult([], 1, "", f"ERROR: (gcloud.x) {why}"))  # The same words without it are one.

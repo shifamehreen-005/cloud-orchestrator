@@ -1,11 +1,14 @@
 from __future__ import annotations
 
+import logging
 import os
+import re
 import shutil
 import subprocess
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 from typing import Callable, Iterator, Mapping, Optional, Sequence
 
@@ -21,6 +24,8 @@ class RunResult:
     def ok(self) -> bool:
         return self.returncode == 0
 
+
+logger = logging.getLogger("orchestrator_core.runner")
 
 Backend = Callable[[list[str], Optional[str], float, Optional[Mapping[str, str]]], RunResult]
 
@@ -56,9 +61,103 @@ def _batch_free_command(exe: str, argv: list[str], env):
     return [exe, *argv[1:]], env
 
 
+# --- which gcloud and bq ---
+
+INSTALL = "https://cloud.google.com/sdk/docs/install"
+_START_S = 90  # The first start after an install or an update is slow.
+
+
+@dataclass(frozen=True)
+class Tool:
+    """The copy of gcloud or bq that is used. `path` is "" when none of the `found` copies starts."""
+
+    name: str
+    path: str
+    version: str  # "" when it does not say.
+    found: int
+
+    def older_than(self, *version: int) -> bool:
+        return bool(self.version) and _numbers(self.version) < version
+
+
+def _numbers(version: str) -> tuple[int, ...]:
+    return tuple(int(n) for n in re.findall(r"\d+", version))
+
+
+def _version(exe: str) -> str:
+    """Every Cloud SDK has its version in a file next to its bin folder."""
+    try:
+        text = (Path(exe).resolve().parent.parent / "VERSION").read_text(encoding="utf-8").strip()
+    except (OSError, ValueError):
+        return ""
+    return text if re.fullmatch(r"\d+(?:\.\d+)*", text) else ""
+
+
+def _installs(name: str) -> tuple[str, ...]:
+    """Every copy on the PATH, the newest first."""
+    found: dict[str, str] = {}
+    for folder in os.environ.get("PATH", "").split(os.pathsep):
+        folder = folder.strip('"')
+        exe = shutil.which(name, path=folder) if folder else None
+        # Windows also looks in the current folder, which is not on the PATH.
+        if exe and os.path.normcase(os.path.dirname(os.path.abspath(exe))) == os.path.normcase(os.path.abspath(folder)):
+            found.setdefault(os.path.normcase(os.path.realpath(exe)), exe)
+    return tuple(sorted(found.values(), key=lambda exe: _numbers(_version(exe)), reverse=True))
+
+
+def _starts(name: str, exe: str) -> bool:
+    try:
+        return _run_exe(exe, [name, "version"], None, _START_S, None).ok
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return False
+
+
+@lru_cache(maxsize=16)
+def _pick(name: str, installs: tuple[str, ...]) -> Tool:
+    exe = next((exe for exe in installs if _starts(name, exe)), "")
+    logger.info("%s: %d installed, using %s", name, len(installs), exe or "none")
+    return Tool(name, exe, _version(exe) if exe else "", len(installs))
+
+
+def tool(name: str) -> Optional[Tool]:
+    """The newest gcloud or bq on this computer that starts. None while a fake one is used."""
+    return _pick(name, _installs(name)) if _backend is _subprocess_backend else None
+
+
+def tool_problem(name: str) -> str:
+    """Why there is no gcloud or bq to use, in plain words, or ""."""
+    got = tool(name)
+    if got is None or got.path:
+        return ""
+    if not got.found:
+        said = f"Google Cloud's {name} tool is not on this computer. Install it"
+    elif got.found == 1:
+        said = f"Google Cloud's {name} tool doesn't start on this computer. Install it again"
+    else:
+        said = f"None of the {got.found} copies of {name} on this computer starts. Install it again"
+    return f"{said}, then try again: {INSTALL}"
+
+
+def tool_choice(name: str) -> str:
+    """Which copy is used, when there is more than one. Else ""."""
+    got = tool(name)
+    if got is None or not got.path or got.found < 2:
+        return ""
+    return f"This computer has {got.found} copies of {name}. I use version {got.version or '?'}: {got.path}"
+
+
 def _subprocess_backend(args, stdin, timeout, env):
+    exe = shutil.which(args[0])
+    if args[0] in _SDK_SCRIPTS:
+        installs = _installs(args[0])
+        exe = installs[0] if len(installs) == 1 else _pick(args[0], installs).path
+        if not exe:
+            raise FileNotFoundError(tool_problem(args[0]) or f"{args[0]} was not found")
+    return _run_exe(exe, args, stdin, timeout, env)
+
+
+def _run_exe(exe: Optional[str], args, stdin, timeout, env) -> RunResult:
     argv = list(args)
-    exe = shutil.which(argv[0])
     if exe and _is_batch(exe):
         argv, env = _batch_free_command(exe, argv, env)
     elif exe:

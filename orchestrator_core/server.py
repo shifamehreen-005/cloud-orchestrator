@@ -100,6 +100,13 @@ class CleanupIn(BaseModel):
         return value
 
 
+class CheckedIn(CleanupIn):
+    """The user looked in Google Cloud and says this one piece is not there."""
+
+    ids: list[str] = Field(default=[], max_length=0)
+    id: str = Field(min_length=1, max_length=100)
+
+
 class ChatBackend(Protocol):
     async def start(self) -> None: ...
 
@@ -614,6 +621,14 @@ def create_app(
     @app.post("/api/cleanup")
     async def remove_pieces(body: CleanupIn, request: Request) -> Any:
         """Removes pieces from this session's list. The yes must name them and the list it was given for."""
+        return await clean(request, body.ids, body.list_hash, lambda book, language: clean_up.clean_up(book, body.ids, language))
+
+    @app.post("/api/cleanup/checked")
+    async def user_checked(body: CheckedIn, request: Request) -> Any:
+        """Takes a piece nobody was sure of off the list, on the user's word. Nothing is deleted."""
+        return await clean(request, [body.id], body.list_hash, lambda book, language: clean_up.say_gone(book, body.id, language))
+
+    async def clean(request: Request, ids: list[str], list_hash: str, work: Callable[[ledger.Ledger, str], list[clean_up.Result]]) -> Any:
         def refuse(code: str, status: int) -> JSONResponse:
             return JSONResponse({"error": {"code": code, "message": LIST_CHANGED}}, status_code=status)
 
@@ -622,19 +637,19 @@ def create_app(
         async with one_at_a_time(visitor):  # No build can add to the list, and no second clean-up can start.
             book = visitor.ledger
             items = book.pieces
-            if set(body.ids) - {piece.id for piece in items}:
+            if set(ids) - {piece.id for piece in items}:
                 return refuse("unknown_piece", 400)
-            if body.list_hash != ledger.list_hash(items):
+            if list_hash != ledger.list_hash(items):
                 return refuse("list_changed", 409)
             language = str((await chat.state()).get("reply_language") or "en")
             with visitors.building(), visitor.working():
-                results = await in_thread(clean_up.clean_up, book, body.ids, language)
+                results = await in_thread(work, book, language)
             if forget := getattr(chat, "forget", None):
                 await forget(results)
             return scrub({
                 "results": [
                     {
-                        "id": r.piece.id, "status": r.status, "outcome": r.outcome, "message": r.message,
+                        "id": r.piece.id, "status": r.status, "outcome": r.outcome, "message": r.message, "warning": r.warning,
                         "console_url": console_url(r.piece.action, r.piece.name, r.piece.project, r.piece.region),
                     }
                     for r in results

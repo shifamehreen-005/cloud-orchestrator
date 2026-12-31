@@ -7,7 +7,7 @@ import { KEY_WARNING } from "./keyshape.js";
 import { keys } from "./keys.js";
 import {
   BUDGET, MONEY_NOTE, NO_BILLING, WALLETS, WALLET_QUESTION, WALLET_TITLE,
-  afterCleanup, cardLine, cleanupIds, costText, doneNote, earlierText, isBillingBlock, keptText, LEFT, leftoverText, mayBuild, mergeStanding, moneyLines, needsTick, ownApproval, readyPieces, safeConsoleUrl, sameName, tickText,
+  afterChecked, afterCleanup, cardLine, cleanupIds, costText, doneNote, earlierText, isBillingBlock, keptText, LEFT, leftoverText, mayBuild, mergeStanding, moneyLines, needsTick, ownApproval, readyPieces, safeConsoleUrl, sameName, tickText,
 } from "./money.js";
 import { running } from "./running.js";
 import { IDEAS, SAMPLE_COST } from "./sample.js";
@@ -468,7 +468,8 @@ function drawCloud() {
     h("p", null, text),
     noticeBox(), errorBox(),
     list.length > 0 && h("ul", { class: "plain lines" }, list.map((p) => h("li", null,
-      h("div", null, h("strong", null, labelOf(p)), h("div", { class: "small soft" }, [p.name, LEFT[p.left] || "Still running"].filter(Boolean).join(" · ")), [p.tell, p.note].filter(Boolean).map((text) => h("div", { class: "small" }, plainText(text))), p.warning && h("div", { class: "small costs" }, plainText(p.warning))),
+      h("div", null, h("strong", null, labelOf(p)), h("div", { class: "small soft" }, [p.name, LEFT[p.left] || "Still running"].filter(Boolean).join(" · ")), [p.tell, p.note].filter(Boolean).map((text) => h("div", { class: "small" }, plainText(text))), p.warning && h("div", { class: "small costs" }, plainText(p.warning)),
+        !sample && !S.busy && p.can_say_gone && button("link", "I checked, it's gone", () => checkedGone(p))),
       !sample && toCloud(p.console_url)))),
     !sample && also.length > 0 && [h("h2", { class: "gap" }, "Also done"), h("ul", { class: "plain lines", id: "also", style: "margin-top: 8px" }, also.map((p) => h("li", null,
       h("div", null, h("strong", null, p.label), h("div", { class: "small soft" }, [p.name, STATE_WORDS[p.state]].filter(Boolean).join(" · ")), p.message && h("div", { class: "small" }, plainText(p.message))),
@@ -519,6 +520,31 @@ async function remove() {
   } catch (error) {
     fail(error);
     if (error.code === "offline") S.error = { text: "We lost touch with the server, so we can't tell what was removed. Check each piece in Google Cloud." };
+    const now = await api.snapshot().catch(() => null);
+    if (now) takeSnapshot(now);
+  }
+  rest();
+  draw(true);
+}
+
+/** The user looked in Google Cloud and says this piece is not there. The server looks once more. */
+async function checkedGone(piece) {
+  const before = standing();
+  S.asking = "";
+  S.error = null;
+  S.notice = "";
+  work("worker", "Looking once more");
+  draw();
+  try {
+    const answer = await api.checkedGone(piece.id, S.snap?.standing_hash || "");
+    running.set(afterChecked(before, answer));
+    S.snap = { ...S.snap, standing: answer.standing, standing_hash: answer.standing_hash };
+    if (answer.results.some((r) => r.id === piece.id && r.status === "gone")) {
+      S.notice = `${piece.name} is off the list.`;
+      S.states = S.states.map((x, i) => (LEFT[x?.state] && S.pieces[i]?.action === piece.action && sameName(S.pieces[i].name || "", piece.name || "") ? { state: "gone" } : x));
+    }
+  } catch (error) {
+    fail(error);
     const now = await api.snapshot().catch(() => null);
     if (now) takeSnapshot(now);
   }

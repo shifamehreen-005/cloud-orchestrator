@@ -842,3 +842,33 @@ def test_after_starting_over_the_page_names_the_command(site, page):
     page.get_by_role("button", name="Your cloud").click()
     expect(page.locator("#card")).to_contain_text("2 pieces from earlier are on this computer's saved list.")
     expect(page.locator("#card code")).to_have_text("python scripts/cleanup.py")
+
+
+def test_a_piece_nobody_is_sure_of_stays_in_red_until_the_user_checked_it(site, page):
+    gone = "ERROR: (gcloud.x) HTTPError 404: The Cloud SQL instance does not exist."
+    site.cloud.on("gcloud", "sql", "instances", "describe", returncode=1, stderr=gone)
+    site.cloud.on("gcloud", "sql", "instances", "create", returncode=1, stderr="ERROR: gcloud crashed (ServerNotFoundError): the line went dead")
+    cloud_sql.set_sqladmin_factory(lambda: object())
+    try:
+        site.answers = [plan(step("s1", "cloud_sql.create_instance", instance="demo-sql"))]
+        get_plan(page, "a database server")
+        page.locator(".tick input").check()
+        page.locator(".secret input").fill("DummyPass-123")
+        button(page, "Yes, build it").click()
+        row = standing(page).locator("li")
+        expect(row).to_contain_text("Not sure")
+    finally:
+        cloud_sql.set_sqladmin_factory(None)
+    expect(row.locator(".costs")).to_contain_text("If it was made, it can cost money")
+    expect(row.get_by_role("link", name="Open in Google Cloud")).to_have_count(1)
+    site.shows = {"demo-sql": {"name": "demo-sql"}}
+    button(page, "I checked, it's gone").click()
+    expect(row).to_contain_text("I can still see it in Google Cloud")
+    site.shows = {}
+    button(page, "I checked, it's gone").click()
+    expect(page.locator("#card")).to_contain_text("demo-sql is off the list.")
+    expect(button(page, "I checked, it's gone")).to_have_count(0)
+    expect(page.locator("#card")).not_to_contain_text("Part of it may exist")
+    expect(bar(page)).to_have_count(0)
+    page.reload()
+    expect(bar(page)).to_have_count(0)

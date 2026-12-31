@@ -51,11 +51,18 @@ class Piece:
     made: float
     left: str = ""  # trying, partly or unsure. "" when it was made and its step worked.
     proof: dict[str, str] = field(default_factory=dict)  # "mark" is on the piece, "id" is Google's own.
+    seen: bool = False  # Google showed it after our create, so from then on "not there" means gone.
 
     @property
     def unsure(self) -> bool:
         """Nobody knows if it was made. The program can stop in the middle of "trying"."""
         return self.left in ("trying", "unsure")
+
+    @property
+    def may_appear(self) -> bool:
+        """Its create was cut off, and Google may still be making it. Not seeing it says nothing yet."""
+        slow = pieces.KINDS.get(self.action, pieces.Kind()).later or self.cost not in ("free", "low")
+        return self.unsure and not self.seen and slow
 
 
 def _place(project: str, action: str, spot: Mapping[str, str], name: str) -> str:
@@ -91,28 +98,36 @@ def _read_piece(raw: Any) -> Piece:
     """`left` and `proof` may be missing in a file from an older version. Then nothing proves the piece."""
     try:
         piece = Piece(**{key: raw[key] for key in (*_TEXTS, "where", "started", "made")},
-                      left=raw.get("left", ""), proof=raw.get("proof", {}))
-        texts = [*(getattr(piece, key) for key in _TEXTS), piece.left, *piece.where.values(), *piece.proof.values()]
+                      left=raw.get("left", ""), proof=raw.get("proof", {}), seen=raw.get("seen") is True)
+        # These end up in commands, so a value that could be an option is refused. A file's name comes after gs://.
+        words = [piece.project, piece.region, *(value for key, value in piece.where.items() if key != "file"), *piece.proof.values()]
+        texts = [*(getattr(piece, key) for key in _TEXTS), piece.left, *words, piece.where.get("file", "")]
     except (AttributeError, KeyError, TypeError) as error:
-        raise Unreadable(str(type(error).__name__)) from error
-    # These end up in commands, so a value that could be an option is refused.
-    if not all(isinstance(t, str) and not t.startswith("-") and t.isprintable() for t in texts) or not all(
-        isinstance(n, (int, float)) for n in (piece.started, piece.made)
-    ):
+        raise Unreadable(type(error).__name__) from error
+    if not all(isinstance(t, str) for t in texts) or not all(isinstance(n, (int, float)) for n in (piece.started, piece.made)):
+        raise Unreadable("a value is not a name")
+    if any(t.startswith("-") or set(t) & set("\0\r\n") for t in words):
         raise Unreadable("a value is not a name")
     return piece
 
 
-def _read(path: Path) -> list[Piece]:
+def _read(path: Path) -> tuple[list[Piece], list[Any]]:
+    """The pieces, and the entries that can't be read. One bad entry never hides the others."""
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
-        return []
+        return [], []
     except (OSError, ValueError) as error:
         raise Unreadable(type(error).__name__) from error
     if not isinstance(raw, list):
         raise Unreadable("not a list")
-    return [_read_piece(item) for item in raw]
+    good, bad = [], []
+    for item in raw:
+        try:
+            good.append(_read_piece(item))
+        except Unreadable:
+            bad.append(item)
+    return good, bad
 
 
 _file_lock = threading.Lock()
@@ -214,6 +229,7 @@ class Step(runner.Watcher):
         self.started = time.time()
         self.parts: dict[str, Piece] = {}  # What this step made or may have made, by kind.
         self.seen: list[tuple[list[str], runner.RunResult]] = []
+        self.absent: set[str] = set()  # Kinds Google did not have right before our create.
 
     # --- before and after each command ---
 
@@ -223,6 +239,8 @@ class Step(runner.Watcher):
             if not kind or (kind in pieces.CHANGES_TOO and not self._was_absent(kind)):
                 return args
             known = pieces.KINDS[kind]
+            if not known.flags and args[0] == "gcloud" and self._is_new(kind):
+                self.absent.add(kind)
             mark = pieces.new_mark(kind) if known.flags else ""
             args = pieces.marked(kind, args, mark)
             # A mark that is the name itself is not needed twice.
@@ -260,6 +278,11 @@ class Step(runner.Watcher):
         look = pieces.look_command(kind, pieces.where(kind, self.params, self.ctx), self.ctx.project)
         return any(args == look and google_errors.not_found(result) for args, result in self.seen)
 
+    def _is_new(self, kind: str) -> bool:
+        """For a kind whose create takes no mark. Where Google can't show it, the handler has looked in its own way."""
+        look = pieces.look_command(kind, pieces.where(kind, self.params, self.ctx), self.ctx.project)
+        return look is None or self._was_absent(kind) or google_errors.not_found(runner.run(look))
+
     def _begin(self, kind: str, args: list[str], proof: dict[str, str]) -> None:
         spot = pieces.where(kind, self.params, self.ctx, args=args)
         called = pieces.KINDS.get(kind, pieces.Kind()).called
@@ -288,15 +311,20 @@ class Step(runner.Watcher):
             return self._forget(kind)
         if result is not None and result.ok:
             return self._made(kind, pieces.parsed(result.stdout))
-        no = result is not None and google_errors.refused(result)
-        if no and google_errors.kind(result) != google_errors.ALREADY_EXISTS:
+        no = google_errors.kind(result) if result is not None and google_errors.refused(result) else ""
+        if no and no != google_errors.ALREADY_EXISTS:
             return self._forget(kind)
         # gcloud tries again by itself, so "already exists" can be about the piece it just made.
-        ours = pieces.can_prove(kind, piece.where, piece.proof) and clean_up.look(piece) == "ours"
-        if ours:
+        now = clean_up.look(piece) if no or pieces.can_prove(kind, piece.where, piece.proof) else ""
+        if now == "ours":
             return self._made(kind, None)
+        if no:
+            maybe = pieces.KINDS[kind].flags or kind in self.absent
+            if not maybe or now in ("other", "no_mark", "gone", "over"):
+                return self._forget(kind)  # Somebody else has it.
+            return self._keep(kind, left="unsure", made=time.time(), seen=now == "not_proven")
         older = [p for p in self.book.pieces if p.id != piece.id and place(p) == place(piece)]
-        if no or any(clean_up.look(p) == "ours" for p in older):
+        if any(clean_up.look(p) == "ours" for p in older):
             return self._forget(kind)  # What is there is not from this try.
         self._keep(kind, left="unsure", made=time.time())
 
@@ -310,7 +338,11 @@ class Step(runner.Watcher):
         piece = self.parts[kind]
         if all(piece.where.values()) and piece.where:
             self.book.drop([p.id for p in self.book.pieces if p.id != piece.id and place(p) == place(piece)])
-        if known.uid and (uid := pieces.says_uid(kind, answer) or pieces.says_uid(kind, clean_up.shown(piece))):
+        if known.uid and not (uid := pieces.says_uid(kind, answer)):
+            now = clean_up.shown(piece)
+            # Somebody can have put another one in its place by now. Then this id is theirs.
+            uid = pieces.says_uid(kind, now) if pieces.says_mark(kind, now) == piece.proof.get("mark", "") else ""
+        if known.uid and uid:
             self._keep(kind, proof={**piece.proof, "id": uid})
         if known.tag:
             mark = pieces.new_mark(kind)
@@ -331,8 +363,9 @@ class Step(runner.Watcher):
         """Called once the step really ran. A failed step that left something behind gets details["left"],
         so that the chat and the page can say so."""
         seen = {"action": self.action, "status": result.status.value, "message": result.message}
-        if built.outcome(seen) in {"removed", "gone"}:
-            taken = [p for p in self.book.pieces if _was_taken(p, self.action, self.params, self.ctx, result)]
+        if (went := built.outcome(seen)) in {"removed", "gone"}:
+            taken = [p for p in self.book.pieces if _was_taken(p, self.action, self.params, self.ctx, result)
+                     and not (went == "gone" and p.may_appear)]
             places = {place(p) for p in taken}
             self.book.drop({p.id for p in self.book.pieces if p in taken or parent_place(p) in places})
             return
@@ -373,14 +406,28 @@ def _was_taken(piece: Piece, action: str, params: Any, ctx: RunContext, result: 
     return bool(mine) and (not different or bool(by_name and not set(different) - {"dashboard_id", "endpoint", "job_id", "model", "policy"}))
 
 
+def _aside(path: Path) -> Path:
+    return path.with_name(f"{path.stem}.broken-{time.time_ns()}{path.suffix}")
+
+
+def _keep_bad(path: Path, bad: list[Any]) -> None:
+    """Entries that can't be read go to a file of their own, so nothing is lost and the user is told."""
+    if bad:
+        aside = _aside(path)
+        _write(aside, bad)
+        logger.warning("part of the saved list could not be read. It is kept as %s", aside.name)
+
+
 def _read_or_set_aside(path: Path) -> list[Piece]:
     try:
-        return _read(path)
+        good, bad = _read(path)
     except Unreadable:
-        aside = path.with_name(f"{path.stem}.broken-{time.time_ns()}{path.suffix}")
+        aside = _aside(path)
         os.replace(path, aside)
         logger.warning("the saved list could not be read. It is kept as %s", aside.name)
         return []
+    _keep_bad(path, bad)
+    return good
 
 
 def set_aside(path: Optional[Path] = None) -> list[Path]:
@@ -389,12 +436,12 @@ def set_aside(path: Optional[Path] = None) -> list[Path]:
     return sorted(path.parent.glob(f"{path.stem}.broken-*{path.suffix}")) if path else []
 
 
-def _write(path: Path, items: list[Piece]) -> None:
+def _write(path: Path, items: list[Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     handle, temporary = tempfile.mkstemp(dir=path.parent, prefix=path.stem, suffix=".tmp")
     try:
         with os.fdopen(handle, "w", encoding="utf-8") as out:
-            json.dump([asdict(piece) for piece in items], out, indent=1)
+            json.dump([asdict(item) if isinstance(item, Piece) else item for item in items], out, indent=1)
             out.flush()
             os.fsync(out.fileno())
         os.replace(temporary, path)  # Whole or not at all, also when the computer stops here.
@@ -411,13 +458,20 @@ def default_path() -> Optional[Path]:
 
 
 def saved(path: Optional[Path] = None) -> Ledger:
-    """Everything on the saved list, from every session. Raises Unreadable."""
+    """Everything on the saved list, from every session. Raises Unreadable when it is no list at all."""
     path = path or default_path()
     if path is None or not path.exists():
         return Ledger(path)
     try:
         with _locked(path):
-            return Ledger(path, _read(path))
+            good, bad = _read(path)
+            if bad:
+                try:
+                    _keep_bad(path, bad)
+                    _write(path, good)
+                except OSError as error:
+                    logger.warning("the bad entries could not be moved: %s", type(error).__name__)
+            return Ledger(path, good)
     except OSError as error:
         raise Unreadable(type(error).__name__) from error
 

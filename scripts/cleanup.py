@@ -25,6 +25,7 @@ if str(REPO_ROOT) not in sys.path:
 from cloud_orchestrator.load_env import load_repo_env
 from orchestrator_core import clean_up, events, google_errors, ledger, runner, terminal, validate
 from orchestrator_core.console import console_url
+from orchestrator_core.services import monitoring
 from orchestrator_core.validate import ValidationError
 
 PREFIX_RE = re.compile(r"^[a-z][a-z0-9-]{1,28}[a-z0-9]$")
@@ -102,6 +103,7 @@ class CouldNotList(Exception):
 
 
 OFF = "off"
+OLD_GCLOUD = "old_gcloud"  # This gcloud has no such command. Nothing is wrong in the project.
 _IS_OFF = re.compile(r"SERVICE_DISABLED|has not been used in project \S+ before or it is disabled|API \[[\w.]+\] not enabled on project")
 
 
@@ -109,7 +111,8 @@ def _rows(result: runner.RunResult) -> list[dict]:
     """What a listing shows. A listing that failed is never an empty one."""
     if not result.ok:
         off = _IS_OFF.search(f"{result.stderr}\n{result.stdout}")
-        raise CouldNotList(OFF if off else google_errors.kind(result))
+        old = "Invalid choice: 'policies'" in result.stderr
+        raise CouldNotList(OLD_GCLOUD if old else OFF if off else google_errors.kind(result))
     try:
         rows = parse_json(result.stdout)
     except json.JSONDecodeError as error:
@@ -491,7 +494,8 @@ def format_failed(failed: Mapping[str, str]) -> list[str]:
     lines = []
     if google_errors.SIGNED_OUT in failed.values():
         lines.append("You're signed out of Google Cloud, so I couldn't look. Run `gcloud auth login`, then try again.")
-    words = {google_errors.DENIED: "you don't have access", google_errors.UNKNOWN: "no clear answer", OFF: "the service is turned off in this project"}
+    words = {google_errors.DENIED: "you don't have access", google_errors.UNKNOWN: "no clear answer", OFF: "the service is turned off in this project",
+             OLD_GCLOUD: f"needs gcloud {monitoring.ALERTS_SINCE[0]} or newer, run `gcloud components update`"}
     rest = [(name, kind) for name, kind in failed.items() if kind != google_errors.SIGNED_OUT]
     if rest:
         lines.append("I couldn't list these, so check them in Google Cloud:")
@@ -535,6 +539,17 @@ def _ask(prompt: Prompt, message: str) -> str:
         return ""
 
 
+def _tools_ready(names: Iterable[str]) -> bool:
+    """Says which gcloud and bq are used, or why there is none. Without gcloud nothing can be looked at."""
+    for name in names:
+        problem = runner.tool_problem(name)
+        if said := problem or runner.tool_choice(name):
+            print(said)
+        if problem and name == "gcloud":
+            return False
+    return True
+
+
 def clean_saved_list(list_only: bool, prompt: Prompt) -> int:
     """Removes the pieces this tool made, from every session on this computer."""
     language = terminal.own_language()
@@ -558,11 +573,13 @@ def clean_saved_list(list_only: bool, prompt: Prompt) -> int:
     projects = {piece.id: piece.project for piece in book.pieces}
     print(t("Made by this tool and still on the list:", "Hecho por esta herramienta y todavía en la lista:"))
     for row in rows:
-        print(f"  - {row['label']} {row['name']} ({projects[row['id']]})" + (f". {row['note']}" if row["note"] else "")
+        print(f"  - {row['label']} {terminal.plain(row['name'])} ({projects[row['id']]})" + (f". {row['note']}" if row["note"] else "")
               + (f" {terminal.red(row['warning'], sys.stdout)}" if row["warning"] else "")
               + ("" if row["can_remove"] else f" {row['console_url']}"))
     if list_only:
         return unread
+    if not _tools_ready(["gcloud", *(["bq"] if any(p.action.startswith("bigquery.") for p in book.pieces) else [])]):
+        return 1
     mine = sum(row["can_remove"] for row in rows)
     if mine:
         question = t(f'Remove {mine} of these and everything in them? You can\'t undo this. Type "yes": ',
@@ -573,15 +590,30 @@ def clean_saved_list(list_only: bool, prompt: Prompt) -> int:
     if _ask(prompt, question).lower() not in {"yes", "sí", "si"}:
         print(t("Nothing was removed.", "No se quitó nada."))
         return unread
-    stop = events.subscribe(lambda event: print(f"  {event.message}...", flush=True) if event.agent == "worker" else None)
+    stop = events.subscribe(lambda event: print(f"  {terminal.plain(event.message)}...", flush=True) if event.agent == "worker" else None)
     try:
         results = clean_up.clean_up(book, [row["id"] for row in rows], language)
     finally:
         stop()
+    left = []
     for r in results:
         link = "" if r.status == "gone" else f" {console_url(r.piece.action, r.piece.name, r.piece.project, r.piece.region)}"
-        print(f"- {r.piece.name}: {r.message}{link}")
-    return unread if all(r.status == "gone" for r in results) else 1
+        red = f" {terminal.red(r.warning, sys.stdout)}" if r.warning else ""
+        print(f"- {terminal.plain(r.piece.name)}: {r.message}{red}{link}")
+        if r.status != "gone" and not (r.piece.unsure and not r.seen and _user_checked(book, r.piece, language, prompt)):
+            left.append(r)
+    return 1 if left else unread
+
+
+def _user_checked(book: ledger.Ledger, piece: ledger.Piece, language: str, prompt: Prompt) -> bool:
+    """For a piece nobody is sure of: the user can look in Google Cloud and say it is gone. True when it is off the list."""
+    name = terminal.plain(piece.name)
+    question = f'  If you looked in Google Cloud and {name} is not there, type "gone". If not, press Enter: '
+    if _ask(prompt, question).lower() != "gone":
+        return False
+    results = clean_up.say_gone(book, piece.id, language)
+    print(f"- {name}: {results[0].message}")
+    return results[0].status == "gone"
 
 
 def run_cleanup(argv: list[str] | None = None, prompt: Prompt = _prompt) -> int:
@@ -595,6 +627,8 @@ def run_cleanup(argv: list[str] | None = None, prompt: Prompt = _prompt) -> int:
         print(str(exc))
         return 1
 
+    if not _tools_ready(["gcloud", "bq"]):
+        return 1
     failed: dict[str, str] = {}
     resources = collect(project, prefix, args.location, failed)
     for line in format_failed(failed):
@@ -602,7 +636,7 @@ def run_cleanup(argv: list[str] | None = None, prompt: Prompt = _prompt) -> int:
     if google_errors.SIGNED_OUT in failed.values():
         return 1
     print(format_inventory(resources, failed))
-    unseen = 1 if set(failed.values()) - {OFF} else 0
+    unseen = 1 if set(failed.values()) - {OFF, OLD_GCLOUD} else 0
     if args.list_only or not resources:
         return unseen
 

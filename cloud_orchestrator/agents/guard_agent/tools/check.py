@@ -14,6 +14,7 @@ from typing import Any
 from orchestrator_core import busy, naming, registry, runner, validate
 from orchestrator_core.plan import Plan, PlanStep
 from orchestrator_core.results import redact
+from orchestrator_core.services import monitoring
 from orchestrator_core.validate import ValidationError
 
 import sys
@@ -387,6 +388,20 @@ def _is_destructive(step: PlanStep) -> bool:
     return verb.startswith("delete") or verb in {"set_public_read", "grant_role"}
 
 
+def _tools_problem(plan: Plan) -> str:
+    """Why this computer's gcloud or bq can't do this plan, or ""."""
+    for name in ("gcloud", *(["bq"] if any(_service_of(s.action) == "bigquery" for s in plan.steps) else [])):
+        if said := runner.tool_problem(name):
+            return said
+    gcloud = runner.tool("gcloud")
+    if gcloud and gcloud.older_than(*monitoring.ALERTS_SINCE) and any(s.action in monitoring.ALERT_ACTIONS for s in plan.steps):
+        return monitoring.alerts_problem(gcloud.version)
+    if gcloud and gcloud.older_than(566) and any(s.action == "firestore.set_ttl" and s.params.get("expiration_offset") for s in plan.steps):
+        return (f"Deleting records some time after a date needs gcloud 566 or newer (yours is {gcloud.version}). "
+                "Run `gcloud components update` in your terminal, or leave out the waiting time.")
+    return ""
+
+
 def check_plan(plan: Plan | dict[str, Any] | str) -> dict[str, Any]:
     """Evaluate a plan. Read-only. Returns a GuardReport dict."""
     reasons: list[str] = []
@@ -455,6 +470,15 @@ def check_plan(plan: Plan | dict[str, Any] | str) -> dict[str, Any]:
 
     if not parsed.create_resources:
         reasons.append("Plan is plan-only (create_resources is false). Guard still checks safety.")
+
+    if said := _tools_problem(parsed):
+        # Nothing else can be checked without them, so this is all there is to say.
+        return redact(GuardReport(status=BLOCK, reasons=[said], project=project).to_dict())
+    for tool_name in ("gcloud", "bq"):
+        needed_here = tool_name == "gcloud" or any(_service_of(s.action) == "bigquery" for s in parsed.steps)
+        if needed_here and (which := runner.tool_choice(tool_name)):
+            statuses.append(WARN)  # Only a warning is shown before the yes.
+            reasons.append(which)
 
     # Login
     auth = runner.run_gcloud(

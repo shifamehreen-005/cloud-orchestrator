@@ -65,6 +65,8 @@ export function createApi(keys, fetcher = (...args) => fetch(...args)) {
     checkGcp: () => call("/api/gcp/check", { method: "POST", optional: true }),
     /** The yes to remove names the pieces and the list they were on. The server refuses it for any other list. */
     cleanup: (ids, listHash) => call("/api/cleanup", { method: "POST", body: { ids, confirm: true, list_hash: listHash }, optional: true }),
+    /** The user looked in Google Cloud: this piece nobody was sure of is not there. Deletes nothing. */
+    checkedGone: (id, listHash) => call("/api/cleanup/checked", { method: "POST", body: { id, confirm: true, list_hash: listHash } }),
     /** Sent as the tab closes, so nobody waits for the answer. */
     end() {
       Promise.resolve(fetcher("/api/session/end", { method: "POST", headers: { ...keys.headers() }, keepalive: true })).catch(() => {});

@@ -87,8 +87,34 @@ def test_one_made_again_under_the_same_name_is_left_alone(row):
     google.remake()
     [piece] = mine(book, row)
     [done] = clean(google, book, [piece])
-    assert done.outcome == "left" and "not the one I made" in done.message
+    known_id = bool(piece.proof.get("id"))
+    assert done.outcome == "left" and ("not the one I made" if known_id else "My mark is not on this one") in done.message
     assert google.deletes == [] and google.live and mine(book, row) == [piece]
+
+
+def test_a_paid_server_that_lost_its_label_is_said_in_red_and_not_called_somebody_elses():
+    google, book, _ = run(vertex("cloud_sql.create_instance"))
+    google.live["settings"]["userLabels"] = {}
+    [done] = clean(google, book, book.pieces)
+    assert done.outcome == "left" and "not the one I made" not in done.message and "cost money" in done.warning
+
+
+@pytest.mark.parametrize("kind", ["compute.create_vm", "cloud_run.deploy_service"])
+def test_a_label_copied_onto_a_new_one_is_not_enough_when_google_gives_an_id(kind):
+    google, book, _ = run(vertex(kind))
+    [piece] = book.pieces
+    google.put([f"--labels={pieces.MARK}={piece.proof['mark']}"])
+    [done] = clean(google, book, [piece])
+    assert done.outcome == "left" and google.deletes == []
+
+
+def test_a_file_replaced_before_we_read_its_id_is_not_ours():
+    row = replace(vertex("storage.upload_blob"), answer=lambda _doc: {})  # `gcloud storage cp` answers nothing.
+    google = Google(row)
+    google.swap_after = True
+    _google, book, _ = run(row, google=google)
+    clean(google, book, book.pieces)
+    assert google.deletes == [] and "id" not in book.pieces[0].proof
 
 
 @pytest.mark.parametrize("row", [r for r in removable if r.named_by_google], ids=lambda r: r.id)
@@ -112,15 +138,91 @@ def test_a_create_that_was_cut_off_is_never_forgotten(row, ends):
     assert done.outcome == ("removed" if row.marked else "by_hand") and len(google.deletes) == int(row.marked)
 
 
+# Google makes these in the background, so for a while nobody can see them.
+BACKGROUND = {
+    "artifacts.create_repo", "cloud_run.deploy_service", "cloud_sql.create_instance", "compute.create_vm", "compute.snapshot_disk", "firestore.create_db",
+    "gke.create_autopilot_cluster", "vertex.deploy_model", "vpc.create_network", "vpc.create_subnet", "vpc.create_firewall_rule", "vpc.create_serverless_connector",
+}
+
+
 @every
-def test_a_cut_off_create_that_made_nothing_goes_once_google_says_so(row):
+def test_a_cut_off_create_that_cannot_be_seen_is_gone_only_when_google_makes_it_at_once(row):
     google, book, _ = run(row, ends="timeout", makes=False)
     [piece] = mine(book, row)
-    # No undeploy ever ran and the endpoint is there, so for that one "not on it" is the answer.
     assert piece.left == "unsure"
-    outcome = [r.outcome for r in clean(google, book, [piece]) if r.piece.id == piece.id]
-    findable = bool(pieces.look_command(row.id, piece.where, PROJECT))
-    assert outcome == ["gone" if findable else "by_hand"] and google.deletes == []
+    [done] = [r for r in clean(google, book, [piece]) if r.piece.id == piece.id]
+    at_once = bool(pieces.look_command(row.id, piece.where, PROJECT)) and row.id not in BACKGROUND
+    assert (done.outcome == "gone") is at_once and google.deletes == []
+    assert bool(mine(book, row)) is not at_once
+
+
+@pytest.mark.parametrize("row", [r for r in ROWS if r.id in BACKGROUND], ids=lambda r: r.id)
+def test_one_that_shows_up_late_is_still_ours_to_find(row):
+    """The first clean-up is too early, the second one finds it."""
+    google, book, _ = run(row, ends="timeout", makes=False)
+    [piece] = mine(book, row)
+    [early] = [r for r in clean(google, book, [piece]) if r.piece.id == piece.id]
+    paid = piece.cost == "paid"
+    assert early.status != "gone" and "can't see it" in early.message and bool(early.warning) is paid
+    [shown] = [r for r in clean_up.standing(book) if r["id"] == piece.id]
+    assert shown["left"] == "unsure" and "Not sure" in shown["note"] and bool(shown["warning"]) is paid and shown["can_say_gone"]
+    assert shown["console_url"].startswith("https://console.cloud.google.com/")
+    google.put([f"--labels={pieces.MARK}={piece.proof.get('mark', '')}", f"--deployed-model-id={piece.where.get('deployed_model', '')}"])
+    [late] = [r for r in clean(google, book, [piece]) if r.piece.id == piece.id]
+    assert late.outcome == ("removed" if row.marked else "by_hand") and len(google.deletes) == int(row.marked)
+    google.live = None  # The user deletes the ones nobody can prove. It was seen, so now "not there" is an answer.
+    clean(google, book, book.pieces)
+    assert mine(book, row) == []
+
+
+def test_a_model_that_is_still_starting_keeps_its_endpoint_ours():
+    google, book, _ = run(vertex("vertex.deploy_endpoint"))
+    end, model = book.pieces
+    book.add(replace(model, left="unsure"))
+    google.refuse_delete = "ERROR: (gcloud.ai.endpoints.delete) FAILED_PRECONDITION: the endpoint is busy"
+    google.live["deployedModels"] = []
+    done = {r.piece.action: r for r in clean(google, book, book.pieces)}
+    assert done["vertex.deploy_endpoint"].outcome == "failed" and done["vertex.deploy_model"].outcome == "left"
+    assert [p.action for p in book.pieces] == ["vertex.deploy_endpoint", "vertex.deploy_model"]
+    google.refuse_delete, google.live["deployedModels"] = "", [{"id": model.where["deployed_model"]}]
+    assert {r.outcome for r in clean(google, book, book.pieces)} == {"removed"} and book.pieces == []
+
+
+@pytest.mark.parametrize("delete, params", [("compute.delete_vm", {"instance": "demo-vm", "zone": "us-central1-a"})])
+def test_a_delete_in_the_chat_that_finds_nothing_does_not_forget_it_either(delete, params):
+    google, book, _ = run(vertex("compute.create_vm"), ends="timeout", makes=False)
+    step = {"id": "s1", "action": delete, "params": params, "depends_on": []}
+    with ledger.using(book):
+        execute_plan({"project": PROJECT, "region": REGION, "create_resources": True, "steps": [step]}, approved=["s1"])
+    assert [p.left for p in book.pieces] == ["unsure"]
+
+
+# --- "I checked, it's gone" ---
+
+
+def test_the_user_can_say_it_is_gone():
+    google, book, _ = run(vertex("cloud_sql.create_instance"), ends="timeout", makes=False)
+    [piece] = book.pieces
+    book.add(replace(piece, id="db", action="cloud_sql.create_database", where={"instance": "demo-sql", "database": "shop"}))
+    google.commands.clear()
+    results = clean_up.say_gone(book, piece.id)
+    assert {r.outcome for r in results} == {"checked"} and {r.status for r in results} == {"gone"} and len(results) == 2
+    assert book.pieces == [] and google.deletes == [] and len(google.commands) == 1  # It looks once more.
+
+
+def test_the_users_word_is_not_enough_while_google_still_shows_it():
+    google, book, _ = run(vertex("cloud_sql.create_instance"), ends="timeout")
+    [result] = clean_up.say_gone(book, book.pieces[0].id)
+    assert result.outcome == "left" and "still see it" in result.message and result.warning and len(book.pieces) == 1
+
+
+def test_a_piece_we_made_for_sure_cannot_be_talked_off_the_list():
+    google, book, _ = run(vertex("compute.create_vm"))
+    google.live = None
+    [result] = clean_up.say_gone(book, book.pieces[0].id)
+    assert result.outcome == "left" and len(book.pieces) == 1
+    with pytest.raises(clean_up.NotOnTheList):
+        clean_up.say_gone(book, "demo-vm")
 
 
 @every
@@ -133,16 +235,39 @@ def test_a_cut_off_create_that_met_somebody_elses_piece_never_deletes_it(row):
 
 
 @every
-@pytest.mark.parametrize("why", REFUSED)
+@pytest.mark.parametrize("why", ["permission", "argument"])
 def test_what_google_clearly_refused_is_not_listed(row, why):
     _google, book, _result = run(row, ends=REFUSED[why], makes=False)
     assert mine(book, row) == []
 
 
-@pytest.mark.parametrize("row", [r for r in ROWS if r.marked], ids=lambda r: r.id)
-def test_already_exists_after_gcloud_tried_twice_is_still_ours(row):
-    _google, book, _ = run(row, ends=REFUSED["exists"])
-    assert len(mine(book, row)) == 1
+@pytest.mark.parametrize("row", [r for r in ROWS if r.make.startswith("gcloud")], ids=lambda r: r.id)
+def test_already_exists_right_after_it_was_not_there_is_about_ours(row):
+    """gcloud repeats a create by itself. A mark that can be read proves it, and without one it is not sure."""
+    google, book, _ = run(row, ends=REFUSED["exists"])
+    [piece] = mine(book, row)
+    knows = row.marked and row.id != "vertex.upload_model"  # Its id was in the answer that got lost.
+    assert piece.unsure is not knows
+    clean(google, book, [piece])
+    assert len(google.deletes) == int(knows)
+
+
+@pytest.mark.parametrize("row", [r for r in ROWS if r.marked and r.look and r.id != "vertex.deploy_model"], ids=lambda r: r.id)
+def test_already_exists_with_a_mark_nobody_can_read_is_not_sure(row):
+    google = Google(row, ends=REFUSED["exists"])
+    google.blind_after = True
+    _google, book, _ = run(row, google=google)
+    assert [p.left for p in mine(book, row)] == ["unsure"]
+
+
+@pytest.mark.parametrize("row", [r for r in ROWS if r.look and not r.named_by_google and r.id != "vertex.upload_model"], ids=lambda r: r.id)
+def test_already_exists_because_somebody_else_has_it_is_not_listed(row):
+    google = Google(row, ends=REFUSED["exists"], makes=False)
+    google.watch = lambda: google.put([]) if row.marked else None  # It came between our look and our create.
+    if not row.marked:
+        google.put([])
+    _google, book, _ = run(row, google=google)
+    assert mine(book, row) == [] and google.deletes == []
 
 
 @every

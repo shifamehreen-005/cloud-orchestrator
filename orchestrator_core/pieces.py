@@ -8,11 +8,12 @@ live piece right before the delete. There are three kinds:
 - Google's own id, which Google never uses twice, read from the answer to our create,
 - the name itself, where Google makes the name up.
 
-Flags checked with `gcloud ... --help` (526.0.1). `gcloud monitoring policies` is not in that version, only
-in `gcloud alpha`, so there an alert can't be made or looked at, and clean-up leaves it to you. Fields checked in Google's references:
+Commands and flags are checked by scripts/check_commands.py. `gcloud monitoring policies` came in gcloud 549, so with
+an older one an alert can't be made or looked at, and clean-up leaves it to you. Fields checked in Google's references:
 labels https://cloud.google.com/resource-manager/docs/labels-overview,
 service account uniqueId https://cloud.google.com/iam/docs/reference/rest/v1/projects.serviceAccounts,
-Compute ids https://cloud.google.com/compute/docs/reference/rest/v1/networks,
+Compute ids https://cloud.google.com/compute/docs/reference/rest/v1/networks and .../v1/instances,
+Cloud Run metadata.uid https://cloud.google.com/run/docs/reference/rest/v1/ObjectMeta,
 Firestore uid and etag https://cloud.google.com/firestore/docs/reference/rest/v1/projects.databases,
 file generations https://cloud.google.com/storage/docs/request-preconditions,
 Cloud SQL userLabels https://cloud.google.com/sql/docs/mysql/admin-api/rest/v1/instances,
@@ -59,6 +60,7 @@ class Kind:
     over: Optional[Callable[[Mapping[str, Any]], bool]] = None  # There, but finished.
     absent: Optional[Callable[[Mapping[str, Any], Where], bool]] = None  # What holds it is there, and it is not.
     strangers: Optional[Callable[[Mapping[str, Any]], set[str]]] = None  # What it holds, by id.
+    later: bool = False  # Google finishes it in the background, so for a while nobody can see it.
     untouched: Optional[Callable[[Mapping[str, Any]], bool]] = None  # Asked only when its create had no clear end.
 
 
@@ -68,7 +70,7 @@ def _gcloud(*words: str) -> Callable[[Where], list[str]]:
 
 
 def _bq(what: str, name: str) -> Callable[[Where], list[str]]:
-    return lambda where: ["bq", "show", what, name.format(**where)]
+    return lambda where: ["bq", "show", *([what] if what else []), name.format(**where)]
 
 
 def _last(value: Any) -> str:
@@ -120,41 +122,41 @@ _ENDPOINT = _gcloud("ai", "endpoints", "describe", "{endpoint}", "--region={regi
 
 KINDS: dict[str, Kind] = {
     "artifacts.create_repo": Kind(
-        ("repository", "location"), "artifacts.delete_repo", flags=_LABEL, mark="labels",
+        ("repository", "location"), "artifacts.delete_repo", later=True, flags=_LABEL, mark="labels",
         look=_gcloud("artifacts", "repositories", "describe", "{repository}", "--location={location}")),
     "artifacts.build_image": Kind(("repository", "location", "image"), parent="artifacts.create_repo"),
     "bigquery.create_dataset": Kind(
         ("dataset",), "bigquery.delete_dataset", look=_bq("--dataset", "{project}:{dataset}"), flags=_BQ_LABEL, mark="labels"),
     "bigquery.create_table": Kind(
         ("dataset", "table"), "bigquery.delete_table", parent="bigquery.create_dataset",
-        look=_bq("--table", "{project}:{dataset}.{table}"), flags=_BQ_LABEL, mark="labels"),
+        look=_bq("", "{project}:{dataset}.{table}"), flags=_BQ_LABEL, mark="labels"),
     "cloud_deploy.promote_release": Kind(),
     # `run deploy` also changes a service that is there. A fresh one is at its first generation.
     "cloud_run.deploy_service": Kind(
-        ("service", "region"), "cloud_run.delete_service", flags=_LABEL, mark="metadata.labels",
+        ("service", "region"), "cloud_run.delete_service", later=True, flags=_LABEL, mark="metadata.labels", uid="metadata.uid",
         look=_gcloud("run", "services", "describe", "{service}", "--region={region}"),
         untouched=lambda now: str(_field(now, "metadata.generation")) == "1"),
     # gcloud can't label a server, so the handler does it with the Admin API, right after the create.
     "cloud_sql.create_instance": Kind(
-        ("instance",), "cloud_sql.delete_instance", look=_gcloud("sql", "instances", "describe", "{instance}"), mark="settings.userLabels"),
+        ("instance",), "cloud_sql.delete_instance", later=True, look=_gcloud("sql", "instances", "describe", "{instance}"), mark="settings.userLabels"),
     "cloud_sql.create_database": Kind(("instance", "database"), parent="cloud_sql.create_instance"),
     "cloud_sql.create_user": Kind(("instance", "username", "host"), parent="cloud_sql.create_instance"),
     "compute.create_vm": Kind(
-        ("instance", "zone"), "compute.delete_vm", flags=_LABEL, mark="labels",
+        ("instance", "zone"), "compute.delete_vm", later=True, flags=_LABEL, mark="labels", uid="id",
         look=_gcloud("compute", "instances", "describe", "{instance}", "--zone={zone}")),
-    "compute.snapshot_disk": Kind(("snapshot",), look=_gcloud("compute", "snapshots", "describe", "{snapshot}")),
+    "compute.snapshot_disk": Kind(("snapshot",), later=True, look=_gcloud("compute", "snapshots", "describe", "{snapshot}")),
     "dataflow.launch_flex_template": Kind(
-        (), "dataflow.cancel_job", named=_job, look=_gcloud("dataflow", "jobs", "describe", "{job_id}", "--region={region}"),
+        (), "dataflow.cancel_job", later=True, named=_job, look=_gcloud("dataflow", "jobs", "describe", "{job_id}", "--region={region}"),
         itself=lambda now, where: now.get("id") == where["job_id"],
         over=lambda now: str(now.get("currentState") or now.get("state")).upper().replace("JOB_STATE_", "") in _DONE),
     "dataproc.submit_pyspark_batch": Kind(("batch", "region")),
     "firestore.create_db": Kind(
-        ("database",), "firestore.delete_db", look=_gcloud("firestore", "databases", "describe", "--database={database}"),
+        ("database",), "firestore.delete_db", later=True, look=_gcloud("firestore", "databases", "describe", "--database={database}"),
         uid="uid", guard=("--etag", "etag")),
     "firestore.seed_docs": Kind(("database", "collection"), parent="firestore.create_db"),
     "firestore.export_gcs": Kind(),
     "gke.create_autopilot_cluster": Kind(
-        ("cluster", "region"), "gke.delete_cluster", flags=_LABEL, mark="resourceLabels",
+        ("cluster", "region"), "gke.delete_cluster", later=True, flags=_LABEL, mark="resourceLabels",
         look=_gcloud("container", "clusters", "describe", "{cluster}", "--region={region}")),
     "gke.helm_install": Kind(("cluster", "region", "release", "namespace"), parent="gke.create_autopilot_cluster"),
     "iam.create_sa": Kind(
@@ -191,26 +193,26 @@ KINDS: dict[str, Kind] = {
     "vertex.train_custom": Kind(),
     # One step of vertex.deploy_endpoint can make three things. Each is listed on its own.
     "vertex.upload_model": Kind(
-        ("region",), "vertex.delete_model", named=_model, answer=_answered("model", "model", "name"), called="model_display_name",
+        ("region",), "vertex.delete_model", later=True, named=_model, answer=_answered("model", "model", "name"), called="model_display_name",
         flags=_LABEL, mark="labels", look=_gcloud("ai", "models", "describe", "{model}", "--region={region}")),
     "vertex.deploy_endpoint": Kind(
-        ("region",), "vertex.delete_endpoint", named=_endpoint, answer=_answered("endpoint", "name"), look=_ENDPOINT,
+        ("region",), "vertex.delete_endpoint", later=True, named=_endpoint, answer=_answered("endpoint", "name"), look=_ENDPOINT,
         itself=lambda now, where: _last(now.get("name")) == where["endpoint"], strangers=_deployed),
     "vertex.deploy_model": Kind(
-        ("region",), "vertex.undeploy_model", parent="vertex.deploy_endpoint", goes_along=True, called="model_display_name",
+        ("region",), "vertex.undeploy_model", later=True, parent="vertex.deploy_endpoint", goes_along=True, called="model_display_name",
         flags=("--deployed-model-id={mark}",), look=_ENDPOINT,
         itself=lambda now, where: where["deployed_model"] in _deployed(now),
         absent=lambda now, where: where["deployed_model"] not in _deployed(now)),
     "vpc.create_network": Kind(
-        ("network",), "vpc.delete_network", look=_gcloud("compute", "networks", "describe", "{network}"), uid="id"),
+        ("network",), "vpc.delete_network", later=True, look=_gcloud("compute", "networks", "describe", "{network}"), uid="id"),
     "vpc.create_subnet": Kind(
-        ("subnet", "region"), "vpc.delete_subnet", uid="id",
+        ("subnet", "region"), "vpc.delete_subnet", later=True, uid="id",
         look=_gcloud("compute", "networks", "subnets", "describe", "{subnet}", "--region={region}")),
     "vpc.create_firewall_rule": Kind(
-        ("name",), "vpc.delete_firewall_rule", uid="id", look=_gcloud("compute", "firewall-rules", "describe", "{name}")),
+        ("name",), "vpc.delete_firewall_rule", later=True, uid="id", look=_gcloud("compute", "firewall-rules", "describe", "{name}")),
     # Google shows no id for a connector and it takes no label, so nothing can prove that it is ours.
     "vpc.create_serverless_connector": Kind(
-        ("connector", "region"), "vpc.delete_serverless_connector",
+        ("connector", "region"), "vpc.delete_serverless_connector", later=True,
         look=_gcloud("compute", "networks", "vpc-access", "connectors", "describe", "{connector}", "--region={region}")),
 }
 

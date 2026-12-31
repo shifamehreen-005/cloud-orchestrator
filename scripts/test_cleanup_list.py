@@ -160,3 +160,19 @@ def test_when_the_second_look_fails_it_does_not_say_deleted(one_bucket, capsys):
     assert cleanup.run_cleanup(BY_PREFIX, prompt=lambda _m: "demo") == 1
     out = capsys.readouterr().out
     assert "deleted bucket" not in out and "couldn't check" in out
+
+
+# --- pieces nobody is sure of ---
+
+
+@pytest.mark.parametrize("word, left", [("gone", 0), ("yes", 1), ("", 1), ("no", 1)])
+def test_it_asks_about_a_piece_nobody_can_see_and_only_gone_takes_it_off(one_bucket, capsys, word, left):
+    ledger.saved().drop(["id1"])
+    ledger.saved().add(ledger.Piece("id2", "cloud_sql.create_instance", "demo-sql", "demo-project", "us-central1",
+                                    {"instance": "demo-sql"}, "paid", 1.0, 2.0, left="unsure"))
+    one_bucket.on("gcloud", "sql", "instances", "describe", returncode=1, stderr="ERROR: (gcloud.x) HTTPError 404: it does not exist")
+    answers = iter(["yes", word])
+    assert cleanup.run_cleanup([], prompt=lambda _m: next(answers)) == left
+    out = capsys.readouterr().out
+    assert "Not sure" in out and "cost money" in out and "https://console.cloud.google.com/" in out
+    assert len(ledger.saved().pieces) == left and deletes(one_bucket) == []

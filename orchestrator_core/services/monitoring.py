@@ -1,8 +1,10 @@
 """Cloud Monitoring dashboards and alerting policies.
 
 Dashboards chart the plan's real resources. Cloud Run widgets are added only
-when a Cloud Run service name is supplied. Alerting uses GA
-``gcloud monitoring policies`` (not alpha).
+when a Cloud Run service name is supplied. Alerting uses
+``gcloud monitoring policies``. It left alpha in gcloud 549.0.0 (2025-12-09), see
+https://cloud.google.com/sdk/docs/release-notes. The alpha form needs an extra component, so
+an older gcloud gets ``not_supported``, and the project check says it before the yes.
 """
 
 from __future__ import annotations
@@ -37,6 +39,21 @@ _DISPLAY_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9 ._-]{0,127}")
 _DASHBOARD_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}")
 _CLOUD_RUN = re.compile(r"[a-z](?:[-a-z0-9]{0,47}[a-z0-9])?")
 _DURATION_OK = re.compile(r"[0-9]+")
+
+
+ALERTS_SINCE = (549, 0, 0)
+ALERT_ACTIONS = frozenset({"monitoring.create_alert", "monitoring.delete_alert"})
+
+
+def alerts_problem(version: str = "") -> str:
+    """What to say when this gcloud has no command for alerts."""
+    now = f" (yours is {version})" if version else ""
+    return (f"Alerts need gcloud {ALERTS_SINCE[0]} or newer{now}. Run `gcloud components update` in your terminal, "
+            "or leave the alert out.")
+
+
+def _no_alerts(result: runner.RunResult) -> bool:
+    return not result.ok and "Invalid choice: 'policies'" in f"{result.stderr}\n{result.stdout}"
 
 
 class CreateDashboard(BaseModel):
@@ -565,6 +582,8 @@ def create_alert(p: CreateAlert, ctx: RunContext) -> ActionResult:
             "--format=json",
         ]
     )
+    if _no_alerts(listed):
+        return ActionResult("monitoring.create_alert", Status.NOT_SUPPORTED, p.display_name, alerts_problem())
     if not listed.ok:
         return _failed("monitoring.create_alert", p.display_name, listed.stderr)
     try:
@@ -718,4 +737,6 @@ def delete_alert(p: DeleteAlert, ctx: RunContext) -> ActionResult:
         return ActionResult(action_name, Status.DELETED, p.policy)
     if google_errors.not_found(deleted):
         return ActionResult(action_name, Status.DELETED, p.policy, "alert already absent")
+    if _no_alerts(deleted):
+        return ActionResult(action_name, Status.NOT_SUPPORTED, p.policy, alerts_problem())
     return _failed(action_name, p.policy, deleted.stderr)
