@@ -33,6 +33,16 @@ from cloud_orchestrator import load_env
 
 ISOLATED = {ISOLATED!r}
 AT_IMPORT = [name for name in ISOLATED if name in os.environ]
+FAKE_LLM_AT_IMPORT = os.environ.get("FAKE_LLM")
+
+
+def test_fake_llm_is_on_before_import():
+    assert FAKE_LLM_AT_IMPORT == "1"
+
+
+def test_monkeypatch_can_turn_fake_llm_off(monkeypatch):
+    monkeypatch.setenv("FAKE_LLM", "0")
+    assert os.environ["FAKE_LLM"] == "0"
 
 
 def test_shell_values_are_gone_before_import():
@@ -63,6 +73,7 @@ def test_pytest_ignores_dotenv_and_shell_values(tmp_path):
     env = {**os.environ, "PYTHONPATH": str(REPO_ROOT)}
     env.pop("PYTHON_DOTENV_DISABLED", None)
     env.update({name: "fake-from-shell" for name in ISOLATED})
+    env["FAKE_LLM"] = "0"
 
     result = subprocess.run(
         [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", str(tmp_path)],

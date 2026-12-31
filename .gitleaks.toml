@@ -1,0 +1,12 @@
+# Secret scanning rules. CI runs gitleaks with this file; see .github/workflows/ci.yml.
+# To allow a fake value used by a test, list that exact value. Never allow a path.
+title = "cloud-orchestrator"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "google-oauth-access-token"
+description = "Google OAuth access token"
+regex = '''ya29\.[0-9A-Za-z_\-]{20,}'''
+keywords = ["ya29."]

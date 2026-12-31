@@ -20,7 +20,7 @@ for _name in (
     os.environ.pop(_name, None)
 
 # Offline tests must not call Gemini. Agents constructed after this see the fake LLM.
-os.environ.setdefault("FAKE_LLM", "1")
+os.environ["FAKE_LLM"] = "1"
 
 from orchestrator_core.registry import discover
 

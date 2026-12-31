@@ -2,11 +2,12 @@ name: CI
 
 on:
   push:
-    branches: [main]
   pull_request:
 
 jobs:
   test:
+    # Tests run on pull requests and on pushes to main.
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -19,4 +20,45 @@ jobs:
           python -m pip install -r requirements.txt
           python -m pip install -e .
       - name: Run tests
-        run: python -m pytest -q
+        run: python -m pytest -q -n 4
+
+  secrets:
+    # Runs on every push and pull request. It does not scan the whole history,
+    # because old leaked keys are still there and cannot be removed.
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install gitleaks
+        env:
+          VERSION: "8.30.1"
+          SHA256: "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
+        run: |
+          file="gitleaks_${VERSION}_linux_x64.tar.gz"
+          cd "$RUNNER_TEMP"
+          curl -sSfLO "https://github.com/gitleaks/gitleaks/releases/download/v${VERSION}/${file}"
+          echo "${SHA256}  ${file}" | sha256sum -c -
+          tar -xzf "$file" gitleaks
+      - name: Scan the checked-out files
+        run: |
+          # checkout-index copies every tracked file, without the .git folder.
+          git checkout-index --all --prefix="$RUNNER_TEMP/tree/"
+          "$RUNNER_TEMP/gitleaks" dir "$RUNNER_TEMP/tree" --config .gitleaks.toml \
+            --redact --no-banner --verbose --ignore-gitleaks-allow
+      - name: Scan the new commits
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          # A new branch or tag has no base, and a force push can remove it.
+          if ! git cat-file -e "${BASE}^{commit}" 2>/dev/null; then
+            echo "No base commit. The files scan above is the only check."
+            exit 0
+          fi
+          "$RUNNER_TEMP/gitleaks" git . --config .gitleaks.toml \
+            --redact --no-banner --verbose --ignore-gitleaks-allow \
+            --log-opts="--diff-merges=first-parent ${BASE}..${HEAD}"
