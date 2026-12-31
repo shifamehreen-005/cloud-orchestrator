@@ -20,7 +20,6 @@ from cloud_orchestrator.agents.planner_agent import session as sess
 from cloud_orchestrator.agents.worker_hub_agent.execute_plan import (
     execute_plan,
     format_worker_reply,
-    reset_execution_state,
 )
 
 PROJECT = "demo-project"
@@ -184,7 +183,6 @@ def _blob(*parts: Any) -> str:
 
 def test_dorm_request_end_to_end_offline(monkeypatch):
     discover()
-    reset_execution_state()
     monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", PROJECT)
     monkeypatch.delenv("NAME_PREFIX", raising=False)
     monkeypatch.delenv("ALLOWED_PROJECTS", raising=False)

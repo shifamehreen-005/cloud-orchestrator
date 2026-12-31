@@ -12,7 +12,6 @@ from orchestrator_core.testing import fake_runner
 from cloud_orchestrator.adk_runtime import make_runner, run_chat_turn
 from cloud_orchestrator.agents.orchestrator.agent import build_workflow
 from cloud_orchestrator.agents.planner_agent import session as sess
-from cloud_orchestrator.agents.worker_hub_agent.execute_plan import reset_execution_state
 from cloud_orchestrator.fake_llm import install_fake_llm, set_planner_script
 
 PROJECT = "demo-project"
@@ -166,7 +165,6 @@ def _run(coro):
 
 def _prepare(monkeypatch, replies: list[Any]) -> None:
     discover()
-    reset_execution_state()
     monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", PROJECT)
     monkeypatch.setenv("FAKE_LLM", "1")
     monkeypatch.delenv("NAME_PREFIX", raising=False)

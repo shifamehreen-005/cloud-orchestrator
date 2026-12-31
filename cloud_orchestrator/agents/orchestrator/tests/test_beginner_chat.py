@@ -18,7 +18,6 @@ from cloud_orchestrator.agents.orchestrator.tests.test_conversation_ux import _h
 from cloud_orchestrator.agents.orchestrator.tests.test_consent import shown
 from cloud_orchestrator.agents.planner_agent import replies, session as sess
 from cloud_orchestrator.agents.planner_agent.planner import _system_prompt, plan_turn
-from cloud_orchestrator.agents.worker_hub_agent.execute_plan import reset_execution_state
 
 PROJECT = "demo-project"
 OFF_TOPIC = "I only help with Google Cloud. Tell me what you want to build."
@@ -30,13 +29,11 @@ HEADING = "A few questions"
 @pytest.fixture(autouse=True)
 def _env(monkeypatch):
     discover()
-    reset_execution_state()
     monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", PROJECT)
     monkeypatch.setenv("NAME_PREFIX", "demo")
     for name in ("GOOGLE_CLOUD_LOCATION", "ALLOWED_PROJECTS", "DRY_RUN"):
         monkeypatch.delenv(name, raising=False)
     yield
-    reset_execution_state()
 
 
 def step(action: str, sid: str = "s1", why: str = "", deps: tuple = (), **params: Any) -> dict[str, Any]:
@@ -511,7 +508,6 @@ def test_no_check_line_on_dry_run_failure_or_plan(monkeypatch):
     say("create a bucket", payload, state=state)
     assert "Check it" not in say("yes", state=state)[0]
     monkeypatch.delenv("DRY_RUN")
-    reset_execution_state()
     with fake_runner(strict=False) as cloud:
         _happy_cloud(cloud)
         cloud.on("gcloud", "storage", "buckets", "create", returncode=1, stderr="permission denied")

@@ -11,7 +11,6 @@ from orchestrator_core.testing import fake_runner
 
 from cloud_orchestrator.agents.orchestrator.conversation import run_turn
 from cloud_orchestrator.agents.planner_agent import session as sess
-from cloud_orchestrator.agents.worker_hub_agent.execute_plan import reset_execution_state
 
 PROJECT = "demo-project"
 PREFIX = "dorm"
@@ -140,7 +139,6 @@ def test_adk_agent_tool_is_available():
 
 def test_dorm_flow_asks_then_builds_results_card(monkeypatch):
     discover()
-    reset_execution_state()
     monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", PROJECT)
     monkeypatch.delenv("NAME_PREFIX", raising=False)
     monkeypatch.delenv("ALLOWED_PROJECTS", raising=False)
@@ -223,7 +221,6 @@ def test_dorm_flow_asks_then_builds_results_card(monkeypatch):
 
 def test_plan_only_then_create(monkeypatch):
     discover()
-    reset_execution_state()
     monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", PROJECT)
     steps = [{"id": "s1", "action": "pubsub.create_topic", "params": {"topic": "events"}, "depends_on": []}]
     model = Scripted(
@@ -259,7 +256,6 @@ def test_plan_only_then_create(monkeypatch):
 
 def test_followup_subscription_and_spanish(monkeypatch):
     discover()
-    reset_execution_state()
     monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", PROJECT)
     topic = {"id": "s1", "action": "pubsub.create_topic", "params": {"topic": "hola"}, "depends_on": []}
     sub = {

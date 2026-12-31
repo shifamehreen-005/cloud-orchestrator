@@ -30,7 +30,6 @@ _SPEC.loader.exec_module(_EXECUTE)
 
 execute_plan = _EXECUTE.execute_plan
 format_worker_reply = _EXECUTE.format_worker_reply
-reset_execution_state = _EXECUTE.reset_execution_state
 topo_sort = _EXECUTE.topo_sort
 
 PROJECT = "demo-project"
@@ -162,13 +161,11 @@ def _clean_registry(monkeypatch):
     monkeypatch.delenv("NAME_PREFIX", raising=False)
     monkeypatch.delenv("ALLOWED_PROJECTS", raising=False)
     monkeypatch.delenv("DRY_RUN", raising=False)
-    reset_execution_state()
     _unregister_fakes()
     _register_fakes()
     with fake_runner() as fr:
         yield fr
     _unregister_fakes()
-    reset_execution_state()
     CALLS.clear()
 
 
@@ -336,16 +333,15 @@ def test_read_only_does_not_enable_apis():
     assert CALLS == ["read:a"]
 
 
-def test_same_hash_returns_earlier_results():
+def test_the_same_plan_runs_again():
     with fake_runner() as fr:
         first = execute_plan(_plan())
         second = execute_plan(_plan())
     assert first["success"] is True
-    assert second["note"].startswith("plan_hash unchanged")
-    assert second["results"][0]["status"] == Status.CREATED.value
-    assert CALLS == [f"create:alpha:{PROJECT}"]
-    # One services list and one enable, both from the first run.
-    assert len(fr.commands) == 2
+    assert second["executed"] is True
+    assert CALLS == [f"create:alpha:{PROJECT}"] * 2
+    # A services list and an enable for each run.
+    assert len(fr.commands) == 4
 
 
 def test_same_hash_after_dry_run_then_create_runs():
@@ -358,7 +354,7 @@ def test_same_hash_after_dry_run_then_create_runs():
     assert CALLS == [f"create:alpha:{PROJECT}"]
 
 
-def test_changed_step_reruns_only_changed_fingerprint():
+def test_a_changed_plan_runs_every_step():
     first_steps = [
         {"id": "s1", "action": "fake.create", "params": {"name": "alpha"}, "depends_on": []},
         {"id": "s2", "action": "fake.read", "params": {"name": "keep"}, "depends_on": ["s1"]},
@@ -372,12 +368,11 @@ def test_changed_step_reruns_only_changed_fingerprint():
     ]
     with fake_runner():
         summary = execute_plan(_plan(steps=second_steps))
-    # s1 changed, and s2 depends on s1 so it re-runs too.
     assert CALLS == [f"create:beta:{PROJECT}", "read:keep"]
     assert summary["results"][0]["resource"] == "beta"
 
 
-def test_unchanged_independent_step_is_reused():
+def test_an_unchanged_step_runs_again_too():
     first_steps = [
         {"id": "s1", "action": "fake.create", "params": {"name": "alpha"}, "depends_on": []},
         {"id": "s2", "action": "fake.read", "params": {"name": "keep"}, "depends_on": []},
@@ -391,7 +386,7 @@ def test_unchanged_independent_step_is_reused():
     ]
     with fake_runner():
         execute_plan(_plan(steps=second_steps))
-    assert CALLS == [f"create:beta:{PROJECT}"]
+    assert CALLS == [f"create:beta:{PROJECT}", "read:keep"]
 
 
 def test_handler_exception_is_failed_and_redacted():

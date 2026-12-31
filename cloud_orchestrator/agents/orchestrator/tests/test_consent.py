@@ -16,7 +16,6 @@ from cloud_orchestrator.agents.orchestrator.conversation import _really_ran, rep
 from cloud_orchestrator.agents.orchestrator.tests.test_conversation_ux import _happy_cloud
 from cloud_orchestrator.agents.planner_agent import replies, session as sess
 from cloud_orchestrator.agents.worker_hub_agent import hub
-from cloud_orchestrator.agents.worker_hub_agent.execute_plan import reset_execution_state
 
 PROJECT = "demo-project"
 READ_ONLY = {"list", "describe", "get-iam-policy"}
@@ -36,13 +35,11 @@ DELETE = step("storage.delete_bucket", "s3", bucket="demo-old")
 @pytest.fixture(autouse=True)
 def _env(monkeypatch):
     discover()
-    reset_execution_state()
     monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", PROJECT)
     monkeypatch.setenv("NAME_PREFIX", "demo")
     for name in ("GOOGLE_CLOUD_LOCATION", "ALLOWED_PROJECTS", "DRY_RUN"):
         monkeypatch.delenv(name, raising=False)
     yield
-    reset_execution_state()
 
 
 def shown(state: dict[str, Any]) -> None:
@@ -313,7 +310,6 @@ def test_two_clicks_at_the_same_time_build_once():
     twin = Chat()
     twin.state = copy.deepcopy(chat.state)  # Both requests read the session before either wrote it.
     chat.say("yes")
-    reset_execution_state()
     assert twin.say("yes") == NO_PLAN
     assert twin.changes == []
 
@@ -322,7 +318,6 @@ def test_the_worker_tool_runs_an_agreed_plan_once():
     chat = Chat()
     chat.say("a place for photos", plan(BUCKET))
     chat.say("yes")
-    reset_execution_state()
     with fake_runner(strict=True) as cloud:
         assert hub.execute_session_plan(SimpleNamespace(state=chat.state))["executed"] is False
         assert cloud.commands == []
@@ -447,7 +442,9 @@ def test_a_claim_of_a_finished_build_is_removed(claim):
         chat = Chat()
         chat.state.update(json.loads(json.dumps(state)))
         reply = chat.say("tell me about it", {"kind": "answer", "reply": f"A bucket holds files. {claim}"})
-        assert reply == "A bucket holds files."
+        assert reply.startswith("A bucket holds files.") and claim not in reply
+        if not state:
+            assert reply == "A bucket holds files. Nothing has been built."
     chat = Chat()
     chat.state.update({})
     assert claim not in chat.say("photos", {"kind": "question", "questions": [f"{claim} What is it for?"]})
