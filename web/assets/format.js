@@ -30,9 +30,11 @@ export function parseSpans(line) {
 
 /** The chat says how to type a yes. On this page only the button sends one. */
 export function pointToButton(reply, agreeText) {
-  const parts = String(reply ?? "").split("\n\n");
-  const rest = agreeText ? parts.filter((part) => !part.includes(`**${agreeText}**`)) : parts;
-  return (rest.length < parts.length ? [...rest, "Your plan hasn't changed. Press **See the plan** to build it."] : parts).join("\n\n");
+  // In place, so the line about what was built stays last.
+  return String(reply ?? "").split("\n\n")
+    .map((part) => (agreeText && part.includes(`**${agreeText}**`) ? "Your plan hasn't changed. Press **See the plan** to build it." : part))
+    .filter((part, i, all) => part !== all[i - 1])
+    .join("\n\n");
 }
 
 export function parseReply(text) {

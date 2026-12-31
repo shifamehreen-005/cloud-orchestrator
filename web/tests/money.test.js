@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   BUDGET, DONE_NOTE, MONEY_NOTE, NO_BILLING, doneNote, moneyLines, WALLETS, afterCleanup, barText, cardLine, costText,
-  isBillingBlock, mayBuild, needsTick, safeConsoleUrl, safeGoogleUrl, standingFrom, tickText,
+  WAS_BUILT, isBillingBlock, mayBuild, mergeStanding, needsTick, safeConsoleUrl, safeGoogleUrl, standingFrom, tickText,
 } from "../assets/money.js";
 
 const LIMITS = "https://cloud.google.com/free/docs/free-cloud-features#free-tier-usage-limits";
@@ -148,4 +148,29 @@ test("Remove everything is only promised when it exists", () => {
   assert.doesNotMatch(today, /Remove everything/);
   assert.match(today, /coming soon/);
   assert.deepEqual(doneNote(true), DONE_NOTE);
+});
+
+test("a piece that was already gone leaves the list, with everything inside it", () => {
+  const card = (action, resource, status, extra = {}) => ({ action, resource, status, ...extra });
+  const db = card("cloud_sql.create_database", "shop", "created");
+  const known = standingFrom({ results: [card("storage.create_bucket", "a", "created"), db] });
+  const gone = card("storage.delete_bucket", "a", "ok", { outcome: "gone" });
+  const server = card("cloud_sql.delete_instance", "sql", "deleted", { outcome: "removed", took: ["cloud_sql.create_database:shop"] });
+  const progress = [
+    { kind: "step_end", action: "storage.create_bucket", message: "created a", status: "created", ts: 1 },
+    { kind: "step_end", action: "storage.delete_bucket", message: "ok a", status: "ok", ts: 2 },
+  ];
+  const results = [gone, server, card("storage.create_bucket", "a", "created"), db];
+  assert.deepEqual(standingFrom({ results, progress }), []);
+  assert.deepEqual(mergeStanding(known, { results: [gone, server], progress }), []);
+});
+
+test("a piece on the list keeps what the user must know", () => {
+  const results = [{ action: "compute.create_vm", resource: "vm", status: "created", note: "It has no public address." },
+    { action: "vertex.train_custom", resource: "t", status: "created", outcome: "asked", note: "" }];
+  const [vm, job] = standingFrom({ results });
+  assert.equal(vm.tell, "It has no public address.");
+  assert.equal(job.tell, "Asked for, not finished yet.");
+  const [later] = mergeStanding([vm], { results: [] });
+  assert.deepEqual([later.tell, later.note], ["It has no public address.", WAS_BUILT]);
 });

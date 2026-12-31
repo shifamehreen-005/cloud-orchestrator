@@ -103,21 +103,25 @@ export const tickText = (pieces) => ["I agree.",
   ...pieces.filter(ownApproval).map((p) => (p.approval ? `${p.approval.replace(/`/g, "")}.` : `${p.why || p.label}${p.name ? ` (${p.name})` : ""}.`))].join(" ");
 export const mayBuild = (pieces, ticked) => pieces.length > 0 && (ticked || !needsTick(pieces));
 
+const wentAway = (r) => r.status === "deleted" || r.outcome === "removed" || r.outcome === "gone";
+/** The pieces a delete took along, such as the databases on a server, by "action:name". */
+const tookAlong = (results) => new Set(results.filter(wentAway).flatMap((r) => r.took || []));
+
 const MADE = new Set(["created", "exists_owned", "updated"]);
 // These act on something that already exists, so they are not pieces of their own.
 const NOT_A_PIECE = /\.(delete|list|get|pull|publish|set|grant|update|access|cancel|stop|insert|seed|export|upload|promote|scale|rollback)/;
 
 function deletedLast(service, name, progress) {
-  let last = "";
+  let last = true;
   let at = -1;
   for (const e of progress || []) {
     if (e.kind !== "step_end" || String(e.action).split(".")[0] !== service) continue;
     if (String(e.message).split(" ").pop() === name && e.ts >= at) {
       at = e.ts;
-      last = e.status;
+      last = e.status === "deleted" || (e.status === "ok" && /\.delete_/.test(e.action));
     }
   }
-  return !last || last === "deleted";
+  return last;
 }
 
 /** Pieces from this session that still exist. */
@@ -125,8 +129,10 @@ export function standingFrom(snap) {
   if (Array.isArray(snap?.standing)) return snap.standing;
   const results = Array.isArray(snap?.results) ? snap.results : [];
   const service = (r) => String(r.action).split(".")[0];
-  const deleted = new Set(results.filter((r) => r.status === "deleted").map((r) => `${service(r)}:${r.resource}`));
+  const deleted = new Set(results.filter(wentAway).map((r) => `${service(r)}:${r.resource}`));
+  const took = tookAlong(results);
   return results
+    .filter((r) => !took.has(`${r.action}:${r.resource}`))
     .filter((r) => MADE.has(r.status) && r.resource && !NOT_A_PIECE.test(r.action))
     .filter((r) => !deleted.has(`${service(r)}:${r.resource}`) || !deletedLast(service(r), r.resource, snap.progress))
     .map((r) => ({
@@ -137,6 +143,7 @@ export function standingFrom(snap) {
       cost: r.cost,
       console_url: r.console_url,
       can_remove: true,
+      tell: r.note || (r.outcome === "asked" ? "Asked for, not finished yet." : ""),
     }));
 }
 
@@ -151,10 +158,13 @@ const same = (a, b) => a.id === b.id || (Boolean(a.name && b.name) && sameName(a
 export function mergeStanding(known, snap) {
   const now = standingFrom(snap);
   const service = (action) => String(action).split(".")[0];
-  const deleted = (Array.isArray(snap?.results) ? snap.results : []).filter((r) => r.status === "deleted" && r.resource);
+  const results = Array.isArray(snap?.results) ? snap.results : [];
+  const deleted = results.filter((r) => wentAway(r) && r.resource);
+  const took = tookAlong(results);
   const kept = known
     .filter((p) => !now.some((x) => same(x, p)))
     .filter((p) => !deleted.some((r) => service(r.action) === service(p.action) && sameName(r.resource, p.name)))
+    .filter((p) => !took.has(`${p.action}:${p.name}`))
     .map((p) => ({ ...p, can_remove: false, note: p.note || WAS_BUILT }));
   return [...now, ...kept];
 }

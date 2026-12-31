@@ -10,6 +10,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 from typing import Any, Callable, Optional
 
+from orchestrator_core import notes as result_notes
 from orchestrator_core import secrecy
 from orchestrator_core.events import emit
 from orchestrator_core.messages import (
@@ -225,7 +226,7 @@ def reply_from_state(state: Any, latest: str = "") -> str:
             if failed:
                 first = failed[0]
                 text += "\n\n" + error_card(
-                    str(first.get("message") or first.get("status") or "A step did not finish."),
+                    result_notes.note(first, language) or str(first.get("status") or "A step did not finish."),
                     "Tell me how you want to fix that step, then ask me to try again."
                     if language != "es"
                     else "Dime cómo quieres corregir ese paso y pide intentarlo de nuevo.",

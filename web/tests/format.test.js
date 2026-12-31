@@ -29,6 +29,9 @@ test("an answer points to the yes button, not to typing yes", () => {
   assert.equal(pointToButton(reply, "yes"), "A bucket holds files.\n\nYour plan hasn't changed. Press **See the plan** to build it.");
   assert.equal(pointToButton(reply, ""), reply);
   assert.equal(pointToButton("Hi", "yes"), "Hi");
+  // What was built stays the last line.
+  const line = "Built in this chat: nothing yet.";
+  assert.equal(pointToButton(`${reply}\n\n${line}`, "yes"), `A bucket holds files.\n\nYour plan hasn't changed. Press **See the plan** to build it.\n\n${line}`);
 });
 
 test("tables, code and command blocks are kept", () => {

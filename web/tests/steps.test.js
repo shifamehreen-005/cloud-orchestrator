@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  blockSpots, buildTitle, cloudTitle, describe, isYes, landing, planPieces, progressLine, shortName, stepStates, stillWorking, turnOutcome,
+  blockSpots, buildTitle, cloudTitle, describe, isYes, keepBuilt, landing, planPieces, progressLine, shortName, stepStates, stillWorking, turnOutcome,
 } from "../assets/steps.js";
 import { IDEAS, SAMPLE_COST } from "../assets/sample.js";
 
@@ -138,4 +138,34 @@ test("the title says when we can't be sure", () => {
   assert.equal(cloudTitle(0, [], true), "That was a practice run");
   assert.equal(cloudTitle(0, [{ state: "failed" }], false), "Nothing new was built");
   assert.equal(cloudTitle(0, [{ state: "failed" }, { state: "unknown" }], false), "We're not sure what got built");
+});
+
+test("after a delete the page says removed, not ready", () => {
+  const pieces = [{ id: "s1", action: "storage.delete_bucket", name: "a", label: "Delete files", removes: true }];
+  const end = { kind: "step_end", agent: "gcloud", step_id: "s1", action: "storage.delete_bucket", status: "deleted", message: "deleted a", ts: 1 };
+  assert.deepEqual(states(pieces, [end]), ["removed"]);
+  assert.equal(progressLine(end, pieces).text, "Delete files: removed");
+  const done = (extra) => [{ action: "storage.delete_bucket", resource: "a", status: "deleted", outcome: "removed", ...extra }];
+  assert.deepEqual(states(pieces, [end], done()), ["removed"]);
+  assert.deepEqual(states(pieces, [end], done({ status: "ok", outcome: "gone" })), ["gone"]);
+  assert.deepEqual(keepBuilt([{ state: "removed" }], [{ state: "waiting", message: "" }]).map((s) => s.state), ["removed"]);
+  assert.equal(cloudTitle(0, [], false, 1), "It's removed");
+  assert.equal(cloudTitle(0, [{ state: "failed" }], false, 1), "Some of it is removed");
+  assert.equal(cloudTitle(2, [], false, 1), "It's in your cloud");
+});
+
+test("something only asked for is not called ready", () => {
+  const pieces = [{ id: "s1", action: "vertex.train_custom", name: "t", label: "A model" }];
+  const end = { kind: "step_end", agent: "gcloud", step_id: "s1", action: "vertex.train_custom", status: "created", message: "created t", data: { outcome: "asked" }, ts: 1 };
+  assert.deepEqual(states(pieces, [end]), ["asked"]);
+  assert.equal(progressLine(end, pieces).text, "A model: asked for, not finished yet");
+  assert.deepEqual(states(pieces, [end], [{ action: "vertex.train_custom", resource: "t", status: "created", outcome: "asked" }]), ["asked"]);
+});
+
+test("what the user must know comes along, whatever the state", () => {
+  const pieces = planPieces(snap());
+  const [first] = stepStates(pieces, [], [{ action: "storage.create_bucket", resource: "dorm-photos", status: "exists_owned", message: "The bucket already exists. I could not check: its location.", note: "I could not check: its location." }]);
+  assert.deepEqual([first.state, first.message], ["ready", "I could not check: its location."]);
+  const [quiet] = stepStates(pieces, [], [{ action: "storage.create_bucket", resource: "dorm-photos", status: "created", message: "created in eu", note: "" }]);
+  assert.equal(quiet.message, "");
 });

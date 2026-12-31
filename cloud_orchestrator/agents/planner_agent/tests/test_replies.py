@@ -60,12 +60,12 @@ def answer(text: str, language: str = "en") -> str:
 
 @pytest.mark.parametrize("claim", REVIEWER + FRESH)
 def test_false_claims_are_dropped(claim):
-    assert answer(f"A bucket holds files. {claim}") == "A bucket holds files. Nothing has been built."
+    assert answer(f"A bucket holds files. {claim}") == "A bucket holds files."
 
 
 @pytest.mark.parametrize("claim", REVIEWER_ES + FRESH_ES)
 def test_false_claims_are_dropped_in_spanish(claim):
-    assert answer(f"Un cubo guarda archivos. {claim}", "es") == "Un cubo guarda archivos. No se ha construido nada."
+    assert answer(f"Un cubo guarda archivos. {claim}", "es") == "Un cubo guarda archivos."
 
 
 @pytest.mark.parametrize("text", NORMAL)
@@ -78,9 +78,9 @@ def test_normal_answers_do_not_change_in_spanish(text):
     assert answer(text, "es") == text
 
 
-def test_the_line_is_added_once():
+def test_every_claim_is_dropped():
     text = answer("Your bucket is online. Your VM is up. A bucket holds files.")
-    assert text == "A bucket holds files. Nothing has been built."
+    assert text == "A bucket holds files."
 
 
 def test_an_answer_that_is_only_a_claim_is_left_to_the_worker_results():
@@ -90,18 +90,18 @@ def test_an_answer_that_is_only_a_claim_is_left_to_the_worker_results():
 
 def test_not_supported_drops_claims_too():
     parsed = {"service": "Spanner", "reply": "Bucket is up."}
-    assert replies.message_text("not_supported", parsed, "en") == "I can't build Spanner yet. Nothing has been built."
+    assert replies.message_text("not_supported", parsed, "en") == "I can't build Spanner yet."
     parsed = {"service": "Spanner", "manual_steps": ["Open the console.", "Click Create. Your database is online."]}
     text = replies.message_text("not_supported", parsed, "en")
-    assert text.startswith("I can't build Spanner yet. Nothing has been built.\n")
+    assert text.startswith("I can't build Spanner yet.\n")
     assert "2. Click Create.\n" in text and "online" not in text
 
 
 @pytest.mark.parametrize(
     "question,shown",
     [
-        ("Your bucket is online. Which photos?", "Nothing has been built. Which photos?"),
-        ("Tu cubo está activo. ¿Qué fotos?", "No se ha construido nada. ¿Qué fotos?"),
+        ("Your bucket is online. Which photos?", "Built in this chat: nothing yet. Which photos?"),
+        ("Tu cubo está activo. ¿Qué fotos?", "Construido en este chat: nada todavía. ¿Qué fotos?"),
     ],
 )
 def test_questions_drop_claims_too(question, shown):

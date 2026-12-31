@@ -306,10 +306,10 @@ def _built() -> Chat:
 )
 def test_a_dropped_claim_is_replaced_by_what_is_true(payload):
     before = Chat().say("tell me", payload)
-    assert before.count("Nothing has been built.") == 1 and CLAIM not in before
+    assert before.count("Built in this chat: nothing yet.") == 1 and CLAIM not in before
     after = _built().say("tell me", payload)
-    assert after.count("Built earlier in this chat: `demo-photos`.") == 1
-    assert "Nothing has been built" not in after and CLAIM not in after
+    assert after.count("Built in this chat: `demo-photos`.") == 1
+    assert "nothing yet" not in after and CLAIM not in after
 
 
 def test_something_that_was_already_there_was_not_built():
@@ -319,7 +319,7 @@ def test_something_that_was_already_there_was_not_built():
         {"action": "iam.grant_role", "resource": PROJECT, "status": "updated"},
     ]
     reply = chat.say("tell me", {"kind": "answer", "reply": f"A bucket holds files. {CLAIM}"})
-    assert reply == "A bucket holds files. Nothing has been built."
+    assert reply == "A bucket holds files.\n\nBuilt in this chat: nothing yet."
 
 
 # D: already gone --------------------------------------------------------------

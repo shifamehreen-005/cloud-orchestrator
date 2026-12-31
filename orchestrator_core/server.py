@@ -32,7 +32,7 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Stre
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from orchestrator_core import secrecy
+from orchestrator_core import built, notes, secrecy
 from orchestrator_core.events import Event, subscribe
 from orchestrator_core.plain_words import type_name
 from orchestrator_core.registry import discover, get
@@ -230,6 +230,13 @@ def resource_cards(state: Mapping[str, Any], history: list[dict[str, Any]]) -> l
     cards: list[dict[str, Any]] = []
     seen: set[tuple[str, str]] = set()
 
+    # The databases on a deleted server went with it. Only the kept list knows.
+    took = {
+        (item.get("action"), item.get("resource")): item["took"]
+        for item in state.get("created_resources") or []
+        if isinstance(item, dict) and item.get("took")
+    }
+
     def add(item: Mapping[str, Any]) -> None:
         action = str(item.get("action") or "")
         resource = str(item.get("resource") or "")
@@ -245,6 +252,9 @@ def resource_cards(state: Mapping[str, Any], history: list[dict[str, Any]]) -> l
             "resource": resource,
             "status": status,
             "message": str(item.get("message") or ""),
+            "note": notes.note(item, language),  # What the user must know, or "".
+            "outcome": built.outcome(item),  # removed, gone, asked or "".
+            "took": took.get((action, resource), []),
             "purpose": meta["purpose"],
             "cost": meta["cost"] or str(item.get("cost") or ""),
             "maturity": meta["maturity"],
@@ -277,6 +287,7 @@ def resource_cards(state: Mapping[str, Any], history: list[dict[str, Any]]) -> l
 def progress_items(history: list[dict[str, Any]]) -> list[dict[str, Any]]:
     items = []
     for event in history:
+        data = event.get("data") if isinstance(event.get("data"), dict) else {}
         items.append(
             {
                 "kind": event.get("kind") or "",
@@ -285,6 +296,7 @@ def progress_items(history: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 "step_id": event.get("step_id") or "",
                 "action": event.get("action") or "",
                 "status": event.get("status") or "",
+                "outcome": data.get("outcome") or "",
                 "ts": event.get("ts") or 0,
             }
         )

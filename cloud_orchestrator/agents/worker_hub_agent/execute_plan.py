@@ -27,7 +27,7 @@ if str(_REPO_ROOT) not in sys.path:
 
 from pydantic import ValidationError
 
-from orchestrator_core import naming, plan_facts, runner, secrecy, validate
+from orchestrator_core import built, naming, plan_facts, runner, secrecy, validate
 from orchestrator_core.events import emit
 from orchestrator_core.messages import already_gone, resource_from_step
 from orchestrator_core.plan import Plan, PlanStep
@@ -424,6 +424,8 @@ def _tell_end(step: PlanStep, result: ActionResult, secrets: tuple[str, ...], st
     """Said as soon as this piece is finished, so the page can show it land."""
     resource = str(redact(result.resource, secrets))
     data: dict[str, Any] = {"resource": resource}
+    if became := built.outcome({"action": step.action, "status": result.status.value, "message": result.message}):
+        data["outcome"] = became  # So the page never calls a delete, or a job that is still going, ready.
     if started is not None:
         data["duration_s"] = time.time() - started
     emit(

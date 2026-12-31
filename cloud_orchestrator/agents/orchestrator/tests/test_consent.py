@@ -444,7 +444,7 @@ def test_a_claim_of_a_finished_build_is_removed(claim):
         reply = chat.say("tell me about it", {"kind": "answer", "reply": f"A bucket holds files. {claim}"})
         assert reply.startswith("A bucket holds files.") and claim not in reply
         if not state:
-            assert reply == "A bucket holds files. Nothing has been built."
+            assert reply == "A bucket holds files.\n\nBuilt in this chat: nothing yet."
     chat = Chat()
     chat.state.update({})
     assert claim not in chat.say("photos", {"kind": "question", "questions": [f"{claim} What is it for?"]})
@@ -465,10 +465,10 @@ def test_ordinary_facts_are_kept(text):
 def test_only_code_says_what_was_built_earlier():
     chat = Chat()
     claim = {"kind": "answer", "reply": "Your database is ready."}
-    assert chat.say("is it ready", claim) == "Nothing has been built in this chat yet."
+    assert chat.say("is it ready", claim).startswith("Built in this chat: nothing yet. [Check Google Cloud")
     chat.say("a place for photos", plan(BUCKET))
     chat.say("yes")
-    assert chat.say("is it ready", claim) == "Built earlier in this chat: `demo-photos`."
+    assert chat.say("is it ready", claim).startswith("Built in this chat: `demo-photos`. [Check Google Cloud")
 
 
 @pytest.mark.parametrize(

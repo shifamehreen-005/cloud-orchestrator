@@ -207,7 +207,7 @@ def test_spanner_says_so_and_offers_the_closest_thing():
     )
     assert reply == (
         "I can't build Cloud Spanner yet. The closest thing I can build is: Database. "
-        'To get a plan, say "add a database".'
+        'To get a plan, say "add a database".\n\nBuilt in this chat: nothing yet.'
     )
     assert nothing_to_build(state)
 
@@ -215,7 +215,7 @@ def test_spanner_says_so_and_offers_the_closest_thing():
 def test_what_is_a_bucket_is_answered():
     answer = "A bucket is a folder in the cloud. You put files in it. It is cheap. Extra sentence."
     reply, state = say("what is a bucket", {"kind": "answer", "reply": answer, "steps": []})
-    assert reply == "A bucket is a folder in the cloud. You put files in it. It is cheap."
+    assert reply == "A bucket is a folder in the cloud. You put files in it. It is cheap.\n\nBuilt in this chat: nothing yet."
     assert nothing_to_build(state)
 
 
@@ -307,7 +307,7 @@ def test_fixed_lines_in_spanish():
 
 def test_missing_or_unknown_kind_is_worked_out():
     for extra in ({}, {"kind": "banana"}):
-        assert say("what is a topic", {**extra, "reply": "It passes messages."})[0] == "It passes messages."
+        assert say("what is a topic", {**extra, "reply": "It passes messages."})[0] == "It passes messages.\n\nBuilt in this chat: nothing yet."
         assert "### Plan" in say("a bucket", {**extra, "reply": "ok", "steps": [BUCKET]})[0]
         assert say("hm", {**extra, "reply": "ok", "questions": ["What is it for?"]})[0] == "What is it for?"
         assert say("hm", {**extra, "reply": ""})[0] == WHAT
@@ -483,7 +483,7 @@ def test_normal_sentences_are_not_claims(text):
 def test_what_was_built_earlier_comes_from_results_not_from_the_model():
     state = {sess.CREATED_RESOURCES: [{"action": "storage.create_bucket", "resource": "demo-photos", "status": "created"}]}
     reply = say("did you make it", {"kind": "answer", "reply": "I created demo-photos and a database."}, state=state)[0]
-    assert reply == "Built earlier in this chat: `demo-photos`."
+    assert reply.startswith("Built in this chat: `demo-photos`. [Check Google Cloud to be sure.](")
 
 
 # 7. Check it in your Google Cloud -------------------------------------------

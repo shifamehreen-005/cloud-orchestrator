@@ -11,7 +11,7 @@ import os
 import re
 from typing import Any, Callable, Iterable, Optional
 
-from orchestrator_core import naming
+from orchestrator_core import built, naming
 from orchestrator_core.plain_words import type_name
 from orchestrator_core.plan import Plan, PlanStep
 from orchestrator_core.registry import Maturity, get
@@ -19,7 +19,7 @@ from orchestrator_core.registry import Maturity, get
 from .menu import _SERVICE_ALIASES, service_of
 
 # These replies end the turn. None of them can lead to a build.
-MESSAGE_KINDS = ("answer", "off_topic", "not_supported", "refused")
+MESSAGE_KINDS = ("answer", "status", "off_topic", "not_supported", "refused")
 DEFAULT_REGION = "us-central1"
 _MAX_SENTENCES = 3
 _MAX_REPLY = 500
@@ -248,7 +248,7 @@ def claims_work(text: str) -> bool:
 
 
 def nothing_built(language: str) -> str:
-    return _t(language, "Nothing has been built.", "No se ha construido nada.")
+    return built.line([], language)
 
 
 def _sentences(text: str) -> list[str]:
@@ -280,22 +280,16 @@ def _says_finished(sentence: str) -> bool:
 
 
 def short_reply(text: Any) -> str:
-    """At most three sentences of usable model text, or ""."""
-    return _without_claims(text)[0]
-
-
-def _without_claims(text: Any) -> tuple[str, bool]:
-    """The usable text, and whether a claim was dropped from it."""
+    """At most three sentences of usable model text without claims, or ""."""
     if not isinstance(text, str) or _JSONISH.search(text):
-        return "", False
+        return ""
     # Look for claims before links are cut, because a cut link can hide one.
-    sentences = _sentences(text)
-    true_ones = [s for s in sentences if not _is_claim(s)]
+    true_ones = [s for s in _sentences(text) if not _is_claim(s)]
     kept = [s for s in map(only_google_links, true_ones) if s]
     short = " ".join(kept[:_MAX_SENTENCES])
     if len(short) > _MAX_REPLY:
         short = short[:_MAX_REPLY].rsplit(" ", 1)[0].rstrip(".,;:") + "..."
-    return short, len(true_ones) < len(sentences)
+    return short
 
 
 def reply_kind(parsed: dict[str, Any]) -> str:
@@ -310,25 +304,21 @@ def reply_kind(parsed: dict[str, Any]) -> str:
     return "answer" if short_reply(parsed.get("reply")) else "question"
 
 
-def message_text(
-    kind: str, parsed: dict[str, Any], language: str, truth: Callable[[str], str] = nothing_built
-) -> str:
-    """The whole reply for a turn that is not a plan. "" means ask instead.
+def message_text(kind: str, parsed: dict[str, Any], language: str) -> str:
+    """The reply for a turn that is not a plan. "" means there is no usable text.
 
-    `truth` says what was really built. It takes the place of a dropped claim.
+    Claims are dropped. The planner then adds the line about what was really built.
     """
     if kind == "off_topic":
         return off_topic(language)
     if kind == "refused":
         return refused(language)
     if kind == "not_supported":
-        return _not_supported(parsed, language, truth)
-    short, dropped = _without_claims(parsed.get("reply"))
-    # With no text left, the planner answers from the worker results instead.
-    return f"{short} {truth(language)}" if short and dropped else short
+        return _not_supported(parsed, language)
+    return short_reply(parsed.get("reply"))
 
 
-def _not_supported(parsed: dict[str, Any], language: str, truth: Callable[[str], str]) -> str:
+def _not_supported(parsed: dict[str, Any], language: str) -> str:
     service = str(parsed.get("service") or "").strip()
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 /+.-]{1,39}", service):
         service = ""
@@ -347,11 +337,8 @@ def _not_supported(parsed: dict[str, Any], language: str, truth: Callable[[str],
         )
 
     raw_steps = parsed.get("manual_steps")
-    checked = [_without_claims(item) for item in (raw_steps if isinstance(raw_steps, list) else [])]
-    steps = [text for text, _dropped in checked if text][:_MAX_MANUAL_STEPS]
-    extra, extra_dropped = _without_claims(parsed.get("reply"))
-    if extra_dropped or any(dropped for _text, dropped in checked):
-        first += " " + truth(language)
+    steps = [t for t in map(short_reply, raw_steps if isinstance(raw_steps, list) else []) if t][:_MAX_MANUAL_STEPS]
+    extra = short_reply(parsed.get("reply"))
     if not steps:
         return f"{first} {extra}".strip()
     link = _allowed_link(str(parsed.get("link") or "").strip()) or _DOCS

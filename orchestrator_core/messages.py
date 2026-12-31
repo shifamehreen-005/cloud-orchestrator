@@ -12,6 +12,8 @@ import re
 from typing import Any, Iterable, Mapping, Sequence
 from urllib.parse import quote
 
+from orchestrator_core import built, notes as result_notes
+from orchestrator_core.built import already_gone
 from orchestrator_core.costs import cost_line, removes, tier, tier_label
 from orchestrator_core.plain_words import message_note, purpose, type_name
 from orchestrator_core.plan_facts import facts
@@ -107,6 +109,8 @@ def console_url(
         if secret:
             return f"{CONSOLE}/security/secret-manager/secret/{_seg(secret)}/versions{q}"
         return f"{CONSOLE}/security/secret-manager{q}"
+    if action == "iam.grant_role":
+        return f"{CONSOLE}/iam-admin/iam{q}"  # Who has access.
     if service == "iam":
         return f"{CONSOLE}/iam-admin/serviceaccounts{q}"
     if service in {"monitoring", "cloudmonitoring"}:
@@ -454,23 +458,26 @@ def progress_lines(
     return _t(language, "Progress: ", "Progreso: ") + " → ".join(parts)
 
 
+_ON_A_BUCKET = {"storage.create_bucket", "storage.set_lifecycle_rule", "storage.set_public_read"}
+
+
 def next_steps(
     results: Sequence[Mapping[str, Any]],
     language: str = "en",
 ) -> list[str]:
     steps: list[str] = []
-    by_action = {str(item.get("action") or ""): item for item in results or []}
+    results = built.there(built.after([], results or []))  # Only what is there now can be tried out.
     bucket = ""
     topic = ""
     dashboard = ""
-    for item in results or []:
+    for item in results:
         action = str(item.get("action") or "")
         resource = str(item.get("resource") or "")
-        if action.startswith("storage.") and resource:
+        if action in _ON_A_BUCKET and resource:
             bucket = resource
         if action == "pubsub.create_topic" and resource:
             topic = resource
-        if "dashboard" in action and resource:
+        if action == "monitoring.create_dashboard" and resource:
             dashboard = resource
     if bucket:
         steps.append(
@@ -497,13 +504,14 @@ def next_steps(
             )
         )
     if not steps:
-        steps.append(
-            _t(
-                language,
-                "Open each console link and confirm the resource is there.",
-                "Abre cada enlace de la consola y confirma que el recurso está ahí.",
+        if results:
+            steps.append(
+                _t(
+                    language,
+                    "Open each console link and confirm the resource is there.",
+                    "Abre cada enlace de la consola y confirma que el recurso está ahí.",
+                )
             )
-        )
         steps.append(
             _t(
                 language,
@@ -512,14 +520,6 @@ def next_steps(
             )
         )
     return steps[:3]
-
-
-_ALREADY_GONE = re.compile(r"\balready (?:absent|gone)\b", re.I)
-
-
-def already_gone(item: Mapping[str, Any]) -> bool:
-    """True when there was nothing to delete. The handlers say so in the message."""
-    return bool(_ALREADY_GONE.search(str(item.get("message") or ""))) and removes(str(item.get("action") or ""))
 
 
 def _step_of(item: Mapping[str, Any], plan: Mapping[str, Any] | None) -> dict[str, Any]:
@@ -600,8 +600,14 @@ def results_card(
         what = purpose(action, language, whys.get(str(step.get("id") or ""), ""))
         label = resource or type_name(action, language)
         link = f"[open]({url})" if language != "es" else f"[abrir]({url})"
-        gone = already_gone(item)
-        status = _t(language, "already gone", "ya no existía") if gone else status_label(str(item.get("status") or ""), language)
+        became = built.outcome(item)
+        gone = became in {"removed", "gone"}
+        status = {
+            "gone": _t(language, "already gone", "ya no existía"),
+            "asked": _t(language, "asked for, not finished", "pedido, sin terminar"),
+        }.get(became) or status_label(str(item.get("status") or ""), language)
+        if said := result_notes.note(item, language):
+            status += ". " + said.replace("|", "/")  # A bar would start a new cell.
         lines.append(
             f"| `{label}` | {what} | {'–' if gone else link} | {_cost_cell(action, language)} | {status} |"
         )

@@ -7,7 +7,7 @@ import { KEY_WARNING } from "./keyshape.js";
 import { keys } from "./keys.js";
 import {
   BUDGET, MONEY_NOTE, NO_BILLING, WALLETS, WALLET_QUESTION, WALLET_TITLE,
-  afterCleanup, cardLine, costText, doneNote, isBillingBlock, mayBuild, mergeStanding, moneyLines, needsTick, ownApproval, readyPieces, safeConsoleUrl, tickText,
+  afterCleanup, cardLine, costText, doneNote, isBillingBlock, mayBuild, mergeStanding, moneyLines, needsTick, ownApproval, readyPieces, safeConsoleUrl, sameName, tickText,
 } from "./money.js";
 import { running } from "./running.js";
 import { IDEAS, SAMPLE_COST } from "./sample.js";
@@ -364,11 +364,12 @@ function build() {
 
 const STATE_WORDS = {
   waiting: "Waiting", building: "Building…", ready: "Ready", built: "Was built. Check Google Cloud", practice: "Practice run, not built", approval: "Needs your yes",
+  removed: "Removed", gone: "Was already gone", asked: "Asked for, not finished yet",
   failed: "Didn't work", skipped: "Not started", unknown: "Not sure. Check Google Cloud",
 };
 const stateRow = (p, i) => {
   const { state, message } = S.states[i] || { state: "waiting" };
-  return h("li", { class: state }, h("div", null, h("strong", null, p.label), state === "failed" && message && h("div", { class: "small" }, plainText(message))), h("span", null, STATE_WORDS[state]));
+  return h("li", { class: state }, h("div", null, h("strong", null, p.label), message && h("div", { class: "small" }, plainText(message))), h("span", null, STATE_WORDS[state]));
 };
 
 function drawBuild() {
@@ -391,6 +392,10 @@ function drawBuild() {
 function drawCloud() {
   const list = standing();
   const tried = S.pieces.map((p, i) => ({ ...p, ...S.states[i] })).filter((p) => ["failed", "unknown", "approval", "skipped"].includes(p.state));
+  const did = S.pieces.map((p, i) => ({ ...p, ...S.states[i] }));
+  const removed = did.filter((p) => p.state === "removed" || p.state === "gone");
+  // The pieces on the list above show their own note.
+  const also = did.filter((p) => removed.includes(p) || (["asked", "ready"].includes(p.state) && !list.some((x) => x.action === p.action && x.name && p.name && sameName(x.name, p.name))));
   const practice = S.states.some((x) => x.state === "practice");
   if (S.cleared && !list.length) {
     return [h("h1", null, "All cleared away"),
@@ -405,12 +410,15 @@ function drawCloud() {
     : practice ? "Practice mode is on, so nothing was built this time."
       : !list.length ? (unsure ? "Look at the pieces below in Google Cloud." : "Nothing from this session is running.") : projectName() ? ["These are now in ", h("strong", null, projectName()), "."] : "These are now in your Google Cloud.";
   return [
-    h("h1", null, cloudTitle(list.length, tried, practice)),
+    h("h1", null, cloudTitle(list.length, tried, practice, removed.length)),
     h("p", null, text),
     noticeBox(), errorBox(),
     list.length > 0 && h("ul", { class: "plain lines" }, list.map((p) => h("li", null,
-      h("div", null, h("strong", null, labelOf(p)), h("div", { class: "small soft" }, [p.name, "Still running"].filter(Boolean).join(" · ")), p.note && h("div", { class: "small" }, plainText(p.note))),
+      h("div", null, h("strong", null, labelOf(p)), h("div", { class: "small soft" }, [p.name, "Still running"].filter(Boolean).join(" · ")), [p.tell, p.note].filter(Boolean).map((text) => h("div", { class: "small" }, plainText(text)))),
       !sample && toCloud(p.console_url)))),
+    !sample && also.length > 0 && [h("h2", { class: "gap" }, "Also done"), h("ul", { class: "plain lines", id: "also", style: "margin-top: 8px" }, also.map((p) => h("li", null,
+      h("div", null, h("strong", null, p.label), h("div", { class: "small soft" }, [p.name, STATE_WORDS[p.state]].filter(Boolean).join(" · ")), p.message && h("div", { class: "small" }, plainText(p.message))),
+      !removed.includes(p) && toCloud(p.url))))],
     tried.length > 0 && [h("h2", { class: "gap" }, "Not finished"), h("ul", { class: "plain lines", style: "margin-top: 8px" }, tried.map((p) => h("li", { class: p.state === "skipped" ? "" : "failed" },
       h("div", null, h("strong", null, p.label), h("div", { class: "small" }, plainText(p.message) || STATE_WORDS[p.state]), p.state === "failed" && h("div", { class: "small" }, "Part of it may exist, so check Google Cloud.")),
       toCloud(p.url))))],

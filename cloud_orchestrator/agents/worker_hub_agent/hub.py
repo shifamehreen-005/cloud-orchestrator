@@ -15,28 +15,10 @@ from cloud_orchestrator.agents.consent import AGREED, may_build
 from cloud_orchestrator.agents.direct_tool import always_call
 from cloud_orchestrator.agents.planner_agent.session import SECRET_HOLDER
 from cloud_orchestrator.models import resolve_model
-from orchestrator_core import secrecy
+from orchestrator_core import built, secrecy
 from orchestrator_core.devlog import attach
 
 from .execute_plan import execute_plan, format_worker_reply
-
-
-def _created_from_summary(summary: dict[str, Any]) -> list[dict[str, Any]]:
-    if summary.get("dry_run"):
-        return []
-    created = []
-    for item in summary.get("results") or []:
-        if not isinstance(item, dict):
-            continue
-        if str(item.get("status") or "") in {"created", "exists_owned", "updated", "ok"}:
-            created.append(
-                {
-                    "action": item.get("action"),
-                    "resource": item.get("resource"),
-                    "status": item.get("status"),
-                }
-            )
-    return created
 
 
 def _refused(error: str) -> dict[str, Any]:
@@ -63,11 +45,10 @@ def execute_session_plan(tool_context: Optional[ToolContext] = None) -> dict[str
     summary["reply"] = format_worker_reply(summary)
     state["worker_results"] = list(summary.get("results") or [])
     state["worker_summary"] = summary
-    existing = list(state.get("created_resources") or [])
-    for item in _created_from_summary(summary):
-        if item not in existing:
-            existing.append(item)
-    state["created_resources"] = existing
+    if not summary.get("dry_run"):
+        state["created_resources"] = built.after(
+            state.get("created_resources") or [], summary.get("results") or [], plan.get("steps") or []
+        )
     return summary
 
 

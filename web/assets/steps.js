@@ -108,8 +108,12 @@ export function planPieces(snap) {
   return steps.map((s) => ({ id: s.id, action: s.action, name: nameOf(s), ...describe(s.action), cost: costs.get(s.id) || "", cost_text: "", removes: REMOVES.test(s.action), facts: [], approval: "" }));
 }
 
-function stateOf(status, message) {
-  if (["created", "exists_owned", "updated", "deleted"].includes(status)) return "ready";
+/** `outcome` is the server's word for a piece that is removed, was already gone, or was only asked for. */
+function stateOf({ status, message, outcome, data }) {
+  const became = outcome || data?.outcome;
+  if (["removed", "gone", "asked"].includes(became)) return became;
+  if (status === "deleted") return "removed";
+  if (["created", "exists_owned", "updated"].includes(status)) return "ready";
   if (status === "ok") return /dry run/i.test(message || "") ? "practice" : "ready";
   if (status === "needs_approval") return "approval";
   return "failed";
@@ -117,7 +121,7 @@ function stateOf(status, message) {
 
 /**
  * The state of each piece: waiting, building, ready, practice, approval, failed,
- * skipped or unknown. Pass `results` once the turn is over. After that, a piece
+ * skipped, unknown, removed, gone or asked. Pass `results` once the turn is over. After that, a piece
  * the server said nothing about is never called ready.
  */
 export function stepStates(pieces, events, results) {
@@ -133,8 +137,8 @@ export function stepStates(pieces, events, results) {
     const i = find(e, unfinished);
     if (i < 0) continue;
     // A bare "ok" is also what a practice run sends, so wait for the results.
-    if (e.kind === "step_start" || e.status === "ok") out[i] = { state: "building", message: "" };
-    else out[i] = { state: stateOf(e.status, e.message), message: "" };
+    const state = e.kind === "step_start" ? "building" : stateOf(e);
+    out[i] = { state: e.status === "ok" && state !== "gone" ? "building" : state, message: "" };
   }
   if (!results) return out;
 
@@ -144,7 +148,7 @@ export function stepStates(pieces, events, results) {
     const at = left.findIndex((r) => r.action === p.action && (!r.resource || !p.name || sameName(r.resource, p.name)));
     if (at >= 0) {
       const [r] = left.splice(at, 1);
-      return { state: stateOf(r.status, r.message), message: r.message || "", url: r.console_url || "" };
+      return { state: stateOf(r), message: r.note ?? r.message ?? "", url: r.console_url || "" };
     }
     if (now.state === "waiting") return { state: "skipped", message: "" };
     if (now.state === "building") return { state: "unknown", message: "" };
@@ -158,7 +162,7 @@ export function keepBuilt(before, now) {
     const was = before[i]?.state;
     if (!["waiting", "skipped"].includes(next.state)) return next;
     if (was === "ready" || was === "built") return { state: "built", message: "" };
-    if (was === "failed") return before[i];
+    if (["failed", "removed", "gone", "asked"].includes(was)) return before[i];
     return next.state === "waiting" ? { state: "unknown", message: "" } : next;
   });
 }
@@ -171,9 +175,10 @@ export function buildTitle({ lost, stopped, unsure }) {
 }
 
 /** The title of the last step: how many pieces are there, and the ones that didn't finish. */
-export function cloudTitle(count, unfinished, practice) {
+export function cloudTitle(count, unfinished, practice, removed = 0) {
   if (count) return unfinished.length ? "Some of it is in your cloud" : "It's in your cloud";
   if (practice) return "That was a practice run";
+  if (removed) return unfinished.length ? "Some of it is removed" : "It's removed";
   return unfinished.some((p) => p.state === "unknown") ? "We're not sure what got built" : "Nothing new was built";
 }
 
@@ -193,8 +198,10 @@ export function progressLine(event, pieces = []) {
   if (event.kind === "step_start") return { blob: "worker", text: `Building: ${piece?.label || "the next piece"}` };
   if (event.kind === "step_end") {
     const label = piece?.label || "One piece";
-    if (event.status === "ok") return null;
-    return { blob: "worker", text: { ready: `${label} is ready`, approval: `${label} needs your yes` }[stateOf(event.status)] || `${label} didn't work` };
+    const state = stateOf(event);
+    if (event.status === "ok" && state !== "gone") return null;
+    const said = { ready: " is ready", approval: " needs your yes", removed: ": removed", gone: ": was already gone", asked: ": asked for, not finished yet" };
+    return { blob: "worker", text: label + (said[state] || " didn't work") };
   }
   if (event.agent === "orchestrator") return null;
   if (event.kind === "phase") {

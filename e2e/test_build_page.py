@@ -76,7 +76,7 @@ def test_one_tab_reload_while_it_plans_then_yes(site, page):
     expect(button(page, "Yes, go ahead")).to_be_disabled()
     page.locator(".tick input").check()
     button(page, "Yes, go ahead").click()
-    title(page, "Nothing new was built")
+    title(page, "It's removed")
     ran = json.dumps(site.changes())
     assert "demo-wedding-photos" in ran and "demo-old" not in ran
 
@@ -171,6 +171,33 @@ def test_a_plan_with_a_delete_waits_for_the_tick(site, page):
     button(page, "Yes, go ahead").click()  # Even when the button is forced open.
     title(page, "Here's the plan")
     assert site.changes() == []
+
+
+def test_after_a_delete_the_page_says_removed(site, page):
+    site.answers = [plan(PHOTOS), plan(step("s1", "storage.delete_bucket", bucket="demo-photos"))]
+    get_plan(page, "a place for photos")
+    yes(page, "Yes, build it")
+    title(page, "It's in your cloud")
+    button(page, "Add something else").click()
+    send(page, "delete the bucket demo-photos")
+    title(page, "Here's the plan")
+    page.get_by_role("checkbox").check()
+    yes(page, "Yes, go ahead")
+    title(page, "It's removed")
+    expect(page.locator("#also")).to_contain_text("Removed")
+    expect(page.locator("#card")).not_to_contain_text("Ready")
+    expect(page.locator("#card")).not_to_contain_text("Still running")
+
+
+def test_what_the_user_must_know_is_on_the_last_step(site, page):
+    site.cloud.on("gcloud", "compute", "instances", "describe", returncode=1, stderr="The resource was not found")
+    site.answers = [plan(step("s1", "compute.create_vm", instance="demo-vm", zone="us-central1-a", machine_type="e2-micro"))]
+    get_plan(page, "a small server")
+    expect(page.locator("#card")).to_contain_text("It has no public address")
+    page.get_by_role("checkbox").check()
+    yes(page, "Yes, build it")
+    title(page, "It's in your cloud")
+    expect(standing(page)).to_contain_text("Connect with: gcloud compute ssh demo-vm")
 
 
 def test_a_typed_yes_does_not_build(site, page):
