@@ -660,12 +660,12 @@ def _own_name(step: PlanStep, key: str) -> str:
 
 
 def _who_may_open(plan: Plan, asked: set[str]) -> list[Ask]:
-    opened = [step for step in plan.steps if step.action == "storage.set_public_read" or step.params.get("source_ranges") or step.params.get("network")]
-    return [
-        (question, "email" if what == "email" else "open",
-         next((s for s in opened if (s.action == "storage.set_public_read") == (what != "reach")), None))
-        for what, question in zip(sorted(asked), replies.who_may_open(asked))
-    ]
+    """The question once for every step it is about, so that each of them is left out when nobody answers."""
+    asks: list[Ask] = []
+    for what, question in zip(sorted(asked), replies.who_may_open(asked)):
+        steps = [s for s in plan.steps if (public.open_ranges(s) if what == "reach" else s.action == "storage.set_public_read")]
+        asks.extend((question, "email" if what == "email" else "open", step) for step in steps or [None])
+    return asks
 
 
 def _what_to_ask(state: Any, plan: Plan, asks: list[Ask]) -> tuple[list[str], list[str], list[str]]:
@@ -1379,7 +1379,10 @@ def _model_turn(prompt: str, state: Any, complete_fn: Optional[CompleteFn]) -> P
             )
 
     if not parsed.get("project"):
-        plan.project = _typed_project(conversation, latest, asked_before) or plan.project
+        chosen = str(_state_get(state, sess.PLANNED_PROJECT_ID) or "")  # The one of the last plan, when the user typed it.
+        if not chosen or chosen not in re.findall(r"[a-z0-9-]+", _everything_said(state, latest)):
+            chosen = plan.project or _typed_project(conversation, latest, asked_before)
+        plan.project = chosen
     secrets = secrecy.collect(plan.model_dump())  # Anything the model made up.
     _drop_secret_fields(plan)
     waiting_still = [s for s in shown.steps if not _names_of(s) & set(made_here)] if shown else []

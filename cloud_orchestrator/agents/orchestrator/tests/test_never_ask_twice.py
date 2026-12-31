@@ -326,3 +326,17 @@ def test_the_model_hears_what_failed():
     talk.state[sess.WORKER_RESULTS] = [{"action": "pubsub.create_topic", "resource": "demo-finds", "status": "failed"}]
     talk.say("try something else", plan(PHOTOS))
     assert "could not finish these:\n- pubsub.create_topic demo-finds" in talk.prompts[-1]
+
+
+def test_everything_nobody_asked_to_open_is_left_out():
+    network = step("vpc.create_network", network="demo-net")
+    door = step("vpc.create_firewall_rule", "s2", name="demo-door", network="demo-net", source_ranges=["0.0.0.0/0"], allow=["tcp:22"])
+    talk = Talk()
+    for text in ("a network with a firewall rule", "idk", "whatever"):
+        reply = talk.say(text, plan(network, door))
+    assert is_plan(reply) and [s["action"] for s in talk.state[sess.PLANNED_PLAN]["steps"]] == ["vpc.create_network"]
+    talk = Talk()
+    other = step("storage.create_bucket", "s3", bucket="demo-films")
+    for text in ("photos and films", "idk", "whatever"):
+        reply = talk.say(text, plan(PHOTOS, OPEN, other, {**OPEN, "id": "s4", "params": {"bucket": "demo-films"}}))
+    assert is_plan(reply) and [s["action"] for s in talk.state[sess.PLANNED_PLAN]["steps"]] == ["storage.create_bucket"] * 2

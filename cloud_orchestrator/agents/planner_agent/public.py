@@ -112,6 +112,12 @@ def typed_people(messages: list[str]) -> list[str]:
     return [member for address in typed if (member := member_to_use(f"user:{address}", messages))]
 
 
+def open_ranges(step: PlanStep) -> list[str]:
+    """The address ranges in this step that let in everybody."""
+    ranges = (step.params or {}).get("source_ranges") or (step.params or {}).get("network") or []
+    return [r for r in map(str, ranges if isinstance(ranges, (list, tuple)) else [ranges]) if _is_open_range(r)]
+
+
 def settle(plan: Plan, messages: list[str]) -> tuple[set[str], bool]:
     """Close every step the user did not ask to open. Returns the questions to ask, "email", "who" or "reach",
     and whether a machine was closed."""
@@ -135,9 +141,7 @@ def settle(plan: Plan, messages: list[str]) -> tuple[set[str], bool]:
             elif not wants_private(messages):
                 ask.add("who")
         else:
-            ranges = params.get("source_ranges") or params.get("network") or []
-            ranges = [str(r) for r in (ranges if isinstance(ranges, (list, tuple)) else [ranges])]
-            untyped = [r for r in ranges if _is_open_range(r) and not any(r in (m or "") for m in messages)]
+            untyped = [r for r in open_ranges(step) if not any(r in (m or "") for m in messages)]
             if untyped and not asked_for(step.action, messages):
                 ask.add("reach")
         steps.append(step)
