@@ -113,7 +113,7 @@ export function planPieces(snap) {
 /** `outcome` is the server's word for a piece that is removed, was already gone, or was only asked for. */
 function stateOf({ status, message, outcome, data }) {
   const became = outcome || data?.outcome;
-  if (["removed", "gone", "asked"].includes(became)) return became;
+  if (["removed", "gone", "asked", "partly", "unsure"].includes(became)) return became;
   if (became === "not_saved") return "kept"; // It was already there, and the new password was dropped.
   if (status === "deleted") return "removed";
   if (["created", "exists_owned", "updated"].includes(status)) return "ready";
@@ -124,7 +124,7 @@ function stateOf({ status, message, outcome, data }) {
 
 /**
  * The state of each piece: waiting, building, ready, practice, approval, failed,
- * skipped, unknown, removed, gone, asked or kept. Pass `results` once the turn is over. After that, a piece
+ * skipped, unknown, removed, gone, asked, partly, unsure or kept. Pass `results` once the turn is over. After that, a piece
  * the server said nothing about is never called ready.
  */
 export function stepStates(pieces, events, results) {
@@ -165,7 +165,7 @@ export function keepBuilt(before, now) {
     const was = before[i]?.state;
     if (!["waiting", "skipped"].includes(next.state)) return next;
     if (was === "ready" || was === "built") return { state: "built", message: "" };
-    if (["failed", "removed", "gone", "asked", "kept"].includes(was)) return before[i];
+    if (["failed", "removed", "gone", "asked", "kept", "partly", "unsure"].includes(was)) return before[i];
     return next.state === "waiting" ? { state: "unknown", message: "" } : next;
   });
 }
@@ -183,7 +183,7 @@ export function cloudTitle(count, unfinished, practice, removed = 0, kept = 0) {
   if (count) return unfinished.length ? "Some of it is in your cloud" : "It's in your cloud";
   if (practice) return "That was a practice run";
   if (removed) return unfinished.length ? "Some of it is removed" : "It's removed";
-  return unfinished.some((p) => p.state === "unknown") ? "We're not sure what got built" : "Nothing new was built";
+  return unfinished.some((p) => ["unknown", "unsure"].includes(p.state)) ? "We're not sure what got built" : "Nothing new was built";
 }
 
 /** Where a finished turn leads: chat, plan or built. */
@@ -204,7 +204,7 @@ export function progressLine(event, pieces = []) {
     const label = piece?.label || "One piece";
     const state = stateOf(event);
     if (event.status === "ok" && state !== "gone") return null;
-    const said = { ready: " is ready", approval: " needs your yes", removed: ": removed", gone: ": was already gone", asked: ": asked for, not finished yet", kept: ": already there. Your new password was not saved" };
+    const said = { ready: " is ready", approval: " needs your yes", removed: ": removed", gone: ": was already gone", asked: ": asked for, not finished yet", partly: " is only partly set up", unsure: ": not sure it was made", kept: ": already there. Your new password was not saved" };
     return { blob: "worker", text: label + (said[state] || " didn't work") };
   }
   if (event.agent === "orchestrator") return null;

@@ -6,12 +6,14 @@
 
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass, field
 from typing import Any, Callable, Mapping, Optional
 
 from orchestrator_core.registry import RunContext
 from orchestrator_core.results import ActionResult
+from orchestrator_core.runner import Ran, RunResult
 
 Where = dict[str, str]
 _PLACES = ("region", "location")
@@ -50,7 +52,8 @@ def _full_name(key: str) -> Callable[[Any, ActionResult], Where]:
 
 
 def _file(params: Any, result: ActionResult) -> Where:
-    return {"bucket": params.bucket, "file": result.resource.removeprefix(f"gs://{params.bucket}/")}
+    start = f"gs://{params.bucket}/"
+    return {"bucket": params.bucket, "file": result.resource.removeprefix(start)} if result.resource.startswith(start) else {}
 
 
 def _job(_params: Any, result: ActionResult) -> Where:
@@ -150,6 +153,101 @@ KINDS: dict[str, Kind] = {
         ("connector", "region", "network"), "vpc.delete_serverless_connector", same=_on_network,
         look=_gcloud("compute", "networks", "vpc-access", "connectors", "describe", "{connector}", "--region={region}")),
 }
+
+
+# The command of each action that makes the piece. An action that uses Google's Python client has none,
+# and says in its result when it can't tell what happened.
+MAKING: dict[str, tuple[str, ...]] = {
+    "artifacts.create_repo": ("gcloud", "artifacts", "repositories", "create"),
+    "artifacts.build_image": ("gcloud", "builds", "submit"),
+    "bigquery.create_dataset": ("bq", "mk"),
+    "bigquery.create_table": ("bq", "mk"),
+    "cloud_deploy.promote_release": ("gcloud", "deploy", "releases", "promote"),
+    "cloud_run.deploy_service": ("gcloud", "run", "deploy"),
+    "cloud_sql.create_instance": ("gcloud", "sql", "instances", "create"),
+    "cloud_sql.create_database": ("gcloud", "sql", "databases", "create"),
+    "compute.create_vm": ("gcloud", "compute", "instances", "create"),
+    "compute.snapshot_disk": ("gcloud", "compute", "disks", "snapshot"),
+    "dataflow.launch_flex_template": ("gcloud", "dataflow", "flex-template", "run"),
+    "dataproc.submit_pyspark_batch": ("gcloud", "dataproc", "batches", "submit"),
+    "firestore.create_db": ("gcloud", "firestore", "databases", "create"),
+    "firestore.export_gcs": ("gcloud", "firestore", "export"),
+    "gke.create_autopilot_cluster": ("gcloud", "container", "clusters", "create-auto"),
+    "gke.helm_install": ("helm", "upgrade"),
+    "iam.create_sa": ("gcloud", "iam", "service-accounts", "create"),
+    "logging.create_sink": ("gcloud", "logging", "sinks", "create"),
+    "monitoring.create_dashboard": ("gcloud", "monitoring", "dashboards", "create"),
+    "monitoring.create_alert": ("gcloud", "monitoring", "policies", "create"),
+    "pubsub.create_topic": ("gcloud", "pubsub", "topics", "create"),
+    "pubsub.create_subscription": ("gcloud", "pubsub", "subscriptions", "create"),
+    "secret_manager.create_secret": ("gcloud", "secrets", "create"),
+    "storage.create_bucket": ("gcloud", "storage", "buckets", "create"),
+    "storage.upload_blob": ("gcloud", "storage", "cp"),
+    "vertex.train_custom": ("gcloud", "ai", "custom-jobs", "create"),
+    "vertex.deploy_endpoint": ("gcloud", "ai", "endpoints", "create"),  # The part that costs money.
+    "vpc.create_network": ("gcloud", "compute", "networks", "create"),
+    "vpc.create_subnet": ("gcloud", "compute", "networks", "subnets", "create"),
+    "vpc.create_firewall_rule": ("gcloud", "compute", "firewall-rules", "create"),
+    "vpc.create_serverless_connector": ("gcloud", "compute", "networks", "vpc-access", "connectors", "create"),
+}
+# These commands also change a piece that is already there, so their "ok" doesn't mean it is new.
+CHANGES_TOO = {"cloud_run.deploy_service", "gke.helm_install", "storage.upload_blob"}
+
+NOT_THERE = re.compile(r"not[ _]found|does not exist|cannot find|\b404\b|matched no (?:objects|urls)", re.I)
+CANT_TELL = re.compile(
+    r"permission|denied|forbidden|\b40[13]\b|authenticat|credential|active account|log ?in\b|has not been used|disabled|command not found", re.I
+)
+_CUT_OFF = re.compile(
+    r"tim(?:ed|e|ing)[ -]?out|deadline|longer than expected|still (?:running|in progress|being)|connection|unavailable|"
+    r"\b50[234]\b|broken pipe|network is unreachable|interrupted|cancelled|canceled", re.I
+)
+_ALREADY = re.compile(r"already (?:exists|own|in use)|\b409\b|ALREADY_EXISTS", re.I)
+
+
+def says_not_there(result: RunResult) -> bool:
+    text = f"{result.stderr}\n{result.stdout}"
+    return not result.ok and bool(NOT_THERE.search(text)) and not CANT_TELL.search(text)
+
+
+def _words(args: list[str]) -> list[str]:
+    return [word for word in args if not word.startswith("-")]
+
+
+def after_failure(action: str, spot: Where, project: str, ran: list[Ran], still_there: Callable[[], bool]) -> tuple[str, bool]:
+    """What a failed step left behind: ("partly" | "unsure" | "", was it surely not there before)."""
+    making = MAKING.get(action, ())
+    ours = [i for i, one in enumerate(ran) if making and tuple(_words(one.args)[: len(making)]) == making]
+    if not ours:
+        return "", False
+    look = _words(look_command(action, spot, project) or ["?"])
+    before = [one.result for one in ran[: ours[0]] if one.result and _words(one.args)[: len(look)] == look]
+    if any(seen.ok for seen in before):
+        return "", False  # It was there already.
+    fresh = any(says_not_there(seen) for seen in before)
+    ends = [ran[i].result for i in ours]
+    if any(end is not None and end.ok for end in ends):
+        return ("partly" if fresh or action not in CHANGES_TOO else "unsure"), fresh
+    last = ends[-1]
+    text = "" if last is None else f"{last.stderr}\n{last.stdout}"
+    if _ALREADY.search(text):
+        return "", False
+    if last is None or _CUT_OFF.search(text):
+        return "unsure", fresh
+    # Google said no, but some pieces stay behind half made, such as a server that could not start.
+    return ("partly", True) if fresh and still_there() else ("", False)
+
+
+def made_name(action: str, ran: list[Ran]) -> str:
+    """The name Google gave in the answer to our create command, or ""."""
+    making = MAKING.get(action, ())
+    for one in reversed(ran):
+        if making and one.result and one.result.ok and tuple(_words(one.args)[: len(making)]) == making:
+            try:
+                answer = json.loads(one.result.stdout or "")
+            except ValueError:
+                return ""
+            return str(answer.get("name") or "") if isinstance(answer, dict) else ""
+    return ""
 
 
 def where(action: str, params: Any, ctx: RunContext, result: ActionResult) -> Where:

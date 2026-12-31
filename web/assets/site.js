@@ -23,7 +23,7 @@ function drawBar() {
     bar = h("div", { id: "bar", role: "status" });
     document.body.prepend(bar);
   }
-  bar.replaceChildren(h("div", { class: "wrap" }, barText(running.count()), h("a", { href: "/build#cloud" }, features?.cleanup ? "See or remove them" : "See them")));
+  bar.replaceChildren(h("div", { class: "wrap" }, barText(running.count(), running.list().filter((p) => p.left === "unsure").length), h("a", { href: "/build#cloud" }, features?.cleanup ? "See or remove them" : "See them")));
 }
 
 /** The pages say "coming soon" until the server says the feature is there. */

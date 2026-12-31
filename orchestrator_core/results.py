@@ -18,6 +18,12 @@ class Status(str, Enum):
     NEEDS_APPROVAL = "needs_approval"
 
 
+def refused(error: BaseException) -> bool:
+    """True when Google's answer was a clear no (4xx), so nothing was made."""
+    code = getattr(error, "code", None) or getattr(error, "status_code", None)
+    return isinstance(code, int) and 400 <= code < 500 and code != 408  # 408 is a timeout.
+
+
 FAIL_STATUSES = {Status.FAILED, Status.NOT_SUPPORTED, Status.NEEDS_APPROVAL}
 
 

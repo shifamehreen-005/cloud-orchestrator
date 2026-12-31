@@ -7,7 +7,7 @@ import { KEY_WARNING } from "./keyshape.js";
 import { keys } from "./keys.js";
 import {
   BUDGET, MONEY_NOTE, NO_BILLING, WALLETS, WALLET_QUESTION, WALLET_TITLE,
-  afterCleanup, cardLine, costText, doneNote, isBillingBlock, leftoverText, mayBuild, mergeStanding, moneyLines, needsTick, ownApproval, readyPieces, safeConsoleUrl, sameName, tickText,
+  afterCleanup, cardLine, costText, doneNote, isBillingBlock, LEFT, leftoverText, mayBuild, mergeStanding, moneyLines, needsTick, ownApproval, readyPieces, safeConsoleUrl, sameName, tickText,
 } from "./money.js";
 import { running } from "./running.js";
 import { IDEAS, SAMPLE_COST } from "./sample.js";
@@ -411,7 +411,7 @@ function build() {
 
 const STATE_WORDS = {
   waiting: "Waiting", building: "Building…", ready: "Ready", built: "Was built. Check Google Cloud", practice: "Practice run, not built", approval: "Needs your yes",
-  kept: "Already there. Your new password was not saved", removed: "Removed", gone: "Was already gone", asked: "Asked for, not finished yet",
+  kept: "Already there. Your new password was not saved", removed: "Removed", gone: "Was already gone", asked: "Asked for, not finished yet", ...LEFT,
   failed: "Didn't work", skipped: "Not started", unknown: "Not sure. Check Google Cloud",
 };
 const stateRow = (p, i) => {
@@ -438,7 +438,10 @@ function drawBuild() {
 
 function drawCloud() {
   const list = standing();
-  const tried = S.pieces.map((p, i) => ({ ...p, ...S.states[i] })).filter((p) => ["failed", "unknown", "approval", "skipped"].includes(p.state));
+  const tried = S.pieces.map((p, i) => ({ ...p, ...S.states[i] })).filter((p) => ["failed", "unknown", "approval", "skipped", "partly", "unsure"].includes(p.state));
+  // These are on the list above, with why it stopped.
+  const rows = tried.filter((p) => !LEFT[p.state] || !list.some((x) => x.action === p.action && x.name && p.name && sameName(x.name, p.name)));
+  const there = list.filter((p) => p.left !== "unsure").length;
   const did = S.pieces.map((p, i) => ({ ...p, ...S.states[i] }));
   const removed = did.filter((p) => p.state === "removed" || p.state === "gone");
   const kept = did.filter((p) => p.state === "kept");
@@ -457,18 +460,18 @@ function drawCloud() {
   const text = sample ? "This is a sample, so nothing real was built."
     : practice ? "Practice mode is on, so nothing was built this time."
       : kept.length ? "It was already there, and it keeps its old password. Everything from this session is listed below."
-      : !list.length ? (unsure ? "Look at the pieces below in Google Cloud." : "Nothing from this session is running.") : projectName() ? ["These are now in ", h("strong", null, projectName()), "."] : "These are now in your Google Cloud.";
+      : !list.length ? (unsure ? "Look at the pieces below in Google Cloud." : "Nothing from this session is running.") : !there ? "Look at the pieces below in Google Cloud." : projectName() ? ["These are now in ", h("strong", null, projectName()), "."] : "These are now in your Google Cloud.";
   return [
-    h("h1", null, cloudTitle(list.length, tried, practice, removed.length, kept.length)),
+    h("h1", null, cloudTitle(there, tried, practice, removed.length, kept.length)),
     h("p", null, text),
     noticeBox(), errorBox(),
     list.length > 0 && h("ul", { class: "plain lines" }, list.map((p) => h("li", null,
-      h("div", null, h("strong", null, labelOf(p)), h("div", { class: "small soft" }, [p.name, "Still running"].filter(Boolean).join(" · ")), [p.tell, p.note].filter(Boolean).map((text) => h("div", { class: "small" }, plainText(text)))),
+      h("div", null, h("strong", null, labelOf(p)), h("div", { class: "small soft" }, [p.name, LEFT[p.left] || "Still running"].filter(Boolean).join(" · ")), [p.tell, p.note].filter(Boolean).map((text) => h("div", { class: "small" }, plainText(text)))),
       !sample && toCloud(p.console_url)))),
     !sample && also.length > 0 && [h("h2", { class: "gap" }, "Also done"), h("ul", { class: "plain lines", id: "also", style: "margin-top: 8px" }, also.map((p) => h("li", null,
       h("div", null, h("strong", null, p.label), h("div", { class: "small soft" }, [p.name, STATE_WORDS[p.state]].filter(Boolean).join(" · ")), p.message && h("div", { class: "small" }, plainText(p.message))),
       !removed.includes(p) && toCloud(p.url))))],
-    tried.length > 0 && [h("h2", { class: "gap" }, "Not finished"), h("ul", { class: "plain lines", style: "margin-top: 8px" }, tried.map((p) => h("li", { class: p.state === "skipped" ? "" : "failed" },
+    rows.length > 0 && [h("h2", { class: "gap" }, "Not finished"), h("ul", { class: "plain lines", style: "margin-top: 8px" }, rows.map((p) => h("li", { class: p.state === "skipped" ? "" : "failed" },
       h("div", null, h("strong", null, p.label), h("div", { class: "small" }, plainText(p.message) || STATE_WORDS[p.state]), p.state === "failed" && h("div", { class: "small" }, "Part of it may exist, so check Google Cloud.")),
       toCloud(p.url))))],
     command && h("div", { class: "box info" }, h("p", null, "To delete them all at once, run this in your terminal. It asks before it deletes."), h("p", { style: "margin-top: 10px" }, h("code", null, command))),

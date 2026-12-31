@@ -1,9 +1,9 @@
 // What this tab remembers across a reload: the names, types and links of pieces that may still
 // be running. Never a key and never a message. sessionStorage ends with the tab.
-import { WAS_BUILT, safeConsoleUrl } from "./money.js";
+import { LEFT, WAS_BUILT, safeConsoleUrl } from "./money.js";
 
 const KEY = "pieces";
-const FIELDS = ["id", "action", "label", "name", "console_url"];
+const FIELDS = ["id", "action", "label", "name", "console_url", "left"];
 
 // A browser can block storage. Then the list lives only until a reload.
 const tabStore = () => {
@@ -28,7 +28,7 @@ export function load(store = tabStore()) {
       ...Object.fromEntries(FIELDS.map((f) => [f, String(p[f] ?? "")])),
       console_url: safeConsoleUrl(p.console_url),
       can_remove: false,
-      note: WAS_BUILT,
+      note: p.left === "unsure" ? LEFT.unsure : WAS_BUILT,
     }));
   } catch {
     return [];

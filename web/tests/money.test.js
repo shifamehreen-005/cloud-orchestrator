@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  readyPieces,
   BUDGET, DONE_NOTE, MONEY_NOTE, NO_BILLING, doneNote, moneyLines, WALLETS, afterCleanup, barText, leftoverText, cardLine, costText,
   WAS_BUILT, isBillingBlock, mayBuild, mergeStanding, needsTick, safeConsoleUrl, safeGoogleUrl, standingFrom, tickText,
 } from "../assets/money.js";
@@ -203,4 +204,12 @@ test("a piece remembers what became of it", () => {
 test("the server's list still shows what the user must know", () => {
   const card = { action: "compute.create_vm", resource: "vm", status: "created", note: "Connect with: x" };
   assert.equal(standingFrom({ standing: [{ id: "1", action: card.action, name: "vm" }], results: [card] })[0].tell, "Connect with: x");
+});
+
+test("a piece whose step failed still counts, and the words don't say more than we know", () => {
+  assert.equal(barText(1), "1 piece is still running in your Google Cloud.");
+  assert.equal(barText(2, 1), "2 pieces may still be running in your Google Cloud.");
+  const piece = { id: "s1", action: "cloud_sql.create_instance", name: "demo-sql" };
+  assert.deepEqual(readyPieces([piece], [{ state: "partly" }]).map((p) => [p.name, p.left]), [["demo-sql", "partly"]]);
+  assert.deepEqual(readyPieces([piece], [{ state: "failed" }]), []);
 });

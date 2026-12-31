@@ -186,3 +186,14 @@ test("a password that was not saved is never called ready", () => {
   assert.equal(cloudTitle(1, [], false, 0, 1), "Your new password was not saved");
   assert.equal(keepBuilt([{ state: "kept" }], [{ state: "waiting" }])[0].state, "kept");
 });
+
+test("a step that failed after the piece was made is not just a failure", () => {
+  const pieces = [{ id: "s1", action: "cloud_sql.create_instance", name: "demo-sql" }];
+  for (const outcome of ["partly", "unsure"]) {
+    const results = [{ action: pieces[0].action, resource: "demo-sql", status: "failed", outcome }];
+    assert.equal(stepStates(pieces, [], results)[0].state, outcome);
+    assert.equal(stepStates(pieces, [{ kind: "step_end", step_id: "s1", status: "failed", outcome }])[0].state, outcome);
+  }
+  assert.equal(cloudTitle(1, [{ state: "partly" }]), "Some of it is in your cloud");
+  assert.equal(cloudTitle(0, [{ state: "unsure" }]), "We're not sure what got built");
+});

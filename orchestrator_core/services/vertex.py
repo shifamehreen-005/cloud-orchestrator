@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field
 
 from orchestrator_core import runner, validate
 from orchestrator_core.registry import Cost, Maturity, RunContext, action
-from orchestrator_core.results import ActionResult, Status
+from orchestrator_core.results import ActionResult, Status, refused
 from orchestrator_core.services._existing import Check, compare, different
 from orchestrator_core.validate import ValidationError
 
@@ -598,8 +598,8 @@ def deploy_endpoint(p: DeployEndpoint, ctx: RunContext) -> ActionResult:
             details={"endpoint_id": endpoint_id, "model_id": model_id, "made_endpoint": created_endpoint},
         )
     failed = _fail(action_name, endpoint, _err(deployed_run))
-    if created_endpoint or uploaded:  # Clean-up must know what is already there.
-        failed.details.update(made=True, endpoint_id=endpoint_id, made_endpoint=created_endpoint)
+    if created_endpoint or uploaded:  # The chat, the page and clean-up must know what is already there.
+        failed.details.update(left="partly", endpoint_id=endpoint_id, made_endpoint=created_endpoint)
     return failed
 
 
@@ -654,6 +654,7 @@ def batch_predict(p: BatchPredict, ctx: RunContext) -> ActionResult:
     except RuntimeError as exc:
         return _unsupported(action_name, job_name, str(exc))
 
+    asked = False
     try:
         # Signature checked on google-cloud-aiplatform 2.3.0:
         # aiplatform.init(*, project=None, location=None, ...)
@@ -680,6 +681,7 @@ def batch_predict(p: BatchPredict, ctx: RunContext) -> ActionResult:
         #   predictions_format='jsonl', gcs_source=None, gcs_destination_prefix=None,
         #   machine_type=None, starting_replica_count=None, max_replica_count=None,
         #   project=None, location=None, sync=True, ...)
+        asked = True
         job = client.BatchPredictionJob.create(
             job_display_name=job_name,
             model_name=model_id,
@@ -698,7 +700,10 @@ def batch_predict(p: BatchPredict, ctx: RunContext) -> ActionResult:
         message = str(exc)
         if "google-cloud-aiplatform is not installed" in message:
             return _unsupported(action_name, job_name, AIPLATFORM_MISSING)
-        return _fail(action_name, job_name, message)
+        failed = _fail(action_name, job_name, message)
+        if asked and not refused(exc):
+            failed.details["left"] = "unsure"  # The job may have started, and it costs money while it runs.
+        return failed
 
     resource = str(getattr(job, "resource_name", "") or getattr(job, "name", "") or "")
     return ActionResult(

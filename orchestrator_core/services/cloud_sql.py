@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field, SecretStr
 
 from orchestrator_core import runner, secret_box, validate
 from orchestrator_core.registry import Cost, Maturity, RunContext, action
-from orchestrator_core.results import ActionResult, Status, redact
+from orchestrator_core.results import ActionResult, Status, redact, refused
 from orchestrator_core.services._existing import Check, compare, different, parsed
 from orchestrator_core.validate import ValidationError
 
@@ -93,6 +93,24 @@ def _sqladmin():
     # Signature checked on google-api-python-client 2.171.0:
     # discovery.build(serviceName, version, ..., cache_discovery=True, ...)
     return build("sqladmin", "v1", cache_discovery=False)
+
+
+NO_LOGIN = (
+    "The server was not made. Setting the password needs a Google login that isn't working here. "
+    "Run `gcloud auth application-default login`, then try again."
+)
+
+
+def _ready_admin(project: str) -> Any:
+    """The client that sets passwords, once Google has really answered it. Raises when it can't be used.
+
+    A login that ran out, or has no project for quota, still loads from its file. Only a call shows it.
+    https://cloud.google.com/sql/docs/postgres/admin-api/rest/v1/instances/list
+    """
+    service = _sqladmin()
+    if _sqladmin_factory is None:
+        service.instances().list(project=project, maxResults=1).execute()
+    return service
 
 
 def _secret_text(value: SecretStr) -> str:
@@ -372,6 +390,11 @@ def create_instance(p: CreateInstance, ctx: RunContext) -> ActionResult:
     if not _not_found(described.stderr):
         return _fail(name, instance, described.stderr, secrets)
 
+    try:
+        service = _ready_admin(project)  # Before the server, because the server costs money.
+    except Exception as exc:  # noqa: BLE001 - whatever is wrong, the password could not be set
+        return _fail(name, instance, f"{NO_LOGIN} ({_admin_error(exc)})", secrets)
+
     created = _gcloud(
         [
             "sql",
@@ -401,7 +424,6 @@ def create_instance(p: CreateInstance, ctx: RunContext) -> ActionResult:
         return _fail(name, instance, created.stderr, secrets)
 
     try:
-        service = _sqladmin()
         _set_user_password(
             service,
             project,
@@ -411,14 +433,12 @@ def create_instance(p: CreateInstance, ctx: RunContext) -> ActionResult:
             "%",
         )
     except Exception as exc:  # Admin API errors must not leak the password
-        failed = _fail(
+        return _fail(
             name,
             instance,
-            f"instance created but default user password was not set: {_admin_error(exc)}",
+            f"The server was made, but its password was not set. Remove it and try again, or set the password in Google Cloud. ({_admin_error(exc)})",
             secrets,
         )
-        failed.details["made"] = True  # The server is running and costs money, so clean-up must know it.
-        return failed
     return ActionResult(name, Status.CREATED, instance)
 
 
@@ -541,14 +561,19 @@ def create_user(p: CreateUser, ctx: RunContext) -> ActionResult:
     if same_name:
         return _existing_user(name, username, same_name, host)
 
+    asked = False
     try:
         service = _sqladmin()
+        asked = True
         _insert_user(service, project, instance, username, password, host)
     except Exception as exc:
         err = _admin_error(exc)
         if _already(err):
             return ActionResult(name, Status.EXISTS_OWNED, username, f"{_NOT_SAVED} The user already exists.")
-        return _fail(name, username, err, secrets)
+        failed = _fail(name, username, err, secrets)
+        if asked and not refused(exc):
+            failed.details["left"] = "unsure"
+        return failed
     if engine not in ("", "MYSQL"):
         return ActionResult(name, Status.CREATED, username)
     where = _places([host]) + (", as long as it can reach the server" if host == "%" else "")

@@ -16,7 +16,7 @@ test("only names, types and links are remembered", () => {
   save([{ ...photos, label: "A place for photos", note: "PLANTED note", message: "PLANTED words", why: "PLANTED" }], box);
   const saved = [...box.data.values()].join();
   assert.doesNotMatch(saved, /PLANTED/);
-  assert.deepEqual(Object.keys(JSON.parse(saved)[0]).sort(), ["action", "console_url", "id", "label", "name"]);
+  assert.deepEqual(Object.keys(JSON.parse(saved)[0]).sort(), ["action", "console_url", "id", "label", "left", "name"]);
   const [back] = load(box);
   assert.equal(back.name, "demo-photos");
   assert.equal(back.can_remove, false); // Until the server says it knows this piece.

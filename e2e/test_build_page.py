@@ -7,6 +7,8 @@ from datetime import datetime, timezone
 
 from playwright.sync_api import expect
 
+from orchestrator_core.services import cloud_sql
+
 
 LANDED = {
     "public": False, "needs_key": False, "needs_gcp": False, "limits": {"message": 8000},
@@ -318,6 +320,37 @@ def test_one_that_stays_says_why_and_the_button_works_again(site, page):
     button(page, "Remove everything").click()
     button(page, "Yes, remove them").click()
     title(page, "All cleared away")
+
+
+def test_a_server_that_was_made_but_not_finished_is_shown_and_removed(site, page):
+    class Admin:
+        def __getattr__(self, _name):
+            return lambda *a, **k: self
+
+        def execute(self):
+            raise RuntimeError("the password was refused")
+
+    site.cloud.on("gcloud", "sql", "instances", "describe", returncode=1, stderr="HTTPError 404: does not exist")
+    cloud_sql.set_sqladmin_factory(Admin)
+    try:
+        site.answers = [plan(step("s1", "cloud_sql.create_instance", instance="demo-sql"))]
+        get_plan(page, "a database server")
+        page.locator(".tick input").check()
+        page.locator(".secret input").fill("DummyPass-123")
+        button(page, "Yes, build it").click()
+        title(page, "Some of it is in your cloud")
+    finally:
+        cloud_sql.set_sqladmin_factory(None)
+    expect(standing(page).first).to_contain_text("demo-sql · Partly set up")
+    expect(page.locator("#card")).to_contain_text("its password was not set")
+    expect(page.locator("#card")).not_to_contain_text("Nothing from this session is running")
+    expect(page.locator("#card")).to_contain_text("can cost money")
+    expect(bar(page)).to_contain_text("1 piece is still running")
+    site.shows = {"demo-sql": {"name": "demo-sql", "createTime": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}}
+    button(page, "Remove everything").click()
+    button(page, "Yes, remove them").click()
+    title(page, "All cleared away")
+    expect(bar(page)).to_have_count(0)
 
 
 def test_a_list_that_changed_in_another_tab_removes_nothing(site, page, context):

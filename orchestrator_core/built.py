@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from typing import Any, Iterable, Mapping
 
-from orchestrator_core.costs import removes
+from orchestrator_core.costs import removes, tier
 from orchestrator_core.plain_words import type_name
 from orchestrator_core.registry import get
 
@@ -19,6 +19,7 @@ _UNFINISHED = re.compile(r"\bnot finished yet\b|\bcancel requested\b", re.I)
 _ALREADY_GONE = re.compile(r"\balready (?:absent|gone)\b", re.I)
 _NOT_SAVED = re.compile(r"\byour new password was not saved\b", re.I)
 _KEPT = {"created", "exists_owned", "updated", "ok"}
+_LEFT = {"partly", "unsure"}
 
 
 def already_gone(item: Mapping[str, Any]) -> bool:
@@ -28,8 +29,11 @@ def already_gone(item: Mapping[str, Any]) -> bool:
 
 def outcome(item: Mapping[str, Any]) -> str:
     """removed, gone (there was nothing to delete), asked (Google is not done yet), not_saved (it was already
-    there and the new password was dropped), or "" for the rest."""
+    there and the new password was dropped), partly (the step failed, but the piece is there), unsure (nobody
+    knows if it was made), or "" for the rest."""
     status, action = str(item.get("status") or ""), str(item.get("action") or "")
+    if status == "failed" and (left := left_behind(item)):
+        return left
     if already_gone(item):
         return "gone"
     if status == "deleted":
@@ -39,6 +43,13 @@ def outcome(item: Mapping[str, Any]) -> str:
     if status == "exists_owned" and _NOT_SAVED.search(str(item.get("message") or "")):
         return "not_saved"
     return ""
+
+
+def left_behind(item: Mapping[str, Any]) -> str:
+    """partly, unsure or "". The worker notes it on a step that failed."""
+    details = item.get("details")
+    left = item.get("left") or (details.get("left") if isinstance(details, Mapping) else "")
+    return str(left) if left in ("partly", "unsure") else ""
 
 
 def _dry(item: Mapping[str, Any]) -> bool:
@@ -74,9 +85,11 @@ def after(pieces: Iterable[Mapping[str, Any]], results: Iterable[Mapping[str, An
     for item in results:
         status, action, resource = (str(item.get(key) or "") for key in ("status", "action", "resource"))
         became = outcome(item)
-        if _dry(item) or (status not in _KEPT and status != "deleted"):
+        if _dry(item) or (status not in _KEPT and status != "deleted" and became not in _LEFT):
             continue
         entry: dict[str, Any] = {"action": action, "resource": resource, "status": status}
+        if became in _LEFT:
+            entry["left"] = became
         if item.get("message"):
             entry["message"] = str(item["message"])
         if became in {"removed", "gone"}:
@@ -88,8 +101,8 @@ def after(pieces: Iterable[Mapping[str, Any]], results: Iterable[Mapping[str, An
             kept = left
             continue
         there = next((p for p in kept if p["action"] == action and p.get("resource") == resource), None)
-        if there is not None and there["status"] == "created" and status != "created":
-            continue  # Still the piece this chat made.
+        if there is not None and (there["status"] == "created" or there.get("left")) and status != "created":
+            continue  # Still the piece this chat made, or left half made.
         if inside := _inside(action, resource, steps):
             entry["inside"] = inside
         same_piece = [p for p in kept if p.get("status") == "deleted" and _kind(p["action"]) == _kind(action) and _went(p, entry)]
@@ -110,8 +123,8 @@ def _inside(action: str, resource: str, steps: Iterable[Mapping[str, Any]]) -> s
 
 
 def there(pieces: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
-    """The entries that are not a delete."""
-    return [dict(p) for p in pieces if str(p.get("status") or "") in _KEPT and not removes(str(p.get("action") or ""))]
+    """The entries that are not a delete, with the half made ones."""
+    return [dict(p) for p in pieces if (str(p.get("status") or "") in _KEPT or outcome(p) in _LEFT) and not removes(str(p.get("action") or ""))]
 
 
 def was_built(item: Mapping[str, Any]) -> bool:
@@ -125,13 +138,20 @@ def line(pieces: Iterable[Mapping[str, Any]], language: str = "en") -> str:
     pieces = list(pieces)
     es = language == "es"
     asked = [p for p in pieces if outcome(p) == "asked"]
-    made = _names([p for p in pieces if was_built(p)], language)
+    left = [p for p in pieces if outcome(p) in _LEFT]
+    said = {"partly": "quedó a medias" if es else "partly set up", "unsure": "sin confirmar, revisa Google Cloud" if es else "not sure, check Google Cloud"}
+    made = ", ".join(filter(None, [
+        _names([p for p in pieces if was_built(p)], language),
+        *(f"{_names([p], language)} ({said[outcome(p)]})" for p in left),
+    ]))
     removed = _names([p for p in pieces if p.get("status") == "deleted"], language)
     started = _names([p for p in asked if not removes(str(p.get("action")))], language)
     leaving = _names([p for p in asked if removes(str(p.get("action")))], language)
     if not made:
         made = ("nada que siga ahí" if es else "nothing that is still there") if removed else ("nada todavía" if es else "nothing yet")
     parts = [f"{'Construido en este chat' if es else 'Built in this chat'}: {made}."]
+    if any(tier(str(p.get("action"))) == "paid" for p in left):
+        parts.append("Lo que quedó a medias también puede costar dinero." if es else "What isn't finished can still cost money.")
     if started:
         parts.append(f"{'Pedido, sin terminar la última vez que miré' if es else 'Asked for, not finished when I last looked'}: {started}.")
     if leaving:

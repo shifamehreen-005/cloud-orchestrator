@@ -469,7 +469,8 @@ def next_steps(
     language: str = "en",
 ) -> list[str]:
     steps: list[str] = []
-    results = built.there(built.after([], results or []))  # Only what is there now can be tried out.
+    # Only what is there now, and finished, can be tried out.
+    results = [r for r in built.there(built.after([], results or [])) if not built.left_behind(r)]
     bucket = ""
     topic = ""
     dashboard = ""
@@ -615,6 +616,8 @@ def results_card(
             "gone": _t(language, "already gone", "ya no existía"),
             "asked": _t(language, "asked for, not finished", "pedido, sin terminar"),
             "not_saved": _t(language, "already there", "ya estaba ahí"),
+            "partly": _t(language, "partly set up, and it can cost money", "quedó a medias, y puede costar dinero"),
+            "unsure": _t(language, "not sure it was made, check Google Cloud", "no sé si se creó, revisa Google Cloud"),
         }.get(became) or status_label(str(item.get("status") or ""), language)
         if said := result_notes.note(item, language):
             status += ". " + said.replace("|", "/")  # A bar would start a new cell.

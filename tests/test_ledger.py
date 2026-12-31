@@ -119,8 +119,12 @@ def test_deleting_a_server_takes_its_databases_off_too(sql_admin):
 
 
 def test_a_server_whose_password_was_not_set_is_running_so_it_is_listed():
-    def broken():
-        raise RuntimeError("no")
+    class broken:
+        def __getattr__(self, _name):
+            return lambda *a, **k: self
+
+        def execute(self):
+            raise RuntimeError("no")
 
     cloud_sql.set_sqladmin_factory(broken)
     try:

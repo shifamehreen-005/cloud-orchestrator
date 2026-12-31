@@ -356,7 +356,10 @@ def seed_docs(p: SeedDocs, ctx: RunContext) -> ActionResult:
                 created_ids.append(doc_id)
     except Exception as exc:  # noqa: BLE001 — handler must not crash the worker
         safe = redact(str(exc), secrecy.collect([data for _, data in prepared]))
-        return _fail(action_name, collection, str(safe))
+        failed = _fail(action_name, f"{database}/{collection}", str(safe))
+        if created_ids:
+            failed.details["left"] = "partly"  # The first ones are saved.
+        return failed
 
     details = {
         "database": database,

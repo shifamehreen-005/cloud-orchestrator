@@ -1,6 +1,7 @@
 """The list of what this session really made. Clean-up removes nothing that is not on it.
 
-A piece goes on it only when our own create command worked. On your own computer the list
+A piece goes on it when our own create command worked, also when a later part of that step
+failed ("partly"), or when nobody knows how the command ended ("unsure"). On your own computer the list
 is also saved in a file git ignores, so a crash or a later day can still be cleaned up.
 It holds names, never a password.
 """
@@ -16,13 +17,14 @@ import threading
 import time
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import asdict, dataclass, fields
+from dataclasses import asdict, dataclass, fields, replace
 from pathlib import Path
 from typing import Any, Callable, Iterable, Iterator, Mapping, Optional
 
 from orchestrator_core import built, costs, pieces
 from orchestrator_core.registry import RunContext, get
 from orchestrator_core.results import ActionResult, Status
+from orchestrator_core.runner import Ran
 from orchestrator_core.web_guard import is_public
 
 logger = logging.getLogger("orchestrator_core.ledger")
@@ -46,6 +48,8 @@ class Piece:
     cost: str
     started: float  # When our create command began and ended.
     made: float
+    left: str = ""  # partly: made, but its step failed. unsure: nobody knows if it was made.
+    fresh: bool = False  # We looked just before, and it was not there.
 
 
 def _id(project: str, action: str, spot: Mapping[str, str], name: str) -> str:
@@ -71,7 +75,9 @@ def list_hash(items: Iterable[Piece]) -> str:
 def _read_piece(raw: Any) -> Piece:
     try:
         piece = Piece(**{f.name: raw[f.name] for f in fields(Piece)})
-        texts = [piece.id, piece.action, piece.name, piece.project, piece.region, *piece.where.values()]
+        if not isinstance(piece.fresh, bool):
+            raise TypeError
+        texts = [piece.id, piece.action, piece.name, piece.project, piece.region, piece.left, *piece.where.values()]
         numbers = [piece.started, piece.made]
     except (AttributeError, KeyError, TypeError) as error:
         raise Unreadable(str(type(error).__name__)) from error
@@ -130,23 +136,38 @@ class Ledger:
         except OSError as error:
             logger.warning("the list of what was built could not be saved: %s", type(error).__name__)
 
-    def after_step(self, action: str, params: Any, ctx: RunContext, result: ActionResult, started: float) -> None:
-        """Called by the worker right after a step really ran."""
+    def after_step(
+        self, action: str, params: Any, ctx: RunContext, result: ActionResult, started: float, ran: Iterable[Ran] = ()
+    ) -> None:
+        """Called by the worker right after a step really ran, with the commands it ran. A failed step that
+        left something behind gets details["left"], so that the chat and the page can say so."""
         seen = {"action": action, "status": result.status.value, "message": result.message}
         if built.outcome(seen) in {"removed", "gone"}:
             taken = {p.id for p in self.pieces if _was_taken(p, action, params, ctx, result)}
             self.drop(taken | {p.id for p in self.pieces if parent_id(p) in taken})
             return
         found = get(action)
-        # Some creates break off after Google made the piece. It is there and can cost money.
-        if found is None or not found.creates or not (result.status == Status.CREATED or result.details.get("made") is True):
+        if found is None or not found.creates or (result.ok and result.status != Status.CREATED):
             return
+        ran = list(ran)
+        if not result.ok and action == "vertex.deploy_endpoint" and (name := pieces.made_name(action, ran)):
+            result.details.update(made_endpoint=True, endpoint_id=name.rsplit("/", 1)[-1])
         spot = pieces.where(action, params, ctx, result)
-        self.add(Piece(
+        piece = Piece(
             id=_id(ctx.project, action, spot, result.resource), action=action, name=result.resource, project=ctx.project,
             region=spot.get("region") or spot.get("location") or ctx.region, where=spot, cost=costs.tier(action),
             started=started, made=time.time(),
-        ))
+        )
+        if not result.ok:
+            from orchestrator_core import clean_up  # It needs this module first.
+
+            left, fresh = pieces.after_failure(action, spot, ctx.project, ran, lambda: clean_up.look(piece) == "ours")
+            left = left or str(result.details.get("left") or "")  # Some handlers know it themselves.
+            if not left:
+                return
+            result.details["left"] = left
+            piece = replace(piece, left=left, fresh=fresh)
+        self.add(piece)
 
 
 def _was_taken(piece: Piece, action: str, params: Any, ctx: RunContext, result: ActionResult) -> bool:

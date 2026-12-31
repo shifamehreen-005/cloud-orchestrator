@@ -182,8 +182,11 @@ export function mergeStanding(known, snap) {
 /** Pieces the live events call ready. They count from that moment, whatever happens to the server. */
 export function readyPieces(pieces, states) {
   return pieces
-    .filter((p, i) => ["ready", "built"].includes(states[i]?.state) && p.name && !p.removes && !NOT_A_PIECE.test(p.action))
-    .map((p) => ({ id: `${p.action}:${p.name}`, action: p.action, label: p.label, name: p.name, cost: p.cost, console_url: CONSOLE, can_remove: true }));
+    .filter((p, i) => ["ready", "built", "partly", "unsure"].includes(states[i]?.state) && p.name && !p.removes && !NOT_A_PIECE.test(p.action))
+    .map((p) => {
+      const { state } = states[pieces.indexOf(p)];
+      return { id: `${p.action}:${p.name}`, action: p.action, label: p.label, name: p.name, cost: p.cost, console_url: CONSOLE, can_remove: true, left: LEFT[state] ? state : "" };
+    });
 }
 
 /** What is left after a clean-up. A piece leaves the list only when it is confirmed gone. */
@@ -211,9 +214,13 @@ export function leftoverText(left) {
   return `${plural(left.length, "piece")} ${left.length === 1 ? "is" : "are"} still there. The list says why.`;
 }
 
+/** What the list says about a piece whose step failed. It is there, or it may be. */
+export const LEFT = { partly: "Partly set up", unsure: "Not sure, check Google Cloud" };
+
 export const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
-export function barText(n) {
+/** `unsure`: how many of them may not be there at all. */
+export function barText(n, unsure = 0) {
   if (!n) return "";
-  return `${plural(n, "piece")} ${n === 1 ? "is" : "are"} still running in your Google Cloud.`;
+  return `${plural(n, "piece")} ${unsure ? "may still be" : n === 1 ? "is still" : "are still"} running in your Google Cloud.`;
 }

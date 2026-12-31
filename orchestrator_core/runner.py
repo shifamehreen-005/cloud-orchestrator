@@ -3,9 +3,11 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Mapping, Optional, Sequence
+from typing import Callable, Iterator, Mapping, Optional, Sequence
 
 
 @dataclass
@@ -83,6 +85,28 @@ def set_backend(backend: Optional[Backend]) -> None:
     _backend = backend or _subprocess_backend
 
 
+@dataclass(frozen=True)
+class Ran:
+    """One command, and its answer. None when it was cut off, so nobody knows what it did."""
+
+    args: list[str]
+    result: Optional[RunResult]
+
+
+_watched: ContextVar[Optional[list[Ran]]] = ContextVar("commands_of_this_step", default=None)
+
+
+@contextmanager
+def watching() -> Iterator[list[Ran]]:
+    """The commands that run inside this block, oldest first."""
+    ran: list[Ran] = []
+    mark = _watched.set(ran)
+    try:
+        yield ran
+    finally:
+        _watched.reset(mark)
+
+
 def run(
     args: Sequence[str],
     stdin: Optional[str] = None,
@@ -95,7 +119,18 @@ def run(
     for a in argv:
         if "\x00" in a or "\n" in a:
             raise ValueError("control character in argument")
-    return _backend(argv, stdin, timeout, env)
+    ran = _watched.get()
+    try:
+        result = _backend(argv, stdin, timeout, env)
+    except (FileNotFoundError, PermissionError, ValueError):
+        raise  # It never started.
+    except Exception:
+        if ran is not None:
+            ran.append(Ran(argv, None))
+        raise
+    if ran is not None:
+        ran.append(Ran(argv, result))
+    return result
 
 
 def run_gcloud(args: Sequence[str], **kw) -> RunResult:

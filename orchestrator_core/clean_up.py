@@ -28,10 +28,6 @@ logger = logging.getLogger("orchestrator_core.clean_up")
 COMMAND = "python scripts/cleanup.py"
 SLACK_S = 300  # How far this computer's clock and Google's may differ.
 
-_CANT_TELL = re.compile(
-    r"permission|denied|forbidden|\b40[13]\b|authenticat|credential|active account|log ?in\b|has not been used|disabled|command not found", re.I
-)
-_NOT_THERE = re.compile(r"not[ _]found|does not exist|cannot find|\b404\b|matched no (?:objects|urls)", re.I)
 _IN_USE = re.compile(r"not empty|still in use|being used|\b409\b|in use by", re.I)
 
 
@@ -66,6 +62,10 @@ def _words(key: str, language: str) -> str:
                   "Le pedí a Google que lo quite. Aún no termina, así que revisa en unos minutos."),
         "unsure": ("I couldn't check this one, so I left it alone. Look at it in Google Cloud.",
                    "No pude revisar esta pieza, así que no la toqué. Mírala en Google Cloud."),
+        "not_proven": ("I'm not sure I made this one, so I left it alone. Look at it in Google Cloud.",
+                       "No sé si esta la hice yo, así que no la toqué. Mírala en Google Cloud."),
+        "partly": ("Partly set up. It's in your cloud all the same.", "Quedó a medias. Aun así está en tu nube."),
+        "not_sure": ("Not sure it was made. Check Google Cloud.", "No sé si se creó. Revisa Google Cloud."),
         "other": ("This is not the one I made, so I left it alone.", "Esta no es la que yo hice, así que no la toqué."),
         "project": ("This project is not on the allowed list, so I left it alone.",
                     "Este proyecto no está en la lista permitida, así que no la toqué."),
@@ -99,12 +99,14 @@ def standing(book: Ledger, language: str = "en") -> list[dict[str, Any]]:
     for piece in items:
         holder, by_hand = _holder(piece, held), _by_hand(piece, held)
         note = _words("by_hand", language) if by_hand else ""
+        if piece.left:
+            note = f'{_words("partly" if piece.left == "partly" else "not_sure", language)} {note}'.strip()
         if holder:
             note = _t(language, f"Goes away with {holder.name}.", f"Se va junto con {holder.name}.")
         rows.append({
             "id": piece.id, "action": piece.action, "label": type_name(piece.action, language), "name": piece.name,
             "cost": piece.cost, "console_url": console_url(piece.action, piece.name, piece.project, piece.region),
-            "can_remove": not by_hand, "note": note,
+            "can_remove": not by_hand, "note": note, "left": piece.left,  # partly, unsure or "".
         })
     return rows
 
@@ -123,7 +125,7 @@ def _made_at(now: Mapping[str, Any], path: str) -> Optional[float]:
     return (when if when.tzinfo else when.replace(tzinfo=timezone.utc)).timestamp()
 
 
-def _look(piece: Piece) -> str:
+def look(piece: Piece) -> str:
     """ours, other, unsure, gone or over."""
     kind = pieces.KINDS[piece.action]
     command = pieces.look_command(piece.action, piece.where, piece.project)
@@ -131,8 +133,7 @@ def _look(piece: Piece) -> str:
         return "unsure"
     shown = runner.run(command)
     if not shown.ok:
-        text = f"{shown.stderr}\n{shown.stdout}"
-        return "gone" if _NOT_THERE.search(text) and not _CANT_TELL.search(text) else "unsure"
+        return "gone" if pieces.says_not_there(shown) else "unsure"
     try:
         now = json.loads(shown.stdout or "")
     except ValueError:
@@ -166,7 +167,7 @@ def _remove(piece: Piece, language: str) -> Result:
     if allowed and piece.project not in allowed:
         return result("left", "project")
     try:
-        seen = _look(piece)
+        seen = look(piece)
     except Exception as error:  # noqa: BLE001 - a check that breaks is not a yes
         logger.warning("could not check %s: %s", piece.action, type(error).__name__)
         seen = "unsure"
@@ -174,6 +175,8 @@ def _remove(piece: Piece, language: str) -> Result:
         return result("left", seen)
     if seen in ("gone", "over"):
         return result("gone", seen)
+    if piece.left == "unsure" and not piece.fresh:
+        return result("left", "not_proven")
 
     name = pieces.KINDS[piece.action].delete
     action = get(name)
@@ -182,7 +185,7 @@ def _remove(piece: Piece, language: str) -> Result:
         done = action.handler(params, RunContext(piece.project, piece.region, approved=frozenset({name})))
         if not done.ok:
             return Result(piece, "failed", _why_not(piece, done.message, language))
-        after = _look(piece)
+        after = look(piece)
     except Exception as error:  # noqa: BLE001 - the other pieces still get their turn
         logger.warning("%s broke off: %s", name, type(error).__name__)
         return result("failed", "crash")

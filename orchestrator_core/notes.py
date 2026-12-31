@@ -110,6 +110,11 @@ _SPANISH: list[tuple[re.Pattern, _Say]] = [
         (r"Close it on its Security page in Cloud Run and ask again, use another name, or ask for a public one\.", "Ciérralo en su página Seguridad de Cloud Run y pídelo otra vez, usa otro nombre, o pide uno público."),
         (r"Turn it on in (.*), or use another name\.", lambda m: f"Actívalo en {m[1]}, o usa otro nombre."),
         (r"Turn it off on the database's Time-to-live page first, or ask for no wait\.", "Desactívala antes en la página Tiempo de vida de la base, o pide que no haya espera."),
+        (r"The server was made, but its password was not set\.", "El servidor se creó, pero su contraseña no se guardó."),
+        (r"Remove it and try again, or set the password in Google Cloud\.", "Quítalo y prueba otra vez, o pon la contraseña en Google Cloud."),
+        (r"The server was not made\.", "El servidor no se creó."),
+        (r"Setting the password needs a Google login that isn't working here\.", "Para poner la contraseña hace falta un inicio de sesión de Google que aquí no funciona."),
+        (r"Run `gcloud auth application-default login`, then try again\.", "Ejecuta `gcloud auth application-default login` y prueba otra vez."),
         # What the user must know about a piece that is fine.
         (r"I could not check if it matches the plan\.", "No pude comprobar si coincide con el plan."),
         (r"I could not check if it is the same as yours\.", "No pude comprobar si es igual al tuyo."),
