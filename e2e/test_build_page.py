@@ -278,7 +278,7 @@ def test_starting_over_keeps_the_list(site, page):
     page.get_by_role("button", name="Your cloud").click()
     expect(standing(page).locator("li")).to_have_count(2)
     kept = json.loads(json.loads(saved(page))["pieces"])
-    assert [set(piece) for piece in kept] == [{"id", "action", "label", "name", "console_url"}] * 2
+    assert [set(piece) for piece in kept] == [{"id", "action", "label", "name", "console_url", "left"}] * 2
     assert "photos and an alert" not in saved(page)
     page.once("dialog", lambda dialog: dialog.accept())
     page.reload()
