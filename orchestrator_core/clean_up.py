@@ -126,7 +126,7 @@ def standing(book: Ledger) -> list[dict[str, Any]]:
             notes.append(_words(_why_by_hand(piece)))
         rows.append({
             "id": piece.id, "action": piece.action, "label": type_name(piece.action), "name": piece.name,
-            "cost": piece.cost, "console_url": console_url(piece.action, piece.name, piece.project, piece.region),
+            "cost": piece.cost, "console_url": console_url(piece.action, piece.name, piece.project, piece.where, piece.region),
             "can_remove": can, "note": " ".join(notes), "left": "unsure" if piece.unsure else piece.left,
             "can_say_gone": piece.unsure,
             # Nothing here will remove it, or it may not be there yet, so this one is said in red.

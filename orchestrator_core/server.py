@@ -36,6 +36,7 @@ from pydantic import BaseModel, Field, SecretStr, StrictBool, field_validator
 
 from orchestrator_core import built, clean_up, events, gemini_key, google_code, ledger, notes, pieces, plain_errors, secrecy, secret_box, terminal
 from orchestrator_core.console import console_url
+from orchestrator_core.messages import step_of
 from orchestrator_core.plain_words import type_name
 from orchestrator_core.registry import discover, get
 from orchestrator_core.visitors import BUSY, GONE, SWEEP_S, EventHub, Refused, Visitor, Visitors, in_thread
@@ -175,6 +176,7 @@ def resource_cards(state: Mapping[str, Any], history: list[dict[str, Any]]) -> l
     """Build result cards from worker session state and step_end events."""
     project = _project_of(state)
     region = _region_of(state)
+    plan = _plan_dict(state)
     secrets = secrecy.collect(state)
     cards: list[dict[str, Any]] = []
     seen: set[tuple[str, str]] = set()
@@ -216,7 +218,7 @@ def resource_cards(state: Mapping[str, Any], history: list[dict[str, Any]]) -> l
             "purpose": meta["purpose"],
             "cost": meta["cost"] or str(item.get("cost") or ""),
             "maturity": meta["maturity"],
-            "console_url": console_url(action, resource, project, region),
+            "console_url": console_url(action, resource, project, step_of(item, plan).get("params"), region),
         }
         cards.append(scrub(card, secrets))
 
@@ -738,7 +740,7 @@ def create_app(
                     {
                         "id": r.piece.id, "status": r.status, "outcome": r.outcome, "warning": r.warning,
                         **dict(zip(("message", "details"), plain_errors.why_still_there(r.message, r.piece.project))),
-                        "console_url": console_url(r.piece.action, r.piece.name, r.piece.project, r.piece.region),
+                        "console_url": console_url(r.piece.action, r.piece.name, r.piece.project, r.piece.where, r.piece.region),
                     }
                     for r in results
                 ],

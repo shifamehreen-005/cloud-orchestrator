@@ -590,7 +590,7 @@ def clean_saved_list(list_only: bool, prompt: Prompt) -> int:
         stop()
     left = []
     for r in results:
-        link = "" if r.status == "gone" else f" {console_url(r.piece.action, r.piece.name, r.piece.project, r.piece.region)}"
+        link = "" if r.status == "gone" else f" {console_url(r.piece.action, r.piece.name, r.piece.project, r.piece.where, r.piece.region)}"
         red = f" {terminal.red(r.warning, sys.stdout)}" if r.warning else ""
         print(f"- {terminal.plain(r.piece.name)}: {r.message}{red}{link}")
         if r.status != "gone" and not (r.piece.unsure and not r.seen and _user_checked(book, r.piece, prompt)):

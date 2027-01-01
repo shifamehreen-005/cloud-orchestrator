@@ -10,35 +10,17 @@ from __future__ import annotations
 
 import re
 from typing import Any, Iterable, Mapping, Sequence
-from urllib.parse import quote
 
 from orchestrator_core import built, notes as result_notes
 from orchestrator_core.built import already_gone
+from orchestrator_core.console import console_url
 from orchestrator_core.costs import cost_line, removes, tier, tier_label
 from orchestrator_core.plain_words import message_note, purpose, type_name
 from orchestrator_core.plan_facts import facts
 from orchestrator_core.results import redact
 from orchestrator_core.secrecy import for_people
 
-CONSOLE = "https://console.cloud.google.com"
 MAX_QUESTIONS = 3
-
-# Official console entry points, checked against Google Cloud docs:
-# Storage: https://cloud.google.com/storage/docs/request-endpoints
-# Pub/Sub topics: https://cloud.google.com/pubsub/docs/publish-receive-messages-console
-# Pub/Sub create: https://cloud.google.com/pubsub/docs/create-topic
-# Firestore: https://cloud.google.com/firestore/docs/manage-databases
-# Secret Manager: https://cloud.google.com/secret-manager/docs/view-secret-details
-# IAM service accounts: https://cloud.google.com/iam/docs/service-accounts-create
-# Monitoring dashboards: https://cloud.google.com/monitoring/charts/dashboards
-# BigQuery: https://cloud.google.com/bigquery/docs/tables
-# Compute: https://cloud.google.com/compute/docs/instances/create-start-instance
-# Cloud SQL: https://cloud.google.com/sql/docs/mysql/create-instance
-# Cloud Run: https://cloud.google.com/run/docs/managing/services
-# Artifact Registry: https://cloud.google.com/artifact-registry/docs/repositories/create-repos
-# Logging sinks: https://cloud.google.com/logging/docs/export/configure_export_v2
-# VPC: https://cloud.google.com/vpc/docs/create-modify-vpc-networks
-# GKE: https://cloud.google.com/kubernetes-engine/docs/how-to/creating-an-autopilot-cluster
 
 _AGENT_NAME_RE = re.compile(
     r"\b(planner_agent|guard_agent(?:_v1)?|worker_hub_agent|planner|guard|worker|"
@@ -54,126 +36,6 @@ _QUESTION_TOPICS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("project", ("project",)),
     ("approval", ("approv",)),
 )
-
-def _project_q(project: str) -> str:
-    project = (project or "").strip()
-    if not project:
-        return ""
-    return f"?project={quote(project, safe='')}"
-
-
-def _seg(value: str) -> str:
-    return quote(str(value or ""), safe="-_.~")
-
-
-def console_url(
-    action: str,
-    resource: str = "",
-    project: str = "",
-    params: Mapping[str, Any] | None = None,
-    region: str = "",
-) -> str:
-    """Build a Google Cloud console URL from the action, resource, and project."""
-    params = dict(params or {})
-    service = (action or "").split(".", 1)[0]
-    name = str(resource or "")
-    q = _project_q(project)
-    zone = str(params.get("zone") or "")
-    location = str(params.get("location") or params.get("region") or region or "")
-
-    if service == "storage":
-        bucket = str(params.get("bucket") or params.get("bucket_name") or name)
-        if bucket:
-            return f"{CONSOLE}/storage/browser/{_seg(bucket)}{q}"
-        return f"{CONSOLE}/storage/browser{q}"
-    if service == "pubsub":
-        if "subscription" in (action or "") or params.get("subscription"):
-            sub = str(params.get("subscription") or name)
-            if sub:
-                return f"{CONSOLE}/cloudpubsub/subscription/detail/{_seg(sub)}{q}"
-            return f"{CONSOLE}/cloudpubsub/subscription/list{q}"
-        topic = str(params.get("topic") or name)
-        if topic:
-            return f"{CONSOLE}/cloudpubsub/topic/detail/{_seg(topic)}{q}"
-        return f"{CONSOLE}/cloudpubsub/topicList{q}"
-    if service == "firestore":
-        db = str(params.get("database") or params.get("database_id") or name or "(default)")
-        db_path = "-default-" if db == "(default)" else _seg(db)
-        return f"{CONSOLE}/firestore/databases/{db_path}/data{q}"
-    if service in {"secret_manager", "secretmanager", "secret"}:
-        secret = str(params.get("secret_id") or name)
-        if secret:
-            return f"{CONSOLE}/security/secret-manager/secret/{_seg(secret)}/versions{q}"
-        return f"{CONSOLE}/security/secret-manager{q}"
-    if action == "iam.grant_role":
-        return f"{CONSOLE}/iam-admin/iam{q}"  # Who has access.
-    if service == "iam":
-        return f"{CONSOLE}/iam-admin/serviceaccounts{q}"
-    if service in {"monitoring", "cloudmonitoring"}:
-        return f"{CONSOLE}/monitoring/dashboards{q}"
-    if service == "bigquery":
-        dataset = str(params.get("dataset") or params.get("dataset_id") or "")
-        table = str(params.get("table") or params.get("table_id") or "")
-        if dataset and table:
-            return (
-                f"{CONSOLE}/bigquery?p={quote(project, safe='')}&d={_seg(dataset)}"
-                f"&t={_seg(table)}&page=table"
-            )
-        if dataset:
-            return f"{CONSOLE}/bigquery?p={quote(project, safe='')}&d={_seg(dataset)}&page=dataset"
-        return f"{CONSOLE}/bigquery{q}"
-    if service == "compute":
-        instance = str(params.get("instance") or name)
-        if instance and zone:
-            return (
-                f"{CONSOLE}/compute/instancesDetail/zones/{_seg(zone)}"
-                f"/instances/{_seg(instance)}{q}"
-            )
-        return f"{CONSOLE}/compute/instances{q}"
-    if service in {"cloud_sql", "cloudsql", "sql"}:
-        instance = str(params.get("instance") or name)
-        if instance:
-            return f"{CONSOLE}/sql/instances/{_seg(instance)}/overview{q}"
-        return f"{CONSOLE}/sql/instances{q}"
-    if service in {"cloud_run", "cloudrun", "run"}:
-        service_name = str(params.get("service") or name)
-        run_region = location or "us-central1"
-        if service_name:
-            return f"{CONSOLE}/run/detail/{_seg(run_region)}/{_seg(service_name)}/metrics{q}"
-        return f"{CONSOLE}/run/services{q}"
-    if service in {"artifacts", "artifactregistry", "cloudbuild"}:
-        repo = str(params.get("repository") or name)
-        if repo and location:
-            return (
-                f"{CONSOLE}/artifacts/docker/{quote(project, safe='')}/{_seg(location)}"
-                f"/{_seg(repo)}{q}"
-            )
-        return f"{CONSOLE}/artifacts{q}"
-    if service == "logging":
-        return f"{CONSOLE}/logs/router{q}"
-    if service == "vpc":
-        network = str(params.get("network") or name)
-        if network:
-            return f"{CONSOLE}/networking/networks/details/{_seg(network)}{q}"
-        return f"{CONSOLE}/networking/networks/list{q}"
-    if service == "gke":
-        cluster = str(params.get("cluster_name") or name)
-        if cluster and location:
-            return (
-                f"{CONSOLE}/kubernetes/clusters/details/{_seg(location)}/{_seg(cluster)}"
-                f"/details{q}"
-            )
-        return f"{CONSOLE}/kubernetes/list{q}"
-    if service in {"vertex", "vertex_ai"}:
-        return f"{CONSOLE}/vertex-ai{q}"
-    if service == "dataflow":
-        return f"{CONSOLE}/dataflow/jobs{q}"
-    if service == "dataproc":
-        return f"{CONSOLE}/dataproc/clusters{q}"
-    if service in {"clouddeploy", "deploy"}:
-        return f"{CONSOLE}/deploy/delivery-pipelines{q}"
-    return f"{CONSOLE}/home/dashboard{q}"
-
 
 def status_label(status: str) -> str:
     return {
@@ -419,7 +281,7 @@ def next_steps(
     return steps[:3]
 
 
-def _step_of(item: Mapping[str, Any], plan: Mapping[str, Any] | None) -> dict[str, Any]:
+def step_of(item: Mapping[str, Any], plan: Mapping[str, Any] | None) -> dict[str, Any]:
     """The plan step behind a result. Two buckets must not share one link."""
     action = str(item.get("action") or "")
     resource = str(item.get("resource") or "")
@@ -444,7 +306,7 @@ def check_it_card(
         if str(item.get("status") or "") not in {"created", "exists_owned", "updated", "ok"} or already_gone(item):
             continue
         action = str(item.get("action") or "")
-        step = _step_of(item, plan)
+        step = step_of(item, plan)
         resource = str(item.get("resource") or "") or (resource_from_step(step) if step else "")
         params = step.get("params")
         url = console_url(
@@ -488,7 +350,7 @@ def results_card(
     for item in results or []:
         action = str(item.get("action") or "")
         resource = str(item.get("resource") or "")
-        step = _step_of(item, plan)
+        step = step_of(item, plan)
         params = step.get("params")
         url = console_url(action, resource, project, params if isinstance(params, Mapping) else {}, region)
         label = resource or type_name(action)

@@ -9,7 +9,9 @@ import pytest
 from cloud_orchestrator.agents.worker_hub_agent.execute_plan import execute_plan
 from google_double import NO_NET, PROJECT, REFUSED, REGION, ROWS, Admin, Google
 from orchestrator_core import built, clean_up, ledger, pieces, runner
+from orchestrator_core.messages import results_card
 from orchestrator_core.registry import discover
+from orchestrator_core.server import resource_cards
 from orchestrator_core.services import cloud_sql
 
 discover()
@@ -453,3 +455,39 @@ def test_a_list_from_the_older_version_can_still_be_read(tmp_path):
     path.write_text(json.dumps([old]), encoding="utf-8")
     [shown] = clean_up.standing(ledger.saved(path))
     assert shown["name"] == "demo-photos" and not shown["can_remove"]
+
+
+# What each link must point at. One function makes them all: orchestrator_core/console.py.
+PAGES = {
+    "artifacts.create_repo": "artifacts/docker/", "artifacts.build_image": "artifacts/docker/",
+    "bigquery.create_dataset": "page=dataset", "bigquery.create_table": "page=table",
+    "cloud_deploy.promote_release": "deploy/delivery-pipelines", "cloud_run.deploy_service": "run/detail/",
+    "cloud_sql.create_instance": "sql/instances/", "cloud_sql.create_database": "sql/instances/",
+    "compute.create_vm": "compute/instancesDetail/zones/", "compute.snapshot_disk": "compute/snapshots",
+    "dataflow.launch_flex_template": "dataflow/jobs", "dataproc.submit_pyspark_batch": "dataproc/batches",
+    "firestore.create_db": "firestore/databases/", "firestore.export_gcs": "firestore/databases/",
+    "gke.create_autopilot_cluster": "kubernetes/clusters/details/", "gke.helm_install": "kubernetes/clusters/details/",
+    "iam.create_sa": "iam-admin/serviceaccounts", "logging.create_sink": "logs/router",
+    "monitoring.create_dashboard": "monitoring/dashboards", "monitoring.create_alert": "monitoring/alerting/policies",
+    "pubsub.create_topic": "cloudpubsub/topic/detail/", "pubsub.create_subscription": "cloudpubsub/subscription/detail/",
+    "secret_manager.create_secret": "security/secret-manager/secret/", "secret_manager.add_version": "security/secret-manager/secret/",
+    "storage.create_bucket": "storage/browser/", "storage.upload_blob": "storage/browser/",
+    "vertex.train_custom": "vertex-ai", "vertex.upload_model": "vertex-ai", "vertex.deploy_endpoint": "vertex-ai", "vertex.deploy_model": "vertex-ai",
+    "vpc.create_network": "networking/networks/details/", "vpc.create_subnet": "networking/networks/list",
+    "vpc.create_firewall_rule": "networking/networks/list", "vpc.create_serverless_connector": "networking/networks/list",
+}
+
+
+@every
+def test_the_link_is_the_same_in_results_standing_and_the_reply(row):
+    _, book, result = run(row)
+    step = {"id": "s1", "action": row.action, "params": row.params, "depends_on": []}
+    plan = {"project": PROJECT, "region": REGION, "steps": [step]}
+    [card] = resource_cards({"planned_plan": plan, "worker_results": [result]}, [])
+    assert PAGES[row.id] in card["console_url"]
+    assert f"({card['console_url']})" in results_card([result], plan=plan)
+    for piece in clean_up.standing(book):
+        if piece["action"] == row.id:
+            assert PAGES[row.id] in piece["console_url"]
+            if row.id == row.action and row.id != "firestore.export_gcs":
+                assert piece["console_url"] == card["console_url"]
