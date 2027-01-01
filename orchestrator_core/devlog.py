@@ -83,7 +83,6 @@ _PRETTY_MARK = {
 _lock = threading.RLock()
 _logger: Optional["DevLogger"] = None
 _unsubscribe: Optional[Callable[[], None]] = None
-_attached_ids: set[int] = set()
 _agent_starts: dict[str, float] = {}
 _tool_starts: dict[str, float] = {}
 
@@ -429,7 +428,6 @@ def uninstall() -> None:
             _logger.reset()
         _agent_starts.clear()
         _tool_starts.clear()
-        _attached_ids.clear()
 
 
 def _emit(kind: str, agent: str, message: str, **kw: Any) -> None:
@@ -583,9 +581,6 @@ def attach(agent: Any) -> Any:
     install()
     if agent is None:
         return None
-    ident = id(agent)
-    if ident in _attached_ids:
-        return agent
     try:
         agent.before_agent_callback = _chain(getattr(agent, "before_agent_callback", None), before_agent)
         agent.after_agent_callback = _chain(getattr(agent, "after_agent_callback", None), after_agent)
@@ -593,7 +588,6 @@ def attach(agent: Any) -> Any:
             agent.before_tool_callback = _chain(getattr(agent, "before_tool_callback", None), before_tool)
         if hasattr(agent, "after_tool_callback"):
             agent.after_tool_callback = _chain(getattr(agent, "after_tool_callback", None), after_tool)
-        _attached_ids.add(ident)
     except Exception:
         logger.debug("devlog attach failed", exc_info=True)
     return agent

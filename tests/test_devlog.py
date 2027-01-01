@@ -264,6 +264,17 @@ def test_the_worker_says_each_piece_as_it_happens(monkeypatch):
     assert seen[1].agent == "gcloud" and seen[1].message == f"{seen[1].status} demo-photos"
 
 
+def test_a_new_agent_is_heard_even_where_an_old_one_was_in_memory():
+    """Python gives the place of a chat that ended to a new one."""
+    for _ in range(200):
+        agent = SimpleNamespace(before_agent_callback=None, after_agent_callback=None)
+        devlog.attach(agent)
+        assert agent.before_agent_callback is devlog.before_agent and agent.after_agent_callback is devlog.after_agent
+        devlog.attach(agent)
+        assert agent.before_agent_callback is devlog.before_agent
+        del agent
+
+
 def test_attach_keeps_planner_before_model_callback():
     from cloud_orchestrator.agents.planner_agent.llm_agent import make_planner_agent, require_planning
 
