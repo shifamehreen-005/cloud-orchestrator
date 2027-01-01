@@ -257,7 +257,7 @@ def test_the_same_long_answer_is_not_said_twice_in_a_row(monkeypatch):
         _happy_cloud(cloud)
         with TestClient(scripted_server(monkeypatch, answers)) as client:
             first, second, third, other, again = (say(client, "what is a bucket?").json()["reply"] for _ in range(5))
-    assert "keeps files" in first and second == third and "same answer" in second and len(second) < 160
+    assert "keeps files" in first and second == third and "still stands" in second and len(second) < 160
     assert "passes messages" in other and "keeps files" in again
 
 
