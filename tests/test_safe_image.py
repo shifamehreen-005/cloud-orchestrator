@@ -76,3 +76,13 @@ def test_render_yaml_is_free_and_has_no_secret():
 def test_the_open_deploy_script_is_gone():
     assert not (ROOT / "deploy-to-cloud-run.sh").exists()
     assert "deploy-to-cloud-run" not in (ROOT / "docs" / "run-it-yourself.md").read_text(encoding="utf-8")
+
+
+def test_known_holes_are_kept_out_and_test_tools_stay_out_of_the_image():
+    """Found with the "vulnerabilities" that https://pypi.org/pypi/<name>/<version>/json lists."""
+    wanted = (ROOT / "requirements.txt").read_text(encoding="utf-8")
+    assert re.search(r"(?m)^urllib3>=2\.8\.0", wanted) and re.search(r"(?m)^cryptography>=50\.0\.0", wanted)
+    [install] = [line for line in DOCKERFILE.splitlines() if "pip install" in line]
+    pattern = re.search(r"grep -v '([^']+)' requirements.txt \| pip install", install)[1]
+    left = [line for line in wanted.splitlines() if not re.search(pattern, line)]
+    assert not any("pytest" in line for line in left) and len(left) >= len(wanted.splitlines()) - 3
