@@ -39,7 +39,7 @@ from orchestrator_core.console import console_url
 from orchestrator_core.plain_words import type_name
 from orchestrator_core.registry import discover, get
 from orchestrator_core.visitors import BUSY, GONE, SWEEP_S, EventHub, Refused, Visitor, Visitors, in_thread
-from orchestrator_core.web_guard import WebGuard, allowed_hosts, cookie_name, is_public
+from orchestrator_core.web_guard import LOCAL_HOSTS, WebGuard, address_of, allowed_hosts, cookie_name, is_public
 
 logger = logging.getLogger("orchestrator_core.server")
 
@@ -590,9 +590,20 @@ def create_app(
         if visitor := who(request):
             return seen(request, visitor)
         visitor = welcome(request)
-        if cookie_name(request.headers) in request.cookies:
+        name = request.cookies.get(cookie_name(request.headers))
+        if name is not None and not visitors.was_empty(name):
             raise Refused(410, "session_gone", GONE)
         return visitor
+
+    @asynccontextmanager
+    async def a_check(request: Request) -> AsyncIterator[Visitor]:
+        """One try of a key or a code, within every limit."""
+        address = address_of(request)
+        visitors.count_check(address)
+        visitor = must_be_here(request)
+        visitor.count_message()
+        async with visitors.checking(visitor, address):
+            yield visitor
 
     def one_at_a_time(visitor: Visitor) -> asyncio.Lock:
         if visitor.lock.locked():
@@ -645,6 +656,8 @@ def create_app(
 
     @app.get("/health")
     async def health() -> dict[str, Any]:
+        if is_public():
+            return {"ok": True}  # Which versions run here is nobody's business.
         adk_version = ""
         try:
             import google.adk
@@ -742,9 +755,11 @@ def create_app(
         key = own_key(request)
         if not key:
             raise key_refused("no_key")
-        must_be_here(request).count_message()
-        with gemini_key.holding(key):
-            return await in_thread(gemini_key.check, model_name())
+        async with a_check(request) as visitor:
+            with gemini_key.holding(key) as held:
+                answer = await in_thread(gemini_key.check, model_name())
+            visitor.proven = visitor.proven or answer["ok"] or held.worked
+        return answer
 
     @app.post("/api/gcp/check")
     async def check_code(request: Request) -> dict[str, Any]:
@@ -752,9 +767,11 @@ def create_app(
         code, project = own_code(request, needs_project=False)
         if not code:
             raise Refused(400, "no_token", google_code.WORDS["no_token"])
-        must_be_here(request).count_message()
-        with google_code.holding(code, project):
-            return await in_thread(google_code.check)
+        async with a_check(request) as visitor:
+            with google_code.holding(code, project) as held:
+                answer = await in_thread(google_code.check)
+            visitor.proven = visitor.proven or answer["ok"] or bool(held.worked)
+        return answer
 
     @app.post("/api/chat")
     async def chat_turn(body: ChatIn, request: Request) -> Any:
@@ -771,6 +788,8 @@ def create_app(
         code, project = own_code(request)
         visitor = must_be_here(request)
         visitor.count_message()
+        if not visitor.proven:
+            visitors.count_check(address_of(request))  # A message tries out the key too.
         chat = visitor.backend
         async with one_at_a_time(visitor):  # Nothing can change the plan between this check and the turn.
             before = await chat.state()
@@ -789,6 +808,7 @@ def create_app(
             # The turn wipes `typed`, so the values to hide in its answer are kept here until it is sent.
             hide = tuple(value for fields in (typed or {}).values() for value in fields.values())
             failed = False
+            consent.CHECKED.set(is_yes)  # For this request only: the agents take over this answer.
             # When too many others are building, this stops here and the plan still waits.
             with visitors.building() if is_yes else nullcontext():
                 try:
@@ -800,6 +820,7 @@ def create_app(
                     failed = True
                     then = "Try again in a moment." if is_public() else "Check the terminal for a redacted error, then try again."
                     reply = f"The orchestrator could not finish that turn. {then}"
+            visitor.proven = visitor.proven or held.worked or bool(google.worked)
             if held.problem:
                 raise key_refused(held.problem)  # The page gives the words back, so nothing is added to the chat.
             session_state = await chat.state()
@@ -815,6 +836,7 @@ def create_app(
             if not is_yes and not planned and consent.waiting_plan(session_state) and (off := getattr(chat, "withdraw", None)):
                 await off()  # A change was asked for but never planned, so the old plan must not stay open.
                 session_state = await chat.state()
+            visitor.proven = visitor.proven or consent.waiting_plan(session_state) is not None
             secrets = (*hide, *secrecy.collect(session_state))
             safe_reply = str(scrub(reply or "", secrets) or "")
             # Read the same way as the agents did: a bare answer can be a password too.
@@ -933,6 +955,8 @@ def main(argv: Optional[list[str]] = None) -> None:
     parser.add_argument("--open", action="store_true", help="open the page in the browser")
     parser.add_argument("--verbose", action="store_true", help="show the logs, without secrets")
     args = parser.parse_args(argv)
+    if args.host not in LOCAL_HOSTS and not is_public():
+        raise SystemExit("Not started: another --host lets other people build with your own Google login. Leave it out, or set PUBLIC=1 so that everybody brings their own.")
     import uvicorn
 
     terminal.set_up_logs(args.verbose)
@@ -941,7 +965,7 @@ def main(argv: Optional[list[str]] = None) -> None:
     events.subscribe(terminal.progress)
     with open_port(args.host, args.port) as port:
         # log_config=None: uvicorn's lines go the same way as ours. A page that listens must not hold up Ctrl+C.
-        server = uvicorn.Server(uvicorn.Config(app, log_config=None, access_log=args.verbose, timeout_graceful_shutdown=2))
+        server = uvicorn.Server(uvicorn.Config(app, log_config=None, access_log=args.verbose, proxy_headers=False, timeout_graceful_shutdown=2))
         url = f"http://{args.host}:{port.getsockname()[1]}"
         threading.Thread(target=when_up, args=(server, url, args.open), daemon=True).start()
         try:

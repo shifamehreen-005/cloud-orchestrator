@@ -9,10 +9,13 @@
 from __future__ import annotations
 
 import base64
+import html
 import json
 import re
+import sys
 import unicodedata
 from bisect import bisect_right
+from itertools import groupby
 from typing import Any, Callable, Iterable, Mapping
 from urllib.parse import quote
 
@@ -95,7 +98,7 @@ _AUTH_HEADER = re.compile(r"\bauthorization\W{1,4}(?:basic|digest|token)\s+(?P<v
 
 _MYSQL = re.compile(r"\b(?:mysql|mariadb)\w*\b[^\n]{0,200}?\s-p(?P<v>\S+)", re.I)
 
-_LOGIN_PAIR = re.compile(r"[\w.+'-]+@[\w-]+(?:\.[\w-]+)+[:|](?P<v>[^\s/]\S*)")  # sam@example.com:value
+_LOGIN_PAIR = re.compile(r"(?<![\w.+'-])[\w.+'-]+@[\w-]+(?:\.[\w-]+)+[:|](?P<v>[^\s/]\S*)")  # sam@example.com:value
 
 _VALUE = r"""(?:"(?P<dq>(?:[^"\\]|\\.)*)"|'(?P<sq>[^'\n]*)'|`(?P<bq>[^`\n]*)`|“(?P<cq>[^”\n]*)”|(?P<raw>\S+))"""
 _PASS = r"(?:pass[ -]?words?|pass[ -]?phrase|pass[ -]?code|passwd|pwd|contrase[ñn]as?)"
@@ -130,7 +133,7 @@ _BLOCK = re.compile(
 # A password that is an ordinary word: "photos is my password", "password: my photos 22".
 _WHOLE = r"(?=\s*(?:$|[.,;!\n]))"
 _ORDINARY_VALUE = tuple(re.compile(p, re.I) for p in (
-    rf"(?:^|[.!?;\n]\s*)(?P<v>\w[\w-]*)\s+is\s+(?:my|the|our)\s+{_PASS}{_WHOLE}",
+    rf"(?:^|[.!?;\n][^\S\n]*)(?P<v>\w[\w-]*)\s+is\s+(?:my|the|our)\s+{_PASS}{_WHOLE}",
     rf"\b(?:make|use)\s+(?P<v>[\w-]+)\s+(?:the|my|as the|as my)\s+{_PASS}{_WHOLE}",
     rf"\b{_PASS}\s*[:=—–-]+\s*(?P<v>\w+(?:[ \t]+\w+){{0,3}}[ \t]+\d\w*){_WHOLE}",
     rf"\b{_PASS}\s+[—–-]+\s*(?P<v>\w+)(?=\s*$)",
@@ -370,67 +373,129 @@ def _merge(found: list[tuple[int, int, bool]]) -> list[tuple[int, int, bool]]:
 
 
 def _swap(text: str, spans: Iterable[tuple[int, int, bool]], new: Any) -> str:
-    for start, end, google in reversed(list(spans)):
-        text = text[:start] + new(text[start:end], google) + text[end:]
-    return text
+    out, at = [], 0
+    for start, end, google in spans:
+        out += [text[at:start], new(text[start:end], google)]
+        at = end
+    return "".join([*out, text[at:]])
 
 
 # --- Hiding -----------------------------------------------------------------
 
 
-_WRITTEN_WHOLE = 200  # A longer secret, such as a key file, is looked for in a few whole forms only.
+# One letter as it can be written: escaped, for a URL, HTML, JSON, Python, or plain. Each start fits one branch only,
+# so reading a text takes time that grows with its length and with nothing else.
+_SLASH = r"(?:\\|%(?:25)*5c)"
+_WRITTEN = re.compile(
+    rf"{_SLASH}+(?:x(?P<byte>[0-9a-f]{{2}})|u(?P<unicode>[0-9a-f]{{4}})|)|%(?:25)*(?P<url>[0-9a-f]{{2}})"
+    r"|&(?:amp;)*(?:\#(?:x0*(?P<hex>[0-9a-f]{1,6})|0*(?P<number>\d{1,7}))|(?P<name>quot|apos|amp|lt|gt));|(?P<plain>.)",
+    re.I | re.S,
+)
+_HTML = {"quot": '"', "apos": "'", "amp": "&", "lt": "<", "gt": ">"}
+_SIGNS = {"\\": "", "'": "", '"': "", "+": " ", "\n": "n", "\r": "r", "\t": "t"}  # A new line can be written as \n.
+_SMALL_LETTERS = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
+_ONE_BASE64 = str.maketrans("-_", "+/")
 
 
-def _letter(letter: str) -> str:
-    """One letter of a secret, also escaped, quoted, or written for a URL, HTML, JSON or Python."""
-    if letter == "\\":
-        return r"(?:\\+|%(?:25)?5c)"
-    raw = letter.encode("utf-8", "surrogatepass")
-    ways = [
-        re.escape(letter), "".join(f"%(?:25)?{byte:02x}" for byte in raw), "".join(rf"\\+x{byte:02x}" for byte in raw),
-        rf"\\+u{ord(letter):04x}", rf"&\#(?:x0*{ord(letter):x}|0*{ord(letter)});",
-    ]
-    if letter in {"\n", "\r", "\t"}:
-        ways.append(r"\\+" + {"\n": "n", "\r": "r", "\t": "t"}[letter])
-    if letter in _HTML:
-        ways.append(f"&{_HTML[letter]};")
-    if letter == " ":
-        ways.append(r"\+")
-    if letter == "'":
-        ways = [r"""'(?:"'"'|\\+'')""", *ways]  # How a shell writes a quote inside quotes.
-    return rf"\\*(?:{'|'.join(ways)})"
+def _fold(letter: str) -> str:
+    return _SIGNS[letter] if letter in _SIGNS else letter.upper().lower()
 
 
-_HTML = {'"': "quot", "'": "apos", "&": "amp", "<": "lt", ">": "gt"}
+def _read_letters(text: str) -> list[tuple[str, int, int]]:
+    """(letter, start, end) of each letter, however it is written. Slashes and quotes are "", because every
+    way of writing adds or drops some."""
+    found: list[tuple[str, int, int]] = []
+    coded: list[tuple[int, int, int]] = []  # Bytes in a row. Together they can be one letter.
+
+    def decode() -> None:
+        at = 0
+        for letter in bytes(byte for byte, _, _ in coded).decode("utf-8", "surrogateescape"):
+            size = len(letter.encode("utf-8", "surrogateescape"))
+            found.append((_fold(letter), coded[at][1], coded[at + size - 1][2]))
+            at += size
+        coded.clear()
+
+    for m in _WRITTEN.finditer(text):
+        if byte := m["byte"] or m["url"]:
+            coded.append((int(byte, 16), *m.span()))
+            continue
+        if coded:
+            decode()
+        number = int(m["unicode"] or m["hex"] or "0", 16) or int(m["number"] or 0)
+        letter = m["plain"] or _HTML.get((m["name"] or "").lower()) or (chr(number) if 0 < number <= sys.maxunicode else "")
+        found.append((_fold(letter) if letter else "", *m.span()))
+    decode()
+    return found
 
 
-def _coded(secret: str) -> Iterable[str]:
-    """Patterns for a secret in hex or base64, also when it is a part of what was encoded."""
+def _places(text: str, part: str) -> Iterable[int]:
+    at = text.find(part) if part else -1
+    while at >= 0:
+        yield at
+        at = text.find(part, at + 1)
+
+
+def _forms(secret: str) -> set[str]:
+    """The whole secret in the usual ways of writing, and those written once more as JSON or for a URL."""
     raw = secret.encode("utf-8", "surrogatepass")
-    yield f"(?i:{raw.hex()})"
+    once = {
+        secret, json.dumps(secret)[1:-1], json.dumps(secret, ensure_ascii=False)[1:-1], repr(secret)[1:-1], repr(raw)[2:-1],
+        quote(raw, safe=""), quote(raw, safe="!'()*"), quote(raw), html.escape(secret), raw.hex(),
+        secret.replace("'", "'\"'\"'"),
+    }
+    return once | {json.dumps(form)[1:-1] for form in once} | {quote(form, safe="", errors="surrogatepass") for form in once}
+
+
+def _written(letters: list[tuple[str, int, int]], secret: str, mine: list[str]) -> Iterable[tuple[int, int]]:
+    """Where the secret, with the letters `mine`, stands in a text that was read with _read_letters.
+    No way of writing is shorter than the secret itself."""
+    wanted = "".join(mine)
+    if not wanted:  # Only slashes and quotes, so any run of them that is long enough.
+        for is_sign, run in groupby(letters, key=lambda read: not read[0]):
+            run = list(run)
+            if is_sign and run[-1][2] - run[0][1] >= len(secret):
+                yield run[0][1], run[-1][2]
+        return
+    owner = [i for i, (letter, _, _) in enumerate(letters) for _ in letter]
+    for at in _places("".join(letter for letter, _, _ in letters), wanted):
+        first, last = owner[at], owner[at + len(wanted) - 1]
+        while not mine[0] and first and not letters[first - 1][0]:
+            first -= 1  # It starts with a slash or a quote.
+        while not mine[-1] and last + 1 < len(letters) and not letters[last + 1][0]:
+            last += 1
+        start, end = letters[first][1], letters[last][2]
+        if end - start >= len(secret):
+            yield start, end
+
+
+def _in_base64(text: str, secret: str) -> Iterable[tuple[int, int]]:
+    """The whole run of base64 that the secret is in, also when it is a part of what was encoded."""
+    raw = secret.encode("utf-8", "surrogatepass")
+    runs = [m.span() for m in re.finditer(r"[A-Za-z0-9+/]+={0,2}", text)]
     for before in range(3):
-        text = base64.b64encode(bytes(before) + raw).decode()
-        sure = text[(0, 2, 3)[before]: (before + len(raw)) * 8 // 6]  # The ends depend on what is next to it.
-        core = "".join({"+": "[+-]", "/": "[/_]"}.get(c, c) for c in sure)
-        yield rf"[A-Za-z0-9+/_-]*{core}[A-Za-z0-9+/_-]*={{0,2}}"
+        coded = base64.b64encode(bytes(before) + raw).decode()
+        sure = coded[(0, 2, 3)[before]: (before + len(raw)) * 8 // 6]  # The ends depend on what is next to it.
+        for at in _places(text, sure):
+            yield runs[bisect_right(runs, (at, len(text))) - 1]
 
 
 def _hide_known(text: str, known: Iterable[str]) -> str:
-    for secret in sorted({k for k in known if k and not _is_masked(k)}, key=len, reverse=True):
-        if len(secret) < 6:  # A short one may also be a piece of an ordinary word.
-            for form in {secret, json.dumps(secret)[1:-1], json.dumps(secret, ensure_ascii=False)[1:-1], repr(secret)[1:-1], quote(secret, safe="")}:
-                text = re.sub(rf"(?<![A-Za-z0-9]){re.escape(form)}(?![A-Za-z0-9])", lambda _m: HIDDEN, text)
-        elif len(secret) > _WRITTEN_WHOLE:
-            forms = {
-                secret, json.dumps(secret)[1:-1], json.dumps(secret, ensure_ascii=False)[1:-1], repr(secret)[1:-1],
-                quote(secret, safe=""), base64.b64encode(secret.encode()).decode(),
-            }
-            for form in sorted(forms, key=len, reverse=True):
-                text = text.replace(form, HIDDEN)
-        elif len(text) >= len(secret):
-            for pattern in _coded(secret):
-                text = re.sub(pattern, HIDDEN, text)
-            text = re.sub("".join(map(_letter, secret)), HIDDEN, text, flags=re.I)
+    """Plain string work, so its time grows with the text. One clever pattern could be made to run for ever."""
+    secrets = sorted({k for k in known if k and not _is_masked(k)}, key=len, reverse=True)
+    if long := [s for s in secrets if 6 <= len(s) <= len(text)]:
+        small, base64_text, letters = text.translate(_SMALL_LETTERS), text.translate(_ONE_BASE64), _read_letters(text)
+        spans: set[tuple[int, int]] = set()
+        for secret in long:
+            for form in _forms(secret):
+                spans.update((at, at + len(form)) for at in _places(small, form.translate(_SMALL_LETTERS)))
+            spans.update(_in_base64(base64_text, secret))
+            # A password such as "a%41" can be read as it stands, or as "aA".
+            for mine in ([_fold(letter) for letter in secret], [letter for letter, _, _ in _read_letters(secret)]):
+                spans.update(_written(letters, secret, mine))
+        text = _swap(text, _merge([(*span, False) for span in spans]), lambda _value, _google: HIDDEN)
+    for secret in (s for s in secrets if len(s) < 6):  # A short one may also be a piece of an ordinary word.
+        for form in {secret, json.dumps(secret)[1:-1], json.dumps(secret, ensure_ascii=False)[1:-1], repr(secret)[1:-1], quote(secret, safe="", errors="surrogatepass")}:
+            text = re.sub(rf"(?<![A-Za-z0-9]){re.escape(form)}(?![A-Za-z0-9])", lambda _m: HIDDEN, text)
     return text
 
 
@@ -597,7 +662,7 @@ def _folded(text: str) -> str:
 
 def _apart(word: str, target: str, most: int = 2) -> bool:
     """True when at most `most` letters are wrong, missing, extra or swapped with their neighbour."""
-    if abs(len(word) - len(target)) > most:
+    if abs(len(word) - len(target)) > most or len(set(target) - set(word)) > most:
         return False
     older: list[int] = []
     last = list(range(len(target) + 1))

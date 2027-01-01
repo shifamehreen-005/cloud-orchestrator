@@ -20,7 +20,7 @@ RUN apt-get update \
 
 WORKDIR /app
 COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+RUN grep -v '^pytest' requirements.txt | pip install --no-cache-dir -r /dev/stdin
 
 COPY orchestrator_core/ orchestrator_core/
 COPY cloud_orchestrator/ cloud_orchestrator/

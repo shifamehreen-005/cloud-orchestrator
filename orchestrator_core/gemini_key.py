@@ -41,10 +41,11 @@ class Problem(GoogleBusy):
 class Held:
     """The key of one request. It is emptied when the request ends, also for a thread that still runs."""
 
-    __slots__ = ("key", "problem")
+    __slots__ = ("key", "problem", "worked")
 
     def __init__(self, key: str) -> None:
         self.key, self.problem = key, ""
+        self.worked = False  # Google took it.
 
 
 _held: ContextVar[Optional[Held]] = ContextVar("gemini_key", default=None)
@@ -128,7 +129,7 @@ def _call(work: Callable[[Any], Any], timeout: Optional[int] = None) -> Any:
         # vertexai is said here, or the server's settings could send the key to Google Cloud instead.
         with genai.Client(vertexai=False, api_key=held.key, http_options={"timeout": timeout}) as client:
             answer = work(client)
-        held.problem = ""
+        held.problem, held.worked = "", True
         return answer
     except Exception as error:
         held.problem, safe = _read(error)

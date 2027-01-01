@@ -142,3 +142,26 @@ def test_the_browser_opens_only_when_asked_and_never_online(monkeypatch, public,
 def test_start_py_is_short():
     assert len((ROOT / "start.py").read_text(encoding="utf-8").splitlines()) < 110
     assert sys.version_info >= start.OLDEST
+
+
+@pytest.mark.parametrize("host, public, starts", [
+    ("0.0.0.0", "", False), ("192.168.1.5", "", False), ("::", "", False), ("", "", False),
+    ("0.0.0.0", "1", True), ("127.0.0.1", "", True), ("localhost", "", True),
+])
+def test_your_own_login_is_never_opened_to_the_network(monkeypatch, capsys, host, public, starts):
+    class Started(Exception):
+        pass
+
+    def port(*_args):
+        raise Started
+
+    monkeypatch.setenv("PUBLIC", public)
+    monkeypatch.setattr(server, "open_port", port)
+    for name in ("set_up_logs", "start", "watch_exit"):
+        monkeypatch.setattr(terminal, name, lambda *_args: None)
+    monkeypatch.setattr(server.events, "subscribe", lambda _call: None)
+    with pytest.raises(Started if starts else SystemExit) as stop:
+        server.main([f"--host={host}"])
+    if not starts:
+        said = str(stop.value)
+        assert "PUBLIC=1" in said and "login" in said and "\n" not in said

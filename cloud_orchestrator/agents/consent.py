@@ -11,11 +11,12 @@ import threading
 import unicodedata
 import uuid
 from collections.abc import Iterable
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any
 
 from cloud_orchestrator.agents.orchestrator_gate import guard_cleared
-from orchestrator_core import naming, plan_facts
+from orchestrator_core import naming, plan_facts, secrecy
 from orchestrator_core.plain_words import purpose, type_name
 from orchestrator_core.plan import Plan, PlanStep
 from orchestrator_core.registry import get
@@ -27,6 +28,10 @@ AGREED = "agreed_plan_hash"  # The plan the user said yes to. Used up by one run
 OF_THE_OFFER = ("planned_plan", "current_plan", "plan_hash", "create_resources", "guard_status", "guard_plan_hash", "guard_message", "guard_reasons")
 
 BUILD, CANCEL, NO_PLAN, NOT_COVERED, ASK_MODEL = "build", "cancel", "no_plan", "not_covered", "ask_model"
+
+# The website's answer for this turn: a yes, with the plan's id and hash checked and a place to build.
+# The agents never build without it. In a terminal nobody sets it, and the words alone decide.
+CHECKED: ContextVar[bool] = ContextVar("checked_yes", default=True)
 
 
 @dataclass(frozen=True)
@@ -57,6 +62,8 @@ def decide(message: str, state: Any) -> Decision:
         return Decision(ASK_MODEL if asked else NO_PLAN)  # "yes" may answer a question.
     if not _covers(covered, steps, people):
         return Decision(NOT_COVERED)
+    if not CHECKED.get():
+        return Decision(ASK_MODEL)
     if not _claim(state.get(WAITING)["id"]):
         return Decision(NO_PLAN)  # A second click got here first.
     gated = {*people, *(step.id for step in [*paid_steps(steps), *own_approval_steps(steps)])}
@@ -226,6 +233,8 @@ _ADDRESS = r"[^\s@]+@[^\s@]+"
 
 def _yes(message: str, steps: list[PlanStep], people: dict[str, str] | None = None) -> _Covered | None:
     """What this yes covers, or None when it is not a plain yes. `people` are the addresses it may name."""
+    if secrecy.HIDDEN in (message or ""):
+        return None  # A word was hidden here, so this is not what was typed.
     text = _plain(message)
     addresses = set((people or {}).values())
     if len(text) > _MAX_LENGTH + sum(len(address) + 10 for address in addresses):
