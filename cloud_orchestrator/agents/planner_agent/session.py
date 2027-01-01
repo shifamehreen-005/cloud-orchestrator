@@ -26,6 +26,7 @@ HID_SOMETHING = "hid_something"  # "given" when a password in the last message w
 # The memory of the session. Only "start over" empties it. See memory.py.
 ASKED = "asked_questions"  # Every question that went out, how often, and what the user then said.
 EARLIER = "said_earlier"  # What the user said before they cancelled a plan. It can't let anyone in or open anything.
+PLAN_THAT_RAN = "plan_that_ran"  # The hash of the last plan that was built, so its steps do not count as waiting.
 FAILED_STEPS = "failed_steps"  # What the last build could not finish.
 
 # Written by the worker (or a test double). Planner only reads them.

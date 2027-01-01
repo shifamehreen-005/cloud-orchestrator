@@ -10,10 +10,14 @@ from __future__ import annotations
 import re
 from typing import Any, Iterable
 
+from orchestrator_core import costs, plan_facts
+from orchestrator_core.messages import resource_from_step
+from orchestrator_core.plain_words import purpose, type_name
 from orchestrator_core.plan import Plan, PlanStep
 
 from . import session as sess
 from .asked import _PIECES, forgotten
+from .replies import add_phrase
 
 AT_ONCE = 2  # Questions in one reply.
 
@@ -182,10 +186,59 @@ _LESS = re.compile(r"\b(?:no|not|without|only|just|remove|delete|drop|skip|forge
 _OTHER_NAME = re.compile(r"\b(?:call\w*|name\w*|rename|different|another|other|new|second|more|also|add)\b", re.I)
 
 
+def may_keep(step: PlanStep, new_name: dict[str, str]) -> bool:
+    """Only a plain new piece that is usually $0 may come back into a plan without the model asking for it.
+
+    Never a delete, a paid piece, someone's access, or anything public, whatever the user's words are.
+    """
+    return (
+        step.action in new_name
+        and step.action != "vpc.create_firewall_rule"  # It lets somebody in.
+        and costs.tier(step.action) in ("free", "low")
+        and not costs.removes(step.action)
+        and not step.params.get("member")
+        and not step.params.get("public")
+        and not plan_facts.risks(step.action, step.params)
+    )
+
+
+def no_longer(before: list[PlanStep], plan: Plan, new_name: dict[str, str]) -> list[str]:
+    """One line for each step like that which was on the last plan and is not on this one, with how to add it again."""
+    def same(a: PlanStep, b: PlanStep) -> bool:
+        if a.action != b.action or bool(a.params.get("public")) != bool(b.params.get("public")):
+            return False
+        return (a.action in new_name and not a.params.get("public")) or _about(a) == _about(b)
+
+    lines = []
+    for step in before:
+        if may_keep(step, new_name) or any(same(step, other) for other in plan.steps):
+            continue
+        name, member = _about(step)
+        kind = type_name(step.action)
+        if costs.removes(step.action):
+            what, how = f"deleting `{name}`", f'say "delete {name}"'
+        elif member:
+            where = f"the {step.params.get('resource_type') or 'thing'} {name}" if step.action == "iam.grant_resource_role" else "my whole project"
+            what, how = f"access for {member}", f'say "let {member} use {where}"'
+        elif step.params.get("public") or step.action == "storage.set_public_read":
+            what, how = f"public access to `{name}`", f'say "make {name} public"'
+        elif costs.tier(step.action) == "paid" and step.action in new_name:
+            what, how = f"{kind} `{name}`", f'say "{add_phrase(step.action)}"'
+        else:
+            what, how = f"{kind} `{name}` ({purpose(step.action).lower()})", "ask for it again"
+        lines.append(f"No longer in the plan: {what}. To add it again, {how}.")
+    return list(dict.fromkeys(lines))
+
+
+def _about(step: PlanStep) -> tuple[str, str]:
+    name = str(step.params.get("resource") or "") or resource_from_step(step.model_dump())
+    return name, str(step.params.get("member") or "").partition(":")[2]
+
+
 def keep_the_rest(plan: Plan, before: list[PlanStep], said: str, new_name: dict[str, str]) -> None:
     """A change of one thing leaves the others as they were, also when the model forgets or renames them.
 
-    `before` are the steps that were shown and not built. `new_name` says which param names the new piece.
+    What could hurt is not put back. See may_keep. `before` are the steps that were shown and not built. `new_name` says which param names the new piece.
     """
     swaps = re.search(r"\binstead\b", said, re.I) and forgotten(said, [])  # "A queue called finds instead" is another plan.
     if _DETAIL.search(said) and not _LESS.search(said) and not swaps:
@@ -193,7 +246,7 @@ def keep_the_rest(plan: Plan, before: list[PlanStep], said: str, new_name: dict[
         for step in before:
             if step.action in there:
                 there.remove(step.action)
-            else:
+            elif may_keep(step, new_name):
                 plan.steps.append(step.model_copy(deep=True, update={"id": f"kept-{step.id}", "depends_on": [f"kept-{d}" for d in step.depends_on]}))
     if len(before) < 2 or _OTHER_NAME.search(said):  # With one piece there is nothing else to keep.
         return
@@ -207,6 +260,8 @@ def keep_the_rest(plan: Plan, before: list[PlanStep], said: str, new_name: dict[
         added = [w for w in re.findall(r"[a-z]{3,}", is_now.lower()) if w not in was.lower()]
         if was != is_now and not any(w in typed for w in added):
             for step in plan.steps:
+                if costs.removes(step.action):
+                    continue  # A delete is never pointed at another name.
                 step.params = {k: was if v == is_now else v for k, v in step.params.items()}
 
 

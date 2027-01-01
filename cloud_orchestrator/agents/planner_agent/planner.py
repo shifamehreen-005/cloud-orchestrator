@@ -859,6 +859,7 @@ def _start_turn(state: Any) -> None:
     _state_set(state, sess.GUARD_PLAN_HASH, "")
     _state_set(state, consent.AGREED, "")
     if results := _state_get(state, sess.WORKER_RESULTS):
+        _state_set(state, sess.PLAN_THAT_RAN, _state_get(state, sess.PLAN_HASH))
         _state_set(state, sess.FAILED_STEPS, [f"{r.get('action')} {r.get('resource') or ''}".strip() for r in results if isinstance(r, dict) and r.get("status") == "failed"])
         _state_set(state, sess.CREATED_RESOURCES, _pieces(state))
         _state_set(state, sess.WORKER_RESULTS, [])
@@ -1104,12 +1105,23 @@ def _without_old_questions(state: Any, text: str) -> str:
     return " ".join(out)
 
 
-def _safe_default(shown: Optional[Plan], made_here: list[str], request: str, left_out: bool) -> tuple[dict[str, Any], list[str]]:
+def _not_built(shown: Optional[Plan], made_here: list[str], state: Any) -> list[PlanStep]:
+    """The steps of the last plan that did not run."""
+    if shown is None:
+        return []
+    ran = shown.plan_hash() == _state_get(state, sess.PLAN_THAT_RAN)
+    return [s for s in shown.steps if not _names_of(s) & set(made_here) and (not ran or memory.may_keep(s, existing.NEW))]
+
+
+def _safe_default(waiting: list[PlanStep], shown: Optional[Plan], made_here: list[str], request: str, left_out: bool) -> tuple[dict[str, Any], list[str]]:
     """What to plan when the model only has questions the user already heard: the plan as it was, the free pieces the
     user's words ask for, or one private bucket. With the line that says so."""
-    if shown and (steps := [s for s in shown.steps if not _names_of(s) & set(made_here)]):
+    if shown and waiting:
+        steps = [s for s in waiting if memory.may_keep(s, existing.NEW)]
+        if not steps:
+            return {}, memory.no_longer(waiting, Plan(project=shown.project, steps=[]), existing.NEW)
         payload = {"kind": "plan", "project": shown.project, "region": shown.region, "steps": [s.model_dump() for s in steps]}
-        return payload, ["I kept the plan as it was."]
+        return payload, ["I kept the plan as it was." if len(steps) == len(waiting) else "I kept the rest of the plan."]
     wanted = asked_for.forgotten(request, [])
     free = [action for action in wanted if tier(action) in ("free", "low") and action in {*replies._OWN_NAMES, "firestore.create_db"}]
     if left_out or (wanted and not free) or (not wanted and made_here):
@@ -1353,7 +1365,7 @@ def _model_turn(prompt: str, state: Any, complete_fn: Optional[CompleteFn]) -> P
             # Return the question, never an old plan.
             return _question_turn(state, parsed, model_questions, ())
         # Everything was asked. Go on with what is known, or say what was left out.
-        parsed, picked = _safe_default(shown, made_here, _what_was_asked(state, latest, was_asked), bool(out_of_questions))
+        parsed, picked = _safe_default(_not_built(shown, made_here, state), shown, made_here, _what_was_asked(state, latest, was_asked), bool(out_of_questions))
         if not parsed:
             return _say(state, "\n\n".join([*picked, *out_of_questions]))
 
@@ -1385,7 +1397,7 @@ def _model_turn(prompt: str, state: Any, complete_fn: Optional[CompleteFn]) -> P
         plan.project = chosen
     secrets = secrecy.collect(plan.model_dump())  # Anything the model made up.
     _drop_secret_fields(plan)
-    waiting_still = [s for s in shown.steps if not _names_of(s) & set(made_here)] if shown else []
+    waiting_still = _not_built(shown, made_here, state)
     memory.keep_the_rest(plan, waiting_still, latest, existing.NEW)
     _number_steps(plan)
     planned = list(plan.steps)
@@ -1445,7 +1457,7 @@ def _model_turn(prompt: str, state: Any, complete_fn: Optional[CompleteFn]) -> P
         *_missing_facts(plan, conversation, latest),
         *_check_sign_in(plan, latest, conversation),
     ])
-    notes = _still_true([*notes, *left], plan)
+    notes = _still_true([*notes, *left, *memory.no_longer(waiting_still, plan, existing.NEW)], plan)
     _state_set(state, sess.PLAN_NOTES, notes)
     if not plan.project and not questions:
         return _say(state, memory.NO_PROJECT)
