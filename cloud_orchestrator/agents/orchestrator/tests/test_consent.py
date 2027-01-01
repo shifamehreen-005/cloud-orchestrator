@@ -332,7 +332,7 @@ def _busy(cloud):
 @pytest.mark.parametrize(
     "rules,why,then",
     [
-        (_billing_off, "Google has paused billing on this project.", "https://console.cloud.google.com/billing"),
+        (_billing_off, "Billing is off for this project.", "https://console.cloud.google.com/billing"),
         (_signed_out, "You are not signed in to Google Cloud.", "gcloud auth login"),
         (_busy, "Google is busy. Try again in a minute.", ""),
     ],
@@ -387,7 +387,7 @@ def test_a_block_found_after_the_yes_is_explained():
     chat.say("a place for photos", plan(BUCKET))
     chat.cloud_rules = _billing_off
     reply = chat.say("yes")
-    assert "Google has paused billing on this project." in reply and "Nothing was created" in reply
+    assert "Billing is off for this project." in reply and "Nothing was created" in reply
     assert chat.changes == []
 
 

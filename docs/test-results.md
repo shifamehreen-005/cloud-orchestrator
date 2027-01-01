@@ -38,4 +38,10 @@ Timed with real Google, building off: a first plan went from 53.2 s to 18.9 s. O
 
 ## Real builds
 
-Real builds: not run yet
+On 2026-12-31, commit `4c9d8c3`, with real Gemini and a real Google Cloud project, through the website's server on the owner's computer:
+
+- **Built:** a storage bucket, a message topic, a subscription, a service account and a secret. All 5 worked, in 59 seconds.
+- **Checked with Google:** all 5 were there, the bucket was private, and the secret held the dummy password we typed in the box.
+- **Removed:** all 5 by asking in the chat, in 40 seconds. One more topic was built and removed with "Remove everything". Nothing was left.
+
+It was one run with small pieces. It does not cover paid pieces, a visitor's own key and code, or clicking in a browser.

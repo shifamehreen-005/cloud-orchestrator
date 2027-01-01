@@ -51,7 +51,7 @@ To plan and build for real you also need:
 
 - English only.
 - One project at a time.
-- No result from a real build is saved yet, so no action is marked `stable`.
+- Five small, usually $0 pieces were built and removed in a real project, once. No action is marked `stable` yet.
 - Live pass rates: none saved yet. <!-- fill after live eval -->
 
 More in [Known limits](docs/known-limits.md).

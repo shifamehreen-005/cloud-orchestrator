@@ -62,9 +62,9 @@ def test_every_number_is_counted(saved):
     assert parts["Guard"]["what"] == "50 of 51 passed, 1 failed."
     assert parts["Whole journey"]["tag"] == "1 test"
     assert parts["Real chats"]["tag"] == "6 chats"
-    first, second = re.split(r"(?=Second round)", parts["Real chats"]["what"])
-    assert first.startswith("First round: 2 chats, 3 messages. 2 messages got a confusing reply")
-    assert second.startswith("Second round: 4 chats, 5 messages. 1 plan couldn't be checked")
+    first, second = re.split(r"(?=Latest round)", parts["Real chats"]["what"])
+    assert first.startswith("Earlier round: 2 chats, 3 messages. 2 messages got a confusing reply")
+    assert second.startswith("Latest round: 4 chats, 5 messages. 1 plan couldn't be checked")
     # A number typed into the text would show up here.
     counted = {"9", "2031", "201", "202", "12", "7", "1", "67", "2", "23", "41", "50", "51", "6", "3", "4", "5", "0"}
     assert set(re.findall(r"\d+", json.dumps(data))) <= counted
@@ -80,6 +80,20 @@ def test_every_test_is_counted_in_a_named_part(saved):
 
 def test_what_was_not_run_says_so(saved):
     parts = {p["name"]: p for p in run(saved)["parts"]}
-    for name in ("Real builds", "Your keys"):
-        assert parts[name]["tag"] == "Not run yet"
+    assert parts["Real builds"]["tag"] == "Not run yet" and parts["Your keys"]["what"] == "Not run yet."
     assert "a reviewer found that some first messages built without a yes. That is fixed." in parts["Your yes"]["what"]
+
+
+def test_a_real_build_is_told_from_its_file_with_what_it_did_not_cover(saved):
+    (saved / "real-build-1.json").write_text(json.dumps({
+        "built": ["bucket", "topic"], "built_ok": 1, "build_seconds": 8.6, "deleted_by_chat": 1, "left_over": 0,
+        "remove_everything": {"built": 1}, "not_covered": ["paid pieces", "more than one run"]}), encoding="utf-8")
+    real = {p["name"]: p for p in run(saved)["parts"]}["Real builds"]
+    assert real["tag"] == "2 pieces" and real["what"].startswith("1 of 2 pieces were built in 9 seconds: bucket, topic.")
+    assert real["gap"] == "It was one run. Not tried: paid pieces."
+
+
+def test_the_last_two_rounds_are_shown(saved):
+    (saved / "round10.json").write_text(json.dumps({"z": [{"reply": "Hi", "secs": 2.5}]}), encoding="utf-8")
+    what = {p["name"]: p for p in run(saved)["parts"]}["Real chats"]["what"]
+    assert what.startswith("Earlier round: 4 chats") and "Latest round: 1 chat, 1 message. Half of the replies came within 2.5 seconds." in what

@@ -125,7 +125,7 @@ This goes by name only, so it may include things the tool did not make. It shows
 | Default credentials missing | `gcloud auth application-default login` |
 | "Gemini isn't connected on this computer" | Do the steps in [Connect your Google Cloud](#connect-your-google-cloud), then press **Check again** |
 | Quota or API not enabled | `gcloud auth application-default set-quota-project YOUR_PROJECT_ID`, then enable the API |
-| "Google has paused billing on this project" | If your free trial ended, upgrade to a paid account in the [console](https://console.cloud.google.com/billing) |
+| "Billing is off for this project" | Turn it on in the console. If your free trial ended, upgrade to a paid account in the [console](https://console.cloud.google.com/billing) |
 | Model not found (404) | Use the default `MODEL` with location `global` |
 | Project is blocked | Check `ALLOWED_PROJECTS` in `.env`, restart |
 | `.sh` will not run on Windows | Run the matching `.py` script |

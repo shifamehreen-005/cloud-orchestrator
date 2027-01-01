@@ -60,7 +60,7 @@ export const BUDGET = {
 };
 
 export const NO_BILLING = {
-  text: "Google has paused billing on this project. If your free trial ended, upgrade to a paid account, then try again.",
+  text: "Billing is off for this project. Turn it on, or upgrade to a paid account if your free trial ended. Then try again.",
   link: "Open billing",
   url: `${CONSOLE}billing`,
 };
@@ -70,7 +70,7 @@ export const cardLine = (wallet) => (wallet > 0 ? "Anything above the free limit
 /** The project check stopped because billing is off. */
 export function isBillingBlock(snap, reply) {
   if (String(snap?.guard_status).toUpperCase() !== "BLOCK") return false;
-  return snap.blocked?.code === "no_billing" || /paused billing on this project/i.test(reply || "");
+  return snap.blocked?.code === "no_billing" || /billing is off for this project/i.test(reply || "");
 }
 
 export function safeConsoleUrl(url) {

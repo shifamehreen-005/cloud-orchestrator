@@ -5,7 +5,8 @@
     python -m pytest -q e2e --junitxml=browser.xml
     python evals/make_results.py --junit junit.xml --node node.txt --browser browser.xml --live FOLDER
 
-FOLDER holds round1.json and round2.json, the saved chats with real Gemini.
+FOLDER holds the saved chats with real Gemini (round1.json, round2.json, ...: the last two are shown)
+and real-build-1.json, what was built in a real project.
 Every number on the page is counted here. Never type one in. A test file that no part
 names stops the script, so add it to _PARTS.
 """
@@ -16,6 +17,7 @@ import argparse
 import datetime
 import json
 import re
+import statistics
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any
@@ -26,15 +28,17 @@ OUT = Path(__file__).resolve().parents[1] / "web" / "assets" / "results.json"
 _PARTS = (
     ("Cloud services", r"^tests\.services\."),
     ("Real browser", r"^e2e\."),
-    ("Your yes", r"test_consent$|test_safety_gates$|test_plan_costs$|test_page_yes$"),
-    ("Secrets", r"test_secrecy$|test_secrets_stay_out$"),
+    ("Your yes", r"test_consent$|test_safety_gates$|test_plan_costs$|test_page_yes$|test_built_access$"),
+    ("Secrets", r"test_secrecy$|test_secrets_stay_out$|test_secret_nets$|password"),
+    ("Your keys", r"^tests\.test_(?:gemini_key|google_code|visitors|one_connection)$"),
+    ("Clean-up", r"^tests\.test_(?:clean|ledger|partly_made)"),
     ("Planner", r"planner_agent"),
-    ("Guard", r"guard_agent"),
-    ("Worker", r"worker_hub_agent"),
+    ("Guard", r"guard_agent|^tests\.test_(?:fast_checks|google_http|naming)$"),
+    ("Worker", r"worker_hub_agent|^tests\.test_(?:check_commands|every_create|google_errors|handlers_read_errors)$"),
     ("Whole journey", r"end_to_end"),
-    ("Website", r"test_web_ui$|test_website$|test_web_guard$"),
+    ("Website", r"test_web_ui$|test_website$|test_web_guard$|test_plan_graph$|test_plain_errors$"),
     ("Chat replies", r"orchestrator\.tests"),
-    ("Upkeep", r"^evals\.|^scripts\.|test_(?:devlog|dag|repo_hygiene|adk_defaults|isolation)$"),
+    ("Upkeep", r"^evals\.|^scripts\.|test_(?:devlog|dag|repo_hygiene|adk_defaults|isolation|beginner|safe_image|short_lines|start|terminal|which_gcloud)$"),
 )
 
 
@@ -76,6 +80,7 @@ def count_live(path: Path) -> dict[str, int]:
         "errors": sum("error" in turn for turn in turns),
         "lost": sum("could not find any registered actions" in reply for reply in replies),
         "unchecked": sum("Checking –" in reply for reply in replies),
+        "middle": round(statistics.median(turn.get("secs") or 0 for turn in turns), 1),
         "built": sum(e.get("kind") == "step_end" for turn in turns for e in turn.get("progress") or []),
     }
 
@@ -86,6 +91,8 @@ def _n(count: int, word: str) -> str:
 
 def _said(count: dict[str, int]) -> str:
     total = sum(count.values())
+    if not total:
+        return "Not run yet."
     if count["passed"] == total:
         return f"All {total} passed." if total > 1 else "It passed."
     bits = [f"{count['passed']} of {total} passed"]
@@ -96,6 +103,8 @@ def _said(count: dict[str, int]) -> str:
 def _live_words(first: dict[str, int], second: dict[str, int]) -> str:
     def round_words(name: str, r: dict[str, int]) -> str:
         words = f"{name} round: {_n(r['chats'], 'chat')}, {_n(r['messages'], 'message')}."
+        if r["middle"]:
+            words += f" Half of the replies came within {r['middle']} seconds."
         if r["lost"]:
             words += f" {_n(r['lost'], 'message')} got a confusing reply about \"registered actions\"."
         if r["unchecked"]:
@@ -104,10 +113,28 @@ def _live_words(first: dict[str, int], second: dict[str, int]) -> str:
             words += f" {_n(r['errors'], 'message')} got no reply."
         return words + (" Nothing was built." if not r["built"] else f" {_n(r['built'], 'piece')} ran.")
 
-    return f"{round_words('First', first)} {round_words('Second', second)}"
+    return f"{round_words('Earlier', first)} {round_words('Latest', second)}"
 
 
-def build(parts: dict[str, dict[str, int]], services: int, day: str, node: dict[str, int], live: list[dict[str, int]]) -> dict[str, Any]:
+def _built(path: Path) -> dict[str, str]:
+    """What really was built, from its saved file."""
+    run = json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
+    how = "We build small pieces in a real test project, check with Google that they exist, then remove them."
+    if not run:
+        return {"name": "Real builds", "tag": "Not run yet", "how": how, "what": "Not run yet.", "gap": "Everything here."}
+    again = run["remove_everything"]
+    return {
+        "name": "Real builds",
+        "tag": _n(run["built_ok"] + again["built"], "piece"),
+        "how": how,
+        "what": f"{run['built_ok']} of {len(run['built'])} pieces were built in {round(run['build_seconds'])} seconds: {', '.join(run['built'])}. "
+        f"{run['deleted_by_chat']} were deleted by asking in the chat. "
+        f"{again['built']} more was built, then removed with Remove everything. Left over: {run['left_over']}.",
+        "gap": f"It was one run. Not tried: {', '.join(x for x in run['not_covered'] if x != 'more than one run')}.",
+    }
+
+
+def build(parts: dict[str, dict[str, int]], services: int, day: str, node: dict[str, int], live: list[dict[str, int]], real: dict[str, str]) -> dict[str, Any]:
     first, second = live
     nothing = {"passed": 0, "failed": 0, "skipped": 0}
     count = {name: parts.get(name, nothing) for name, _ in _PARTS}
@@ -125,9 +152,9 @@ def build(parts: dict[str, dict[str, int]], services: int, day: str, node: dict[
             {
                 "name": "Real chats",
                 "tag": _n(first["chats"] + second["chats"], "chat"),
-                "how": "We sent beginner messages to the real website with real Gemini, in two rounds. Building was switched off, and we never said yes.",
+                "how": "We sent beginner messages to the real website with real Gemini, more than once. Building was switched off, and we never said yes.",
                 "what": _live_words(first, second),
-                "gap": "How it does after the latest fixes. We'll run another round.",
+                "gap": "How often Gemini gets it right for everybody's words.",
             },
             tested(
                 "Your yes",
@@ -137,28 +164,17 @@ def build(parts: dict[str, dict[str, int]], services: int, day: str, node: dict[
             ),
             tested("Planner", "We gave it scripted AI answers, good and bad, and checked the plan that came out.", "How often real Gemini picks the right pieces."),
             tested("Guard", "We tried unsafe names, wrong projects, missing billing and spent budgets.", "That it catches every bad plan."),
-            tested("Worker", "We ran plans against a fake Google Cloud, including steps that fail halfway.", "A full build in a real account with this version."),
+            tested("Worker", "We ran plans against a fake Google Cloud, including steps that fail halfway.", "Paid and big pieces in a real account."),
             tested("Chat replies", "We checked that replies are short, plain and never claim something was built when it wasn't.", "Every way a person might ask."),
             tested("Cloud services", f"We checked the exact commands for {_n(services, 'service')}.", "That each service builds for real."),
             tested("Website", "We checked the server, the pages, the cost labels and that pieces show up one at a time.", "Every button in every browser."),
             tested("Real browser", "We clicked through the site in Chrome: a sample, a build, a double click, a restarted server and erased keys.", "Other browsers, phones and screen readers."),
             tested("Secrets", "We typed made-up passwords and keys in many ways, then looked for them in the plan, the chat, the logs and what the AI is sent.", "A password that looks like an ordinary word, with nothing to say it is one."),
-            tested("Whole journey", "We ran one request from the first message to the finished build, using fakes.", "The same journey in a real Google Cloud, with clean-up."),
+            tested("Whole journey", "We ran one request from the first message to the finished build, using fakes.", "Every journey in a real Google Cloud."),
             tested("Upkeep", "We checked the diagram, the logs, the scripts, the documents and that tests don't disturb each other.", "Nothing here says that a build works."),
-            {
-                "name": "Real builds",
-                "tag": "Not run yet",
-                "how": "We'll build small pieces in a real test project, check they exist, then delete them.",
-                "what": "Not run yet.",
-                "gap": "Everything here.",
-            },
-            {
-                "name": "Your keys",
-                "tag": "Not run yet",
-                "how": "We'll use a real key, then search the page, logs and errors for it.",
-                "what": "Not run yet.",
-                "gap": "Everything here. It must pass before the site opens.",
-            },
+            tested("Your keys", "We used made-up keys with several visitors at once, then looked for them in logs, errors and other chats.", "A visitor's real key and code on the live site."),
+            tested("Clean-up", "We removed pieces, including ones somebody else had made again under the same name.", "Every kind of piece in a real account."),
+            real,
         ],
     }
 
@@ -173,8 +189,9 @@ def main(argv: list[str] | None = None) -> None:
     args = parser.parse_args(argv)
     parts, services, day = count_junit(args.junit)
     parts.update(count_junit(args.browser)[0])
-    live = [count_live(args.live / f"round{n}.json") for n in (1, 2)]
-    data = build(parts, services, day, count_node(args.node.read_text(encoding="utf-8")), live)
+    rounds = sorted(args.live.glob("round[0-9]*.json"), key=lambda path: int(re.search(r"\d+", path.stem)[0]))
+    live = [count_live(path) for path in rounds[-2:]]
+    data = build(parts, services, day, count_node(args.node.read_text(encoding="utf-8")), live, _built(args.live / "real-build-1.json"))
     args.out.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
     print(data["summary"])
 

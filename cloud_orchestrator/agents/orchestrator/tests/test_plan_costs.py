@@ -109,7 +109,7 @@ def test_a_blocked_plan_says_why_and_offers_no_yes():
     reply = chat.say("a place for photos", plan(BUCKET))
     view = plan_view(chat.state)
     assert view["blocked"]["code"] == "no_billing"
-    assert view["blocked"]["reason"] == "Google has paused billing on this project."
+    assert view["blocked"]["reason"] == "Billing is off for this project."
     assert view["blocked"]["next"] == (
         "If your free trial ended, upgrade to a paid account, then try again: https://console.cloud.google.com/billing")
     assert view["blocked"]["reason"] in reply and view["cost_line"] in reply

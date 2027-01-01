@@ -47,7 +47,7 @@ test("cleanup sends confirm and the mark of the list on screen", async () => {
   assert.deepEqual(JSON.parse(calls[0].init.body), { ids: ["1", "2"], confirm: true, list_hash: "abc" });
 });
 
-test("paused billing uses the owner's words and link", () => {
+test("switched-off billing uses the agreed's words and link", () => {
   assert.deepEqual(friendlyError("no_billing", "whatever"), NO_BILLING);
   assert.equal(friendlyError("odd", "Server words.").text, "Server words.");
 });

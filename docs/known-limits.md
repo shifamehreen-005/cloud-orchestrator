@@ -3,7 +3,7 @@
 ## Not tried
 
 - Paid and big pieces (such as Cloud SQL, virtual machines, GKE, Vertex AI and Dataflow) were not tried with real Google.
-- No result from a real build is saved yet. See [Test results](test-results.md).
+- Only small, usually $0 pieces were built for real, once. See [Test results](test-results.md).
 - The Docker image was not built, and Render was not tried.
 - `start.py` was tried on Windows only.
 - No saved result shows the website's Connect step with a visitor's real Gemini key or Google Cloud code.

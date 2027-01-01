@@ -37,7 +37,7 @@ _REASONS: tuple[tuple[str, str, str], ...] = (
     ),
     (
         r"billing is not enabled",
-        "Google has paused billing on this project.",
+        "Billing is off for this project.",
         f"If your free trial ended, upgrade to a paid account, then try again: {_BILLING}",
     ),
     (
