@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import json
 import re
 
 import pytest
@@ -161,3 +163,43 @@ def test_only_a_local_visitor_is_sent_to_the_terminal(monkeypatch, public, words
     body = page.post("/api/chat", json={"message": "photos"}, headers=OWN_KEY).json()
     assert words in body["reply"] and body["failed"] is True
     assert ("terminal" in body["reply"]) is (public == "")
+
+
+# --- a body that is too big ---
+
+
+@pytest.mark.parametrize("length", [True, False])
+def test_a_body_that_is_too_big_is_refused_before_it_is_read(monkeypatch, length):
+    """120 MB used to be read whole, before anything was checked."""
+    app, read, sent = client(monkeypatch).app, [], []
+    size = 1200 * 100_000
+
+    async def receive():
+        read.append(1)
+        return {"type": "http.request", "body": b"a" * 100_000, "more_body": len(read) < 1200}
+
+    async def send(message):
+        sent.append(message)
+
+    headers = [(b"host", b"127.0.0.1:8080"), (b"content-type", b"application/json")] + ([(b"content-length", str(size).encode())] if length else [])
+    scope = {"type": "http", "method": "POST", "path": "/api/chat", "raw_path": b"/api/chat", "query_string": b"", "headers": headers, "client": ("127.0.0.1", 1)}
+    asyncio.run(app(scope, receive, send))
+    assert sent[0]["status"] == 413 and len(read) <= (0 if length else 2)
+    assert json.loads(sent[1]["body"])["error"]["code"] == "too_big"
+    assert (b"x-content-type-options", b"nosniff") in sent[0]["headers"]
+
+
+def test_the_biggest_password_our_page_can_send_still_fits(monkeypatch):
+    from orchestrator_core.web_guard import MAX_BODY
+
+    body = {"message": "é" * server.MAX_MESSAGE, "plan_id": "a" * 32, "plan_hash": "a" * 64, "secrets": {"s1": {"value": "\n" * server.MAX_SECRET}}}
+    sent = json.dumps(body, ensure_ascii=False).encode()
+    assert len(sent) <= MAX_BODY < 200_000
+    answer = client(monkeypatch).post("/api/chat", content=sent, headers={"Content-Type": "application/json"})
+    assert answer.status_code == 200
+
+
+def test_health_tells_no_version_online(monkeypatch):
+    assert client(monkeypatch).get("/health").json()["adk"]
+    monkeypatch.setenv("PUBLIC", "1")
+    assert client(monkeypatch).get("/health").json() == {"ok": True}

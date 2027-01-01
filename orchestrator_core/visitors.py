@@ -13,19 +13,24 @@ import threading
 import time
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import asynccontextmanager, contextmanager
 from functools import partial
-from typing import Any, Callable, Iterator, Optional
+from typing import Any, AsyncIterator, Callable, Iterator, Optional
 
 from orchestrator_core import checks, events, gemini_key, google_code, ledger, secrecy
 from orchestrator_core.web_guard import is_public
 
 EVENT_HISTORY = 500
 IDLE_S = 30 * 60
+UNPROVEN_S = 2 * 60  # A chat that never had a working key or code goes after this long.
 SWEEP_S = 60  # How often idle chats are looked for.
 MESSAGES_A_MINUTE = 20
 MOST_VISITORS = 200
 MOST_BUILDS = 3  # Builds and clean-ups at the same moment, for the whole site.
+MOST_CHECKS = 3  # Questions to Google about a key or a code at the same moment, for the whole site.
+CHECKS_IN_LINE = 6  # How many more may wait for their turn,
+CHECK_WAIT_S = 10  # and for how long.
+CHECKS_A_MINUTE = 20  # From one address. A class can share one.
 
 # Builds block a thread for minutes. They get threads of their own, so the site never waits for them.
 _threads = ThreadPoolExecutor(max_workers=32, thread_name_prefix="turn")
@@ -42,9 +47,20 @@ class Refused(Exception):
 
 BUSY = "Something is already running. Wait for it to finish, then try again."
 BUILDS_FULL = "Too many people are building right now. Nothing was changed. Try again in a minute."
+CHECKS_FULL = "Too many people are connecting right now. Wait a moment, then try again."
+TOO_MANY_CHECKS = "That's a lot of tries from one place. Wait a minute, then try again."
 TOO_MANY = "That's a lot of messages. Wait a minute, then try again."
 FULL = "Too many people are here right now. Try again in a few minutes."
 GONE = "This session has ended. Start again."
+
+
+def _count(times: deque[float], most: int, words: str) -> None:
+    """One more in this minute, or a refusal."""
+    while times and times[0] <= _now() - 60:
+        times.popleft()
+    if len(times) >= most:
+        raise Refused(429, "too_many", words)
+    times.append(_now())
 
 
 class EventHub:
@@ -112,19 +128,14 @@ class Visitor:
         self.ended = False  # Nobody can reach this chat any more, so a build must not start another step.
         self.tabs: set[str] = set()  # The visitor's open pages. They share this chat.
         self._sent: deque[float] = deque()
-
-    @property
-    def unused(self) -> bool:
-        return not self.messages and not self.ledger.pieces and not self.lock.locked()
+        self.opened = _now()
+        self.proven = False  # Google took this visitor's key or code, or there is a plan.
+        self.checking = 0  # Checks of a key or a code that run or wait.
 
     def count_message(self) -> None:
         """On your own computer there is no limit."""
-        now = _now()
-        while self._sent and self._sent[0] <= now - 60:
-            self._sent.popleft()
-        if is_public() and len(self._sent) >= MESSAGES_A_MINUTE:
-            raise Refused(429, "too_many", TOO_MANY)
-        self._sent.append(now)
+        if is_public():
+            _count(self._sent, MESSAGES_A_MINUTE, TOO_MANY)
 
     @contextmanager
     def working(self, key: str = "", code: str = "", project: str = "") -> Iterator[tuple[gemini_key.Held, google_code.Held]]:
@@ -164,6 +175,10 @@ class Visitors:
         self._new_backend = new_backend
         self._here: dict[str, Visitor] = {}
         self._builds = 0
+        self._checks = asyncio.Semaphore(MOST_CHECKS)
+        self._line: list[str] = []  # The address of every check that runs or waits.
+        self._asked: dict[str, deque[float]] = {}  # When each address tried a key or a code.
+        self._empty: deque[str] = deque(maxlen=2000)  # Chats that went with nothing in them.
 
     def all(self) -> list[Visitor]:
         return list(self._here.values())
@@ -174,7 +189,7 @@ class Visitors:
         if visitor is None:
             return None
         if self._idle(visitor):
-            self.end(name)
+            self._drop(name)
             return None
         if use:
             visitor.last_used = _now()
@@ -206,7 +221,47 @@ class Visitors:
     def sweep(self) -> None:
         for name, visitor in list(self._here.items()):
             if self._idle(visitor):
-                self.end(name)
+                self._drop(name)
+        for address, times in list(self._asked.items()):
+            if times[-1] <= _now() - 60:
+                del self._asked[address]
+
+    def _drop(self, name: str) -> None:
+        if self._is_unproven(self._here[name]) and not self._here[name].messages:
+            self._empty.append(name)
+        self.end(name)
+
+    def was_empty(self, name: str) -> bool:
+        """This chat made room before its visitor had a working key. Nothing was lost, so no error is needed."""
+        return name in self._empty
+
+    def count_check(self, address: str) -> None:
+        """Somebody tries a key or a code. A new chat is free, so this counts by address."""
+        if is_public():
+            _count(self._asked.setdefault(address, deque()), CHECKS_A_MINUTE, TOO_MANY_CHECKS)
+
+    @asynccontextmanager
+    async def checking(self, visitor: Visitor, address: str) -> AsyncIterator[None]:
+        """A place to ask Google about a key or a code. Online only a few run at once, and a few wait."""
+        if not is_public():
+            yield
+            return
+        if len(self._line) >= MOST_CHECKS + CHECKS_IN_LINE or self._line.count(address) >= MOST_CHECKS:
+            raise Refused(409, "busy", CHECKS_FULL)
+        self._line.append(address)
+        visitor.checking += 1
+        try:
+            try:
+                await asyncio.wait_for(self._checks.acquire(), CHECK_WAIT_S)
+            except TimeoutError:
+                raise Refused(409, "busy", CHECKS_FULL) from None
+            try:
+                yield
+            finally:
+                self._checks.release()
+        finally:
+            self._line.remove(address)
+            visitor.checking -= 1
 
     @contextmanager
     def building(self) -> Iterator[None]:
@@ -221,10 +276,21 @@ class Visitors:
     @staticmethod
     def _idle(visitor: Visitor) -> bool:
         """On your own computer a chat stays until you end it or stop the program."""
-        return is_public() and not visitor.lock.locked() and _now() - visitor.last_used > IDLE_S
+        if not is_public() or visitor.lock.locked() or visitor.checking:
+            return False
+        return _now() - visitor.last_used > IDLE_S or (Visitors._is_unproven(visitor) and _now() - visitor.opened > UNPROVEN_S)
+
+    @staticmethod
+    def _is_unproven(visitor: Visitor) -> bool:
+        """Nobody loses anything when this chat goes."""
+        return is_public() and not (visitor.proven or visitor.checking or visitor.ledger.pieces or visitor.lock.locked())
 
     def _make_room(self) -> None:
-        free = [(v.last_used, name) for name, v in self._here.items() if v.unused or not (is_public() or v.lock.locked())]
+        """The oldest chat without a working key goes first. Never one with a working key, a plan or pieces."""
+        if is_public():
+            free = [(v.opened, name) for name, v in self._here.items() if self._is_unproven(v)]
+        else:
+            free = [(v.last_used, name) for name, v in self._here.items() if not v.lock.locked()]
         if not free:
             raise Refused(503, "full", FULL)
-        self.end(min(free)[1])
+        self._drop(min(free)[1])
