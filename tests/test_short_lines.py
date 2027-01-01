@@ -21,15 +21,17 @@ def lines(screen):  # noqa: F811
     stop()
 
 
-def test_a_whole_build_in_short_lines(monkeypatch, lines):
+@pytest.mark.parametrize("every_s", [events.EVERY_S, 0.002], ids=["quick", "slow"])
+def test_a_whole_build_in_short_lines(monkeypatch, lines, screen, every_s):  # noqa: F811
+    monkeypatch.setattr(events, "EVERY_S", every_s)  # On a busy computer any part can wait, and the count then comes and goes.
     with fake_runner() as cloud:
         _happy_cloud(cloud)
         cloud.on("gcloud", "pubsub", "topics", "create", returncode=1, stderr="ERROR: PERMISSION_DENIED: you may not make topics")
         with TestClient(scripted_server(monkeypatch, [TWO_PIECES])) as client:
             shown = client.post("/api/chat", json={"message": "a place for photos and a mailbox"}).json()
-            planned = lines()
+            planned = on_screen(screen.getvalue())
             client.post("/api/chat", json=yes_to(shown))
-    built = [line for line in lines()[len(planned):] if line[0] not in "🧠🔍"]
+    built = [line for line in on_screen(screen.getvalue())[len(planned):] if line[0] not in "🧠🔍"]
     # The mailbox also gets a subscription.
     assert [line for line in planned if line[0] in "🧠🔍📋✋"] == [
         "🧠 Thinking", "🔍 Checking the plan", "📋 Plan ready: 3 pieces", "✋ Waiting for your yes"]
