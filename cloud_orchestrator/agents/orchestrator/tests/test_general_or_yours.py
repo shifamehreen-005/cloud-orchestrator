@@ -47,10 +47,10 @@ GENERAL = [
 
 @pytest.mark.parametrize("text, lie", [*REVIEWER, *MORE])
 def test_a_false_answer_about_the_users_things_is_never_shown(text, lie):
-    chat = Chat()
-    chat.say("a place for photos", plan(BUCKET))
-    chat.say("yes")
     for kind in ("answer", "status"):
+        chat = Chat()  # A new chat each time: the same answer twice in a row is cut short.
+        chat.say("a place for photos", plan(BUCKET))
+        chat.say("yes")
         reply = chat.say(text, {"kind": kind, "reply": lie})
         assert lie not in reply and "https://console.cloud.google.com/" in reply
         assert "Built in this chat: `demo-photos`." in reply or "Construido en este chat: `demo-photos`." in reply
@@ -98,9 +98,8 @@ def shared() -> Chat:
 
 
 def test_it_says_who_a_yes_gave_access():
-    chat = shared()
     for text in ("did sam get access?", "who sees my photos?", "is it ready?"):
-        reply = chat.say(text, answer("Only you."))
+        reply = shared().say(text, answer("Only you."))
         assert f"Access given in this chat: `{SAM}` can see and download the files in the bucket `demo-photos`." in reply, reply
 
 

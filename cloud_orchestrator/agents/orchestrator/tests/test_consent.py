@@ -256,6 +256,9 @@ def test_accepting_the_cost_does_not_cover_a_delete():
     for text in ("yes", "yes, I accept the cost", "yes, I approve s2"):
         assert "type: **yes" in chat.say(text)
         assert chat.changes == []
+    # Said twice, it is short, and still says what the yes must name.
+    again = chat.say("yes")
+    assert "still waiting" in again and "needs its own approval" in again and "type: **yes, I accept the cost and I approve s2**" in again
     chat.say("yes, I accept the cost and I approve s2")
     assert len(chat.names_built()) == 2
 

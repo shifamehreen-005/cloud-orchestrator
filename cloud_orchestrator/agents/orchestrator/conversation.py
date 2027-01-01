@@ -101,8 +101,25 @@ def chat_note(state: Any) -> str:
 
 def reply_from_state(state: Any, latest: str = "", *, diagram: bool = False) -> str:
     """Build the one user-visible Markdown reply from session state. `diagram` is for a screen that draws Mermaid."""
-    parts = [chat_note(state), _reply(state), _diagram(state) if diagram else ""]
+    parts = [chat_note(state), _not_again(_reply(state), state), _diagram(state) if diagram else ""]
     return "\n\n".join(part for part in parts if part)
+
+
+_LAST = "last_reply"  # Session key.
+_LONG = 120
+SAME_ANSWER = "That's the same answer as just above. Ask about something else, or say what you want to build or remove."
+SAME_WAITING = "That's the same as just above. Your plan is still waiting for your yes."
+
+
+def _not_again(reply: str, state: Any) -> str:
+    """A long answer that was just given is not given again. Plans, questions, results and how to say yes always are."""
+    secrets = _secrets_from_state(state)
+    only_words = reply == sanitize_user_text(str(_get(state, sess.PLANNER_REPLY) or ""), secrets)
+    if only_words and len(reply) > _LONG and reply == _get(state, _LAST):
+        plan = consent.waiting_plan(state)
+        return sanitize_user_text(f"{SAME_WAITING} {consent.how_to_agree(plan.steps, plan.project)}", secrets) if plan else SAME_ANSWER
+    _set(state, _LAST, reply)
+    return reply
 
 
 def _diagram(state: Any) -> str:
