@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import atexit
-import json
 import logging
 import os
 import re
@@ -12,7 +11,7 @@ import threading
 import warnings
 from typing import Any, Iterable, Optional, TextIO
 
-from orchestrator_core import clean_up, costs, ledger, plain_errors, runner, secrecy, secret_box
+from orchestrator_core import clean_up, costs, ledger, login, plain_errors, runner, secrecy, secret_box
 from orchestrator_core.clean_up import COMMAND
 from orchestrator_core.events import Event
 from orchestrator_core.plain_words import type_name
@@ -212,15 +211,11 @@ def google_login() -> None:
         return line("⚠️", f"{missing}. {_JUST_LOOK}")
     if which := runner.tool_choice("gcloud"):
         line("ℹ️", which)
-    try:
-        said = runner.run_gcloud(["auth", "list", "--filter=status:ACTIVE", "--quiet", "--format=json"], timeout=60)
-        signed_in = said.ok and bool(json.loads(said.stdout or "[]"))
-    except Exception:  # noqa: BLE001 - it only helps, so it never stops the server
-        signed_in = False
-    if signed_in:
+    now = login.status()
+    if now["google"]:
         line("☁️", "Google Cloud: signed in")
-    else:
-        line("⚠️", f"Google Cloud: not signed in. Run: gcloud auth login, then: gcloud auth application-default login. {_JUST_LOOK}")
+    if not now["ready"]:
+        line("⚠️", f"{now['message']}{f' Run: ' + now['command'] + '.' if now['command'] else ''} {_JUST_LOOK}")
 
 
 class _Clean(logging.Formatter):

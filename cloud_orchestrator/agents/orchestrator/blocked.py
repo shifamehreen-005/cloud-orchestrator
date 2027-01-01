@@ -102,7 +102,7 @@ _NOT_A_WARNING = re.compile(
 _NO_SPEND = "I can't see how much this project has spent."
 _WARNINGS: tuple[tuple[str, str], ...] = (
     (r"I couldn't check billing", "I couldn't check billing."),
-    (r"No budget covers", "No budget watches this project, so nothing warns you if the cost grows."),
+    (r"No budget covers", "No budget watches this project, so nothing warns you if the cost grows. [Set a budget alert](https://console.cloud.google.com/billing/budgets)"),
     (r"Budget (?P<name>.+) is near its limit: (?P<spent>\S+) / (?P<limit>[\d.]*\d)",
      "Your budget `{name}` is almost used up: {spent} of {limit}."),
     (r"Could not list budgets|Budget list did not return|spend is not in the Budget API|billing account id could not",

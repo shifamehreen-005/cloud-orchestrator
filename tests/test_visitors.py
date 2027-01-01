@@ -450,15 +450,15 @@ def from_address(page, address: str):
 def test_only_three_checks_at_once_and_a_short_line(slow_checks):
     page, seen, go_on = slow_checks
     got: list = []
-    threads = [threading.Thread(target=lambda n=n: got.append(from_address(page, f"203.0.113.{n}").post("/api/gcp/check"))) for n in range(30)]
+    threads = [threading.Thread(target=lambda n=n: got.append(from_address(page, f"203.0.113.{n}").post("/api/gcp/check"))) for n in range(40)]
     for thread in threads:
         thread.start()
     for _ in range(500):
-        if len(got) >= 30 - visitors.MOST_CHECKS - visitors.CHECKS_IN_LINE:
+        if len(got) >= 40 - visitors.MOST_CHECKS - visitors.CHECKS_IN_LINE:
             break
         threading.Event().wait(0.02)
     refused = [(a.status_code, a.json()["error"]["code"]) for a in got]
-    assert set(refused) == {(409, "busy")} and len(refused) == 30 - visitors.MOST_CHECKS - visitors.CHECKS_IN_LINE
+    assert set(refused) == {(409, "busy")} and len(refused) == 40 - visitors.MOST_CHECKS - visitors.CHECKS_IN_LINE
     assert seen["now"] == 3
     go_on.set()
     for thread in threads:

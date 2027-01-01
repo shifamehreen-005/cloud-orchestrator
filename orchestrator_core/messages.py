@@ -381,7 +381,7 @@ def error_card(
 ) -> str:
     problem = str(redact(problem or "")).strip() or "Something went wrong."
     if not suggestion:
-        suggestion = "Rephrase the request or answer the missing detail, then send it again."
+        suggestion = "Add the missing detail, or just send it again."
     return "\n".join(
         [
             "### Could not finish",

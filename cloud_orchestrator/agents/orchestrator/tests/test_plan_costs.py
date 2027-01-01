@@ -69,6 +69,7 @@ def test_a_waiting_plan_is_described_in_plain_words():
         "id": "s1", "label": "Storage bucket", "name": "demo-photos", "why": "Keeps photos and other files",
         "cost": "free", "cost_text": "usually $0 for a small test", "destructive": False,
         "removes": False, "facts": [], "approval": "", "grant": None, "secrets": [],
+        "console_url": "https://console.cloud.google.com/storage/browser/demo-photos?project=demo-project",
     }
     assert (vm["cost"], vm["destructive"], vm["name"]) == ("paid", False, "demo-vm")
     assert (old["cost"], old["destructive"]) == ("free", True)

@@ -230,7 +230,7 @@ def test_any_other_trouble_is_not_blamed_on_the_key(two, gemini, caplog):
     answer = say(alpha, "alpha wants news")
     assert answer.status_code == 200 and answer.json()["reply"]
     checked = alpha.post("/api/key/check").json()
-    assert checked == {"ok": False, "message": "We couldn't check your key just now. Try again in a minute."}
+    assert checked == {"ok": False, "message": "We couldn't check your key just now. Try again in a minute.", "not_checked": True}
     asked = b"".join(request.content for request in gemini.requests)
     assert ALPHA not in caplog.text + answer.text + sees(alpha) and ALPHA.encode() not in asked
 

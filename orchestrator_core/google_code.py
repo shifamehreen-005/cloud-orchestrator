@@ -311,10 +311,10 @@ def check() -> dict[str, Any]:
 
     rows = ask("projects", "list", "--filter=lifecycleState:ACTIVE", "--sort-by=projectId", "--limit=500", "--format=json(projectId,name)")
     if not isinstance(rows, list):
-        return _answer(WORDS["bad_token"] if ran_out() else busy.busy_line() if google_is_busy else NOT_CHECKED)
+        return _answer(WORDS["bad_token"]) if ran_out() else {**_answer(busy.busy_line() if google_is_busy else NOT_CHECKED), "not_checked": True}
     projects = [{"id": str(row["projectId"]), "name": str(row.get("name") or "")} for row in rows if isinstance(row, dict) and row.get("projectId")]
     if not projects:
-        return _answer(NO_PROJECTS)
+        return {**_answer(NO_PROJECTS), "url": "https://console.cloud.google.com/projectcreate", "link": "Create a project"}
     held = _held.get()
     if held.project not in [row["id"] for row in projects]:
         held.project = projects[0]["id"]

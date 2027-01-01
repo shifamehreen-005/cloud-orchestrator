@@ -34,6 +34,27 @@ CHECK_MS = 20_000
 _KEY = re.compile(r"[\x21-\x7e]{20,500}")
 
 
+DOCS = "https://github.com/shifamehreen-005/cloud-orchestrator/blob/main/docs/run-it-yourself.md"
+NOT_CONNECTED, NO_MODEL, NO_ANSWER = "not_connected", "no_model", "no_answer"
+OWN_WORDS = {
+    NOT_CONNECTED: "Gemini isn't connected on this computer.",
+    NO_MODEL: "Gemini doesn't know the model in your settings. Take `MODEL` out of `.env` to use the usual one, then start the program again.",
+    NO_ANSWER: "Gemini didn't answer just now.",
+}
+_THEN = {
+    NOT_CONNECTED: f" It reads your request, so nothing can be planned yet. [How to connect it]({DOCS}#connect-your-google-cloud)",
+    NO_ANSWER: " Your message is fine. Send it again in a minute.",
+}
+
+
+class NoAnswer(GoogleBusy):
+    """Gemini gave no answer, and it is not the user's wording. `words` says what it is."""
+
+    def __init__(self, kind: str, code: Any = "") -> None:
+        super().__init__(f"Gemini did not answer ({kind} {code or ''})")  # busy.retry reads the code.
+        self.kind, self.words = kind, OWN_WORDS[kind] + _THEN.get(kind, "")
+
+
 class Problem(GoogleBusy):
     """Something is wrong with the key. The planner lets a GoogleBusy pass, and never puts it in a prompt."""
 
@@ -96,8 +117,37 @@ def check(model: str) -> dict[str, Any]:
         _call(lambda client: client.models.get(model=model), timeout=CHECK_MS)
     except Exception:
         held = _held.get()
-        return {"ok": False, "message": WORDS.get(held.problem if held else "", NOT_CHECKED)}
+        words = WORDS.get(held.problem if held else "", "")
+        return {"ok": False, "message": words or NOT_CHECKED, **({} if words else {"not_checked": True})}
     return {"ok": True, "message": ""}
+
+
+def own_problem(model: str) -> str:
+    """What is wrong with this computer's own Gemini access, or "". Uses nothing up."""
+    from cloud_orchestrator.models import fake_llm_enabled
+
+    if fake_llm_enabled():
+        return ""
+    try:
+        _call(lambda client: client.models.get(model=model))
+    except NoAnswer as error:
+        return error.kind
+    except Exception:
+        return NO_ANSWER
+    return ""
+
+
+def _own_kind(error: Exception) -> str:
+    """What is wrong when this computer's own settings are used. Google's words stay out of it."""
+    from google.auth.exceptions import GoogleAuthError, TransportError
+
+    code = getattr(error, "code", None)
+    if code == 404:
+        return NO_MODEL
+    if code in (401, 403) or (code == 400 and "API_KEY_INVALID" in str(getattr(error, "details", ""))):
+        return NOT_CONNECTED
+    # Google's client says a missing key or project with a ValueError.
+    return NOT_CONNECTED if isinstance(error, (GoogleAuthError, ValueError)) and not isinstance(error, TransportError) else NO_ANSWER
 
 
 _own: tuple[Any, Any] = (None, None)  # What it was made from, and the client.
@@ -122,7 +172,13 @@ def _call(work: Callable[[Any], Any], timeout: Optional[int] = None) -> Any:
 
     held = _held.get()
     if held is None and not is_public():
-        return work(_own_client(genai.Client))
+        try:
+            return work(_own_client(genai.Client))
+        except Exception as error:
+            code = getattr(error, "code", None)
+            logger.info("gemini: %s %s", type(error).__name__, code or "")
+            safe = NoAnswer(_own_kind(error), code if isinstance(code, int) else "")
+        raise safe
     if held is None or not held.key:
         raise Problem("no_key")
     try:
@@ -143,4 +199,5 @@ def _read(error: Exception) -> tuple[str, Exception]:
         return "bad_key", Problem("bad_key")
     if code == 429:
         return "no_quota", Problem("429")  # busy.retry reads the number and tries again.
-    return "", RuntimeError(f"Gemini did not answer ({type(error).__name__} {code or ''})")
+    logger.info("gemini: %s %s", type(error).__name__, code or "")
+    return "", NoAnswer(NO_ANSWER, code if isinstance(code, int) else "")

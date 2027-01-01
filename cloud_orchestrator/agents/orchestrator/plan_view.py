@@ -9,6 +9,7 @@ from cloud_orchestrator.agents.orchestrator.blocked import blocked_code, blocked
 from cloud_orchestrator.agents.planner_agent import session as sess
 from cloud_orchestrator.agents.worker_hub_agent.execute_plan import with_real_dependencies
 from orchestrator_core import costs, plan_facts, secret_box
+from orchestrator_core.console import console_url
 from orchestrator_core.dag import first_to_last
 from orchestrator_core.messages import resource_from_step
 from orchestrator_core.plain_words import purpose, step_note, type_name
@@ -52,6 +53,7 @@ def plan_view(state: Any) -> dict[str, Any]:
                 "destructive": bool(found and found.destructive),
                 "removes": costs.removes(step.action),
                 "facts": plan_facts.facts(step.action, step.params, name),
+                "console_url": console_url(step.action, "" if name == step.action else name, plan.project, step.params, plan.region),
                 "approval": consent.approval_text(step),
                 "grant": {"who": people[step.id], "text": plan_facts.grant_text(step)} if step.id in people else None,
                 "secrets": [

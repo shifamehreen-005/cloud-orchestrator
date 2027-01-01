@@ -28,8 +28,10 @@ MESSAGES_A_MINUTE = 20
 MOST_VISITORS = 200
 MOST_BUILDS = 3  # Builds and clean-ups at the same moment, for the whole site.
 MOST_CHECKS = 3  # Questions to Google about a key or a code at the same moment, for the whole site.
-CHECKS_IN_LINE = 6  # How many more may wait for their turn,
-CHECK_WAIT_S = 10  # and for how long.
+CHECKS_FROM_ONE = 10  # Running or waiting from one address. A class or a jury can share one.
+CHECKS_IN_LINE = 27  # How many more may wait for their turn,
+CHECK_WAIT_S = 40  # and for how long.
+AWAY_S = 5 * 60  # How long a chat waits for its last tab to load again.
 CHECKS_A_MINUTE = 20  # From one address. A class can share one.
 
 # Builds block a thread for minutes. They get threads of their own, so the site never waits for them.
@@ -127,6 +129,8 @@ class Visitor:
         self.last_used = _now()
         self.ended = False  # Nobody can reach this chat any more, so a build must not start another step.
         self.tabs: set[str] = set()  # The visitor's open pages. They share this chat.
+        self.away = ""  # The last page that closed. Only the same tab, loaded again, finds this chat.
+        self.stopping = False  # The page closed, so a build that runs stops before its next step.
         self._sent: deque[float] = deque()
         self.opened = _now()
         self.proven = False  # Google took this visitor's key or code, or there is a plan.
@@ -146,9 +150,11 @@ class Visitor:
         in_thread() carries them to the worker's thread, and they are gone when the block ends.
         """
         self.busy = True
+        if not self.away:
+            self.stopping = False  # A new request from a page that is open.
         try:
             with (events.heard_by(self.hub.hear), checks.using(self.known), ledger.using(self.ledger), gemini_key.holding(key) as gemini,
-                  google_code.holding(code, project, lambda: self.ended) as google):
+                  google_code.holding(code, project, lambda: self.ended or self.stopping) as google):
                 yield gemini, google
         finally:
             self.busy = False
@@ -183,10 +189,10 @@ class Visitors:
     def all(self) -> list[Visitor]:
         return list(self._here.values())
 
-    def find(self, name: str, use: bool = True) -> Optional[Visitor]:
+    def find(self, name: str, use: bool = True, tab: str = "") -> Optional[Visitor]:
         """`use` is False for what a page does by itself, so an open tab alone keeps nothing alive."""
         visitor = self._here.get(name)
-        if visitor is None:
+        if visitor is None or (visitor.away and visitor.away != tab):
             return None
         if self._idle(visitor):
             self._drop(name)
@@ -210,13 +216,24 @@ class Visitors:
             visitor.hub.close()
 
     def leave(self, name: str, tab: str) -> None:
-        """One page closed. The chat goes on while the same visitor has another one open."""
+        """One page closed. The chat goes on while the same visitor has another one open.
+
+        A reload looks the same as a close, so the chat waits a little for that same tab, and for nobody else.
+        """
         visitor = self._here.get(name)
-        if visitor and tab:
-            visitor.tabs.discard(tab)
-            if visitor.tabs:
-                return
-        self.end(name)
+        if visitor is None:
+            return
+        if not tab:
+            return self.end(name)
+        visitor.tabs.discard(tab)
+        if not visitor.tabs:
+            visitor.away, visitor.stopping, visitor.last_used = tab, True, _now()
+
+    @staticmethod
+    def back(visitor: Visitor, tab: str) -> None:
+        """This page is open. A build that is stopping still stops: its page said so."""
+        visitor.tabs.add(tab)
+        visitor.away = ""
 
     def sweep(self) -> None:
         for name, visitor in list(self._here.items()):
@@ -246,7 +263,7 @@ class Visitors:
         if not is_public():
             yield
             return
-        if len(self._line) >= MOST_CHECKS + CHECKS_IN_LINE or self._line.count(address) >= MOST_CHECKS:
+        if len(self._line) >= MOST_CHECKS + CHECKS_IN_LINE or self._line.count(address) >= CHECKS_FROM_ONE:
             raise Refused(409, "busy", CHECKS_FULL)
         self._line.append(address)
         visitor.checking += 1
@@ -276,7 +293,11 @@ class Visitors:
     @staticmethod
     def _idle(visitor: Visitor) -> bool:
         """On your own computer a chat stays until you end it or stop the program."""
-        if not is_public() or visitor.lock.locked() or visitor.checking:
+        if visitor.lock.locked() or visitor.checking:
+            return False
+        if visitor.away:
+            return _now() - visitor.last_used > AWAY_S
+        if not is_public():
             return False
         return _now() - visitor.last_used > IDLE_S or (Visitors._is_unproven(visitor) and _now() - visitor.opened > UNPROVEN_S)
 
@@ -288,7 +309,7 @@ class Visitors:
     def _make_room(self) -> None:
         """The oldest chat without a working key goes first. Never one with a working key, a plan or pieces."""
         if is_public():
-            free = [(v.opened, name) for name, v in self._here.items() if self._is_unproven(v)]
+            free = [(v.opened, name) for name, v in self._here.items() if self._is_unproven(v) or (v.away and not v.lock.locked())]
         else:
             free = [(v.last_used, name) for name, v in self._here.items() if not v.lock.locked()]
         if not free:

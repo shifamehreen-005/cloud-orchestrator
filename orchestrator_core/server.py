@@ -26,15 +26,16 @@ import uuid
 import webbrowser
 from contextlib import asynccontextmanager, nullcontext
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Annotated, Any, AsyncIterator, Callable, Mapping, Optional, Protocol
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, SecretStr, StrictBool, field_validator
 
-from orchestrator_core import built, clean_up, events, gemini_key, google_code, ledger, notes, pieces, plain_errors, secrecy, secret_box, terminal
+from orchestrator_core import built, checks, clean_up, events, gemini_key, google_code, ledger, login, notes, pieces, plain_errors, secrecy, secret_box, terminal
 from orchestrator_core.console import console_url
 from orchestrator_core.messages import step_of
 from orchestrator_core.plain_words import type_name
@@ -418,6 +419,25 @@ class AdkChatBackend:
         await self._note({**{key: before[key] for key in consent.OF_THE_OFFER if key in before},
                           consent.WAITING: {**before[consent.WAITING], "id": uuid.uuid4().hex}})
 
+    async def check_again(self) -> None:
+        """Runs the project check on the blocked plan. When it passes now, the plan waits for a yes."""
+        from cloud_orchestrator.agents import consent
+        from cloud_orchestrator.agents.guard_agent.guard import check_session_plan
+        from cloud_orchestrator.agents.orchestrator.conversation import reply_from_state
+        from cloud_orchestrator.agents.orchestrator.plan_view import plan_view
+
+        before = await self.state()
+        if plan_view(before)["blocked"] is None:
+            return
+        state = {**before, "create_resources": False, consent.AGREED: ""}
+
+        def check() -> None:
+            check_session_plan(SimpleNamespace(state=state))
+            reply_from_state(state)  # This is also what lets the plan wait for a yes.
+
+        await in_thread(check)
+        await self._note({key: value for key, value in state.items() if key not in before or before[key] != value})
+
     async def withdraw(self) -> None:
         """The plan on the session no longer waits for a yes."""
         from cloud_orchestrator.agents import consent
@@ -523,6 +543,12 @@ def build_snapshot(
     return scrub(snap, secrets)
 
 
+def _counts() -> dict[str, int]:
+    """Numbers on the pages that change with the code. A page says {{actions}} and {{services}}."""
+    names = list(discover())
+    return {"actions": len(names), "services": len({name.partition(".")[0] for name in names})}
+
+
 def create_app(
     new_backend: Callable[[], ChatBackend] = AdkChatBackend,
     *,
@@ -573,7 +599,7 @@ def create_app(
     app.add_middleware(WebGuard, hosts=allowed_hosts())
 
     def who(request: Request, use: bool = True) -> Optional[Visitor]:
-        return visitors.find(request.cookies.get(cookie_name(request.headers), ""), use)
+        return visitors.find(request.cookies.get(cookie_name(request.headers), ""), use, request.headers.get(TAB_HEADER, ""))
 
     def welcome(request: Request) -> Visitor:
         """A new chat. The answer to this request carries its cookie, see WebGuard."""
@@ -584,7 +610,7 @@ def create_app(
         """Which page of this visitor asks, so that closing one page does not end the chat of the others."""
         tab = request.headers.get(TAB_HEADER, "")
         if re.fullmatch(r"[\w-]{1,40}", tab) and len(visitor.tabs) < MOST_TABS:
-            visitor.tabs.add(tab)
+            visitors.back(visitor, tab)
         return visitor
 
     def must_be_here(request: Request) -> Visitor:
@@ -674,11 +700,36 @@ def create_app(
     @app.get("/tech")
     @app.get("/tests")
     @app.get("/sources")
-    async def page(request: Request) -> FileResponse:
+    async def page(request: Request) -> HTMLResponse:
         path = WEB_DIR / PAGES[request.url.path]
         if not path.is_file():
             raise HTTPException(status_code=500, detail=f"web/{path.name} is missing")
-        return FileResponse(path)
+        text = path.read_text(encoding="utf-8")
+        for name, number in _counts().items():
+            text = text.replace(f"{{{{{name}}}}}", str(number))
+        return HTMLResponse(text)
+
+    @app.post("/api/login/check")
+    async def check_login() -> dict[str, Any]:
+        """Whether this computer is ready, the same as the terminal says. Online there is nothing to ask."""
+        if is_public():
+            raise HTTPException(status_code=404, detail="not found")
+        return await in_thread(login.status)
+
+    @app.post("/api/plan/check")
+    async def check_plan_again(request: Request) -> dict[str, Any]:
+        """The project check once more, for the plan that is blocked. Nothing is planned and nothing is built."""
+        code, project = own_code(request)
+        visitor = must_be_here(request)
+        visitor.count_message()
+        async with one_at_a_time(visitor):
+            visitor.known = checks.Known()  # What Google said before is why it is blocked.
+            if again := getattr(visitor.backend, "check_again", None):
+                with visitor.working(code=code, project=project) as (_gemini, google):
+                    await again()
+                if google.ran_out:
+                    raise Refused(400, "expired_token", google_code.WORDS["expired_token"])
+        return await snapshot_of(visitor)
 
     @app.get("/api/snapshot")
     async def snapshot(request: Request) -> dict[str, Any]:

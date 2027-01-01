@@ -404,6 +404,9 @@ def test_one_closed_tab_does_not_end_the_chat_of_the_others(two):
     alpha.post("/api/session/end", headers={"X-Tab": "tab-1"})
     assert alpha.get("/api/snapshot").json()["plan_id"]
     alpha.post("/api/session/end", headers={"X-Tab": "tab-2"})
+    assert alpha.get("/api/snapshot").json()["empty"]  # Only that same tab, loaded again, finds it for a while.
+    alpha.app.state.visitors.all()[0].last_used -= 3600
+    alpha.app.state.visitors.sweep()
     assert alpha.app.state.visitors.all() == []
 
 

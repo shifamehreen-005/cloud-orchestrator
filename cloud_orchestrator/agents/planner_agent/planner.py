@@ -8,7 +8,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Callable, Iterable, Optional
 
-from orchestrator_core import built, busy, google_code, naming, secrecy
+from orchestrator_core import built, busy, gemini_key, google_code, naming, secrecy
 from orchestrator_core.costs import removes, tier
 from orchestrator_core.events import still
 from orchestrator_core.messages import console_url, resource_from_step
@@ -1239,6 +1239,8 @@ def plan_turn(
         return _consent_turn(state, decision)
     try:
         return _model_turn(prompt, state, complete_fn)
+    except gemini_key.NoAnswer as problem:
+        return _say(state, problem.words)
     except busy.GoogleBusy:
         return _say(state, busy.busy_line())
 
@@ -1310,7 +1312,7 @@ def _model_turn(prompt: str, state: Any, complete_fn: Optional[CompleteFn]) -> P
         except busy.GoogleBusy:
             raise
         except Exception as second_error:
-            reply = "I could not read a valid plan from the model. Please rephrase the request."
+            reply = "I couldn't read Gemini's answer, also on the second try. Your message is fine. Send it again."
             _write_clarification(state, [], reply)
             return PlannerResult(
                 reply=reply,
@@ -1464,7 +1466,7 @@ def _model_turn(prompt: str, state: Any, complete_fn: Optional[CompleteFn]) -> P
         except busy.GoogleBusy:
             raise
         except Exception as second:
-            reply = "The plan did not match the required schema. Please rephrase the request."
+            reply = "Gemini's plan had a mistake in it, also on the second try. Your message is fine. Send it again."
             _write_clarification(state, [], reply)
             return PlannerResult(
                 reply=reply,
