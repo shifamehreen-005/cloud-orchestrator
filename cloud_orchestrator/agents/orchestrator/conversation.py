@@ -107,7 +107,7 @@ def reply_from_state(state: Any, latest: str = "", *, diagram: bool = False) -> 
 
 _LAST = "last_reply"  # Session key.
 _LONG = 120
-SAME_ANSWER = "That's the same answer as just above. Ask about something else, or say what you want to build or remove."
+SAME_ANSWER = "My answer above still stands, sorry. I can help with something else: tell me what you want to build or remove."
 SAME_WAITING = "That's the same as just above. Your plan is still waiting for your yes."
 
 

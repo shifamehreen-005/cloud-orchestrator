@@ -509,6 +509,10 @@ _TYPED_REGION = re.compile(
     re.I,
 )
 LOCATION_KEYS = ("location", "region", "zone")
+_PART_OF_THE_WORLD = {  # People say these. The plan shows the region, so they can change it.
+    "europe": "europe-west1", "asia": "asia-east1", "australia": "australia-southeast1", "india": "asia-south1",
+    "uk": "europe-west2", "usa": "us-central1", "america": "us-central1", "united states": "us-central1",
+}
 
 
 def default_region() -> str:
@@ -527,6 +531,11 @@ def _bad_region_question(value: str) -> str:
 
 def settle_region(plan: Plan, regional: bool, latest: str, conversation: str) -> str:
     """Pick a location for the plan. Returns a question only for an invalid one."""
+    plan.region = _PART_OF_THE_WORLD.get(plan.region.strip().lower(), plan.region)
+    for step in plan.steps:
+        for key in LOCATION_KEYS:
+            if region := _PART_OF_THE_WORLD.get(str((step.params or {}).get(key) or "").strip().lower()):
+                step.params[key] = f"{region}-b" if key == "zone" else region
     typed = _TYPED_REGION.search(latest or "")
     if typed and not valid_location(typed.group("a") or typed.group("b")):
         return _bad_region_question(typed.group("a") or typed.group("b"))

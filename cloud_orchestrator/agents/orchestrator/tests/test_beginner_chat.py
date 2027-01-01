@@ -521,3 +521,15 @@ def test_a_question_after_a_run_does_not_revive_an_approval():
     shown(state)
     assert plan_turn("yes", state).create_resources is False
     assert get("compute.create_vm").needs_approval
+
+
+@pytest.mark.parametrize("said, region", [("europe", "europe-west1"), ("Asia", "asia-east1"), ("usa", "us-central1")])
+def test_a_part_of_the_world_is_a_place_too(said, region):
+    reply, state = say(f"a bucket in {said}", {"region": said, "steps": [BUCKET]})
+    assert f"Location: {region} (you can change it)" in reply and state[sess.PLANNED_PLAN]["region"] == region
+
+
+def test_a_plan_moves_to_europe_when_the_model_only_repeats_the_word():
+    _, state = say("a bucket for photos", {"steps": [BUCKET]})
+    result = plan_turn("put it in europe", state, model({"region": "europe", "steps": [BUCKET]}))
+    assert result.plan is not None and result.plan.region == "europe-west1"
