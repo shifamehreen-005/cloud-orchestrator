@@ -5,6 +5,9 @@ from __future__ import annotations
 import base64
 import html
 import json
+import subprocess
+import sys
+from pathlib import Path
 from urllib.parse import quote, quote_plus
 
 import pytest
@@ -17,6 +20,7 @@ from orchestrator_core.testing import fake_runner
 from cloud_orchestrator.agents.orchestrator.tests.test_conversation_ux import _happy_cloud
 from test_web_ui import scripted_server, yes_to
 
+ROOT = Path(__file__).resolve().parents[1]
 HARD = "Zq9'kit\"ty &7/7\\ü"
 SAFE = {"id": "s1", "action": "secret_manager.create_secret", "params": {"secret_id": "demo-login"}, "depends_on": []}
 
@@ -107,3 +111,59 @@ def test_a_password_that_is_the_pieces_name_or_a_status_is_refused_before_the_ye
             answer = page.post("/api/chat", json={**yes_to(shown), "secrets": {"s1": {"value": value}}})
             assert answer.status_code == 400 and "too easy to guess" in answer.json()["error"]["message"]
             assert value not in answer.text and len(cloud.commands) == before
+
+
+# --- Hostile text. Each used to take seconds, minutes or for ever, on the server's own loop. ---
+
+SIGNS = ["\\", "'", '"', "%", "&", "'\"", "%25", "&amp;", "\\x", "\\u", "%5c", "+", "a", "A1", " "]
+TYPED = ["a@", "a.b@c.", "password ", "password for a b c d ", "set password for ", 'password "', "key: ", "api_key = ", "a_key_", "://", "http://a:",
+         "mysql ", "- x: y\n", "password:\n  a\n", "  - a\n", "\t", " \n", "a is my ", "p@sswor ", "aB1/", "aB1", "eyJaaaaa.", "AIza", "a-.", "\\", "'", "*** ", "?a", "-a", ".", "-eyJ", "&login&|\n", "secret:+\t", "-----BEGIN PRIVATE KEY-----"]
+TIMER = """
+import json, sys, time
+from orchestrator_core import secrecy
+from orchestrator_core.registry import discover
+discover()
+def took(call):
+    began = time.thread_time(); call(); return time.thread_time() - began
+def best(call):
+    # In time this thread really worked. What is slow gets two more tries, so a busy computer does not matter.
+    first = took(call)
+    return first if first < 0.2 else min(first, took(call), took(call))
+known, typed = json.load(sys.stdin)
+limit = max(0.2, 4 * best(lambda: sum(i * i for i in range(10**6))))  # 0.2 s, and more on a computer that is slow itself.
+slow = [[round(t, 2), "known", s[:12], len(s), x[:12]] for s, x in known if (t := best(lambda: secrecy.clean(x, (s,)))) > limit]
+slow += [[round(t, 2), f.__name__, x[:25]] for x in typed for f in (secrecy.hide_typed, secrecy.clean, secrecy.holds_key) if (t := best(lambda: f(x))) > limit]
+print(json.dumps(slow))
+"""
+
+
+def _slow(known, typed) -> list:
+    """What is too slow. In a program of its own, so that one that never ends is a failure and not a hang."""
+    ran = subprocess.run([sys.executable, "-c", TIMER], input=json.dumps([known, typed]), capture_output=True, text=True, cwd=ROOT, timeout=240)
+    assert ran.returncode == 0, ran.stderr
+    return json.loads(ran.stdout)
+
+
+def test_hiding_a_password_of_signs_is_quick():
+    known = [["\\" * 200 + "x", "\\" * 200], ["\\" * 8 + "x", "\\" * 60]]
+    for sign in SIGNS:
+        known += [[(sign * length)[:length] + end, "A " + (sign * 8000)[:8000]] for length in (8, 199, 3000) for end in ("x", "")]
+    assert _slow(known, []) == []
+
+
+def test_reading_8000_hostile_signs_is_quick():
+    texts = [(start + unit * 8000)[:8000] for unit in TYPED for start in ("", "password ", "password:\n")]
+    assert _slow([], texts) == []
+
+
+@pytest.mark.parametrize("value", ["\\" * 8 + "x", "\\" * 9, "'\"" * 5, "''''''", "%41%41%41", "a\\x41b\\nc", "&amp;&lt;x!", "100%&5c", "5cDummy%", "two\nlines\there", "É'ß\\ü-77"])
+@pytest.mark.parametrize("form", FORMS)
+def test_a_password_of_signs_is_hidden_in_every_form(form, value):
+    changed = FORMS[form](value)
+    assert changed not in secrecy.clean(f"ERROR: bad value [{changed}] was refused", [value])
+
+
+def test_signs_that_are_not_the_password_stay():
+    assert secrecy.clean("x marks an extra box", ["\\" * 8 + "x"]) == "x marks an extra box"
+    assert secrecy.clean("its-mine", ["it's-mine"]) == "its-mine"
+    assert secrecy.clean('{"a": "DummyPass"}', ["DummyPass"]) == '{"a": "***"}'
