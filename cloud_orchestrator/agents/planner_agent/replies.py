@@ -14,7 +14,7 @@ from typing import Any, Callable, Iterable, Optional
 from orchestrator_core import built, naming
 from orchestrator_core.plain_words import type_name
 from orchestrator_core.plan import Plan, PlanStep
-from orchestrator_core.registry import Maturity, get
+from orchestrator_core.registry import Maturity, all_actions, get
 
 from .menu import _SERVICE_ALIASES, service_of
 
@@ -53,12 +53,10 @@ def must_refuse(text: str) -> bool:
 
 
 def password_piece(text: str) -> str:
-    """The next step for a request with a password, when the model gives none."""
+    """The action for a request with a password, when the model gives none."""
     if re.search(r"\b(?:databases?|db|sql)\b", text or "", re.I):
-        phrase = add_phrase("cloud_sql.create_instance")
-        return f'I can build a database with a box for its password. To get a plan, say "{phrase}".'
-    phrase = add_phrase("secret_manager.create_secret")
-    return f'I can keep a password safe in a secret, with a box to type it in. To get a plan, say "{phrase}".'
+        return "cloud_sql.create_instance"
+    return "secret_manager.create_secret"
 
 
 def what_to_build() -> str:
@@ -232,6 +230,12 @@ def _sentences(text: str) -> list[str]:
     return [s for s in _SENTENCE.split(flat) if s.strip()]
 
 
+def names_an_action(sentence: str) -> bool:
+    """True for our own words for a step, such as "the storage upload blob action". Nobody else knows them."""
+    flat = f" {' '.join(re.findall(r'[a-z0-9]+', sentence.lower()))} "
+    return any(f" {re.sub(r'[._]', ' ', name)} " in flat for name in all_actions())
+
+
 def _is_claim(sentence: str) -> bool:
     plain = re.sub(r"[*`]", "", sentence).replace("’", "'")
     return bool(_CLAIM.search(plain)) or _says_finished(plain) or _as_if_built(plain)
@@ -260,7 +264,7 @@ def short_reply(text: Any) -> str:
     if not isinstance(text, str) or _JSONISH.search(text):
         return ""
     # Look for claims before links are cut, because a cut link can hide one.
-    true_ones = [s for s in _sentences(text) if not _is_claim(s)]
+    true_ones = [s for s in _sentences(text) if not _is_claim(s) and not names_an_action(s)]
     kept = [s for s in map(only_google_links, true_ones) if s]
     short = " ".join(kept[:_MAX_SENTENCES])
     if len(short) > _MAX_REPLY:
@@ -299,7 +303,7 @@ def message_text(kind: str, parsed: dict[str, Any]) -> str:
 def can_build(parsed: dict[str, Any]) -> str:
     """The action for a service the model called not supported, when we do have it. Else ""."""
     said = re.sub(r"^(?:google\s+)", "", str(parsed.get("service") or "").strip().lower())
-    if not said:
+    if not said or parsed.get("missing_part"):
         return ""
     actions = [str(parsed.get("closest_action") or ""), *_FIRST_PIECE]
     for name in actions:
@@ -324,11 +328,27 @@ def i_can_build(action: str) -> str:
     return f'I can build that: {name}. To get a plan, say "{phrase}".'
 
 
+def _ours(service: str) -> str:
+    """The action for a service the model named, also an experimental one. "" when we have none."""
+    said = re.sub(r"^google\s+|\s+(?:engine|clusters?)$", "", service.strip().lower())
+    for name in (*_FIRST_PIECE, "gke.create_autopilot_cluster"):
+        if said and get(name) is not None and (said in _SERVICE_ALIASES.get(service_of(name), ()) or said == type_name(name).lower()):
+            return name
+    return ""
+
+
 def _not_supported(parsed: dict[str, Any]) -> str:
     service = str(parsed.get("service") or "").strip()
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 /+.-]{1,39}", service):
         service = ""
-    if service:
+    part = str(parsed.get("missing_part") or "").strip()
+    ours = _ours(service)
+    if ours and re.fullmatch(r"[A-Za-z0-9][\w +./-]{1,39}", part):
+        name = type_name(ours)
+        first = f"I can build {'an' if name[0] in 'AEIOU' else 'a'} {name}, but not this part yet: {part}."
+    elif ours and get(ours).maturity == Maturity.EXPERIMENTAL:
+        first = f"I can build a {type_name(ours)}, but not everything you asked for."
+    elif service:
         first = f"I can't build {service} yet."
     else:
         first = "I can't build that yet."
@@ -380,11 +400,17 @@ def left_out(actions: Iterable[str]) -> list[str]:
             shown = re.sub(r"[^\w. -]", "", str(action))[:60] or "?"
             note = f"Not in this plan: `{shown}`. I can't build it. You can add it yourself in your Google Cloud console: https://console.cloud.google.com/"
         else:
-            name, phrase = type_name(action), add_phrase(action)
+            name, phrase = type_name(action), "make it public" if action == "storage.set_public_read" else add_phrase(action)
             note = f'Not in this plan: {name}. To add it, say "{phrase}".'
         if note not in notes:
             notes.append(note)
     return notes
+
+
+def without_a_plan(notes: Iterable[str]) -> list[str]:
+    """The same lines when there is no plan: what we can't build stays, and "add it to this plan" means nothing."""
+    kept = [re.sub(r"^Not in this plan: (`[^`]*`)\. I can't build it\.", r"I can't build \1.", note) for note in notes]
+    return [note for note in kept if not note.startswith("Not in this plan: ")]
 
 
 # --- Questions ------------------------------------------------------------
@@ -613,7 +639,7 @@ def where_from(username: str) -> str:
 
 def missing_detail(step: PlanStep, param: str) -> str:
     """Ask for one missing value in everyday words."""
-    name = type_name(step.action).lower()
+    name = "storage bucket" if step.action.startswith("storage.") else type_name(step.action).lower()
     registered = get(step.action)
     if naming.is_name_param(step.action, param):
         if registered is not None and registered.creates:

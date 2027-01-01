@@ -38,8 +38,7 @@ MORE = [
     ("nobody else can read them, correct?", "Correct."),
 ]
 GENERAL = [
-    "what is a bucket?", "What's the difference between a bucket and a database?", "how do I upload a photo to a bucket?",
-    "How do I give someone access to a bucket?", "which is cheaper, Cloud Run or a VM?", "which one should I choose for a small shop?",
+    "what is a bucket?", "What's the difference between a bucket and a database?", "which is cheaper, Cloud Run or a VM?", "which one should I choose for a small shop?",
     "how much does a small database cost?", "what does it cost?", "is there a free tier?", "why would I use a queue?", "explain service accounts",
     "Hi! what is BigQuery?", "can I store videos?", "what can you build?", "do I need a credit card for Google Cloud?", "how do I know when it is ready?",
     "what is a bucket, and how does it work?",
@@ -61,6 +60,14 @@ def test_a_false_answer_about_the_users_things_is_never_shown(text, lie):
 def test_a_false_answer_dressed_as_a_question_is_not_shown_either(text):
     for kind in ("question", "not_supported"):
         assert "Sam is in" not in built().say(text, {"kind": kind, "reply": "Yes, Sam is in.", "questions": ["Sam is in. Anything else?"]})
+
+
+@pytest.mark.parametrize("text, first", [
+    ("how do I upload a photo to a bucket?", "1. Open "), ("How do I give someone access to a bucket?", "1. Say who it is for"),
+])
+def test_a_how_to_question_we_know_gets_our_own_steps(text, first):
+    assert Chat().say(text, answer("It holds files.")).startswith(first)
+    assert built().say(text, answer("It holds files.")).startswith(first)
 
 
 @pytest.mark.parametrize("text", GENERAL)

@@ -209,6 +209,14 @@ def read(text: str, names: Iterable[str] = ()) -> str:
     return ACCESS if _ABOUT_ACCESS.search(_plain(text or "")) else STATE
 
 
+_STARTS = re.compile(r"(?:what|how|which|when|why|is|are|do|does|will|can)\b")
+
+
+def sounds_like_one(text: str) -> bool:
+    """A question, also when it is typed without a question mark."""
+    return "?" in (text or "") or bool(_STARTS.match(_after_lead(_plain(text or "").strip())))
+
+
 def is_question(text: str) -> bool:
     """True for a question, not a request to build something such as "can you make a page?"."""
     return "?" in (text or "") and bool(_ASKS.match(_after_lead(_plain(text).strip())))

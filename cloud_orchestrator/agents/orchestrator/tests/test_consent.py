@@ -252,7 +252,7 @@ def test_accepting_the_cost_does_not_cover_a_delete():
     chat = Chat()
     reply = chat.say("a vm, and delete demo-old", plan(VM, DELETE))
     assert "type: **yes, I accept the cost and I approve s2**" in reply
-    assert "Step s2 needs its own approval: Deletes the empty bucket (`demo-old`)." in reply
+    assert "Storage bucket (s2) needs its own approval: Deletes the empty bucket (`demo-old`)." in reply
     for text in ("yes", "yes, I accept the cost", "yes, I approve s2"):
         assert "type: **yes" in chat.say(text)
         assert chat.changes == []

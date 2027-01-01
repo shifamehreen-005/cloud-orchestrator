@@ -42,7 +42,7 @@ _SAID = re.compile(
 )
 _CLOSED = re.compile(
     r"\bprivate(?!\s+(?:key|network))\b"
-    r"|\b(?:only|just)\s+(?:for\s+|to\s+|by\s+)?(?:me|us|my|our|people|some|those|the people|friends?|family|him|her|them)\b",
+    r"|\b(?:only|just)\s+(?:for\s+|to\s+|by\s+)?(?:me|us|my|our|people|some(?!\s+(?:\w+\s+)?files?\b)|those|the people|friends?|family|him|her|them)\b",
     re.I,
 )
 _PERSON = re.compile(

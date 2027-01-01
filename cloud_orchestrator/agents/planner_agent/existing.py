@@ -76,7 +76,8 @@ class Used:
 
 def _kind(step: PlanStep, key: str) -> str:
     if step.action == "iam.grant_resource_role":
-        return str(step.params.get("resource_type") or "")
+        said = str(step.params.get("resource_type") or "").lower()
+        return next((kind for kind in _KINDS if kind in said), "bucket" if "storage" in said else said)
     return _KIND_IN.get((service_of(step.action), key)) or _KIND_OF_PARAM.get(key, "")
 
 
@@ -167,6 +168,25 @@ def keep_typed_names(plan: Plan, messages: list[str], built: Iterable[str]) -> f
     return frozenset(kept)
 
 
+_CALLED = re.compile(r"\b(?:it|that|this|they)(?:['’]?s| is| are)? (?:called|named) [\"'`]?(?P<name>[A-Za-z0-9][\w.-]*[A-Za-z0-9])", re.I)
+
+
+def theirs(messages: list[str], ours: Iterable[str]) -> Optional[Used]:
+    """Something the user has and named, such as "my bucket club-files", whose name we may not touch. `ours` are names from this chat."""
+    prefix, text, ours = naming.env_prefix(), "\n".join(messages), set(ours)
+    if not prefix:
+        return None
+    for kind, (_action, words) in _KINDS.items():
+        found = [m["name"] for m in re.finditer(rf"\b(?:my|our|the|this|that)\s+(?:{words})\s+(?:called\s+|named\s+)?[\"'`]?(?P<name>{_WORD.pattern})", text, re.I)
+                 if re.search(r"[-_\d]", m["name"])]
+        if kind == "bucket" and re.search(rf"\b(?:my|our|the)\s+(?:\w+\s+)?(?:{words}|photos?|pictures?|files?|videos?)\b", text, re.I):
+            found += [m["name"] for m in _CALLED.finditer(text)]
+        for name in reversed(found):
+            if not name.startswith(prefix) and not {name, naming.apply_prefix(name, "bucket", prefix)} & ours:
+                return Used(PlanStep(id="s1", action="iam.grant_resource_role", params={"resource_type": kind, "resource": name}), "resource", kind)
+    return None
+
+
 def out_of_reach(plan: Plan) -> Optional[Used]:
     """A thing whose name does not start with NAME_PREFIX. The guard and the worker refuse to touch it."""
     prefix = naming.env_prefix()
@@ -251,7 +271,7 @@ def missing(plan: Plan, built: Iterable[str]) -> tuple[Optional[Used], list[str]
 
 def _link(item: Used, project: str, *, page: bool) -> str:
     """The thing's own page, or the list it would be on."""
-    action = _KINDS.get(item.kind, (item.step.action,))[0]
+    action = _KINDS[item.kind][0] if item.kind in _KINDS else "" if item.step.action.startswith("iam.grant") else item.step.action
     return console_url(action, item.name if page else "", project, {"zone": item.step.params.get("zone") or ""})
 
 
@@ -270,8 +290,8 @@ def not_ours(item: Used, project: str) -> str:
     prefix, name = naming.env_prefix(), item.name
     link = _link(item, project, page=True)
     member = str(item.step.params.get("member") or "").partition(":")[2]
-    if member and item.kind == "bucket":
-        how = f"open [`{name}`]({link}), choose Permissions, then Grant access. Type {member}, pick the role Storage Object Viewer, and save."
+    if item.step.action.startswith("iam.grant") and item.kind == "bucket":
+        how = f"open [`{name}`]({link}), choose Permissions, then Grant access. Type {member or 'their email address'}, pick the role Storage Object Viewer, and save."
     else:
         how = f"open [`{name}`]({link}) in Google Cloud."
     return f"I only change things whose names start with `{prefix}`, so I can't change `{name}`. You can do it yourself: {how}"

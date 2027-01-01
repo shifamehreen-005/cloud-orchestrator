@@ -194,7 +194,7 @@ def test_dorm_flow_questions_then_yes_creates_eight(monkeypatch):
         await chat.start()
         first = await chat.send(DORM_FIRST)
         shown = await chat.send(DORM_ANSWERS)
-        assert "Step s6 needs its own approval" in shown
+        assert "(s6) needs its own approval" in shown
         assert "### Plan" in shown and not (await chat.state()).get(sess.WORKER_RESULTS)
         second = await chat.send("yes, I approve s6", {"s7": {"value": PASSWORD}})
         return first, second, await chat.state()

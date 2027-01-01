@@ -308,6 +308,7 @@ JSON shape:
   "left_out": ["what the user asked for that no step does, in the user's own words, or nothing"],
   "reply": "short reply in simple English",
   "service": "only for not_supported: the short product name",
+  "missing_part": "only for not_supported when the menu has the service: the part it can't do, in the user's words, such as GPUs",
   "closest_action": "only for not_supported: the action name from the menu that comes closest, or empty string",
   "manual_steps": ["only for not_supported with no close action: up to 5 short steps"],
   "link": "only for not_supported: a page on https://cloud.google.com/ or https://console.cloud.google.com/"
@@ -346,6 +347,8 @@ Rules:
 - Pub/Sub is global. Do not ask for a region when the plan is only Pub/Sub topics or subscriptions.
 - A password in the message is no reason to refuse. Plan the piece. A database with a password is cloud_sql.create_instance.
 - Putting a website or an app online is cloud_run.deploy_service. When you don't know what it is, ask if it is plain files or a container image.
+  Plain files go in a bucket. Leave "image" empty unless the user typed the address of an image. Never choose a sample image.
+- Never write the name of an action in "reply" or "questions".
 - Never ask for a password or secret, and never write one. When a step needs one, the user types it in a box on the plan.
 - *** stands for words the app hid. Never put *** in a step. If you need what was there, such as a name, ask for it.
 - Follow-ups must return the FULL updated plan, not only the new step.
@@ -654,6 +657,36 @@ def _missing_facts(plan: Plan, conversation: str, latest: str = "") -> list[Ask]
     return questions
 
 
+def _images(plan: Plan, messages: list[str]) -> list[Ask]:
+    """A web service runs the image the user typed. Google's sample page only when they agreed to it."""
+    said = "\n".join(messages).lower()
+    builds_one = any(step.action.startswith("artifacts.") for step in plan.steps)
+    asks: list[Ask] = []
+    for step in plan.steps:
+        if step.action != "cloud_run.deploy_service":
+            continue
+        image = str(step.params.get("image") or "")
+        short = re.sub(r"^docker\.io/(?:library/)?|:latest$", "", image.lower())
+        if image and (short in said or builds_one):
+            continue
+        if answers.wants_sample(messages):
+            step.params.pop("image", None)
+        else:
+            asks.append((answers.IMAGE_QUESTION, "image", step))
+    return asks
+
+
+def _cheaper_database(plan: Plan, messages: list[str]) -> str:
+    """A Firestore database in the place of a new SQL server, when the user wants the cheapest. Returns the line that says so."""
+    sql = [step for step in plan.steps if step.action.startswith("cloud_sql.") and not removes(step.action)]
+    if not any(step.action == "cloud_sql.create_instance" for step in sql) or not answers.wants_cheapest(messages, asked_for.names_sql):
+        return ""
+    plan.steps = [step for step in plan.steps if step not in sql]
+    if not any(step.action == "firestore.create_db" for step in plan.steps):
+        plan.steps.append(PlanStep(id="cheaper", action="firestore.create_db", params={}))
+    return "You asked for the cheapest, so I changed the SQL database server to a Firestore database. It is usually $0."
+
+
 def _own_name(step: PlanStep, key: str) -> str:
     """A name for a new piece that has none. The plan shows it, so the user can change it."""
     return naming.apply_prefix(key.removesuffix("_id").removesuffix("_name"), key, naming.env_prefix() or "app", step.action)
@@ -684,6 +717,9 @@ def _what_to_ask(state: Any, plan: Plan, asks: list[Ask]) -> tuple[list[str], li
         setting = topic.partition(":")[0]
         if setting == "name" and step is not None and (key := existing.NEW.get(step.action)):
             step.params[key] = _own_name(step, key)
+        elif setting == "image" and step is not None:
+            _leave_out(plan, [step])
+            left.append(memory.NO_IMAGE)
         elif setting == "project":
             plan.project = ""
         elif setting == "region":
@@ -1105,6 +1141,27 @@ def _without_old_questions(state: Any, text: str) -> str:
     return " ".join(out)
 
 
+def _only(action: str) -> dict[str, Any]:
+    """A plan with this one piece. The names and the rest get our defaults."""
+    return {"kind": "plan", "steps": [{"id": "s1", "action": action, "params": {}}]}
+
+
+def _website_plan(waiting: list[PlanStep]) -> dict[str, Any]:
+    """A website of plain files, next to the plain pieces that were on the plan already."""
+    kept = [step.model_dump() for step in waiting if memory.may_keep(step, existing.NEW)]
+    return {"kind": "plan", "steps": [*kept, *answers.website_steps(google_code.default_project())]}
+
+
+def _names_we_gave(shown: Optional[Plan], made_here: list[str]) -> set[str]:
+    return set(made_here).union(*(_names_of(step) for step in shown.steps)) if shown else set(made_here)
+
+
+def _picked(actions: list[str]) -> str:
+    names = " and ".join(type_name(action).lower() for action in actions)
+    other = "a place for photos" if "firestore.create_db" in actions else "a database"
+    return f'I picked this for you: {names}. It is private and usually $0. If you want something else, say so, such as "{other} instead".'
+
+
 def _not_built(shown: Optional[Plan], made_here: list[str], state: Any) -> list[PlanStep]:
     """The steps of the last plan that did not run."""
     if shown is None:
@@ -1114,7 +1171,7 @@ def _not_built(shown: Optional[Plan], made_here: list[str], state: Any) -> list[
 
 
 def _safe_default(waiting: list[PlanStep], shown: Optional[Plan], made_here: list[str], request: str, left_out: bool) -> tuple[dict[str, Any], list[str]]:
-    """What to plan when the model only has questions the user already heard: the plan as it was, the free pieces the
+    """What to plan when the model only has questions the user already heard: the plan as it was, the pieces the
     user's words ask for, or one private bucket. With the line that says so."""
     if shown and waiting:
         steps = [s for s in waiting if memory.may_keep(s, existing.NEW)]
@@ -1123,13 +1180,13 @@ def _safe_default(waiting: list[PlanStep], shown: Optional[Plan], made_here: lis
         payload = {"kind": "plan", "project": shown.project, "region": shown.region, "steps": [s.model_dump() for s in steps]}
         return payload, ["I kept the plan as it was." if len(steps) == len(waiting) else "I kept the rest of the plan."]
     wanted = asked_for.forgotten(request, [])
-    free = [action for action in wanted if tier(action) in ("free", "low") and action in {*replies._OWN_NAMES, "firestore.create_db"}]
-    if left_out or (wanted and not free) or (not wanted and made_here):
-        return {}, [] if left_out else replies.left_out(wanted) or [replies.what_to_add()]
-    actions = free or ["storage.create_bucket"]
-    names = " and ".join(type_name(action).lower() for action in actions)
+    if left_out or (not wanted and made_here):
+        return {}, [] if left_out else [replies.what_to_add()]
+    actions = wanted or ["storage.create_bucket"]
     payload = {"kind": "plan", "steps": [{"id": f"s{i}", "action": action, "params": {}} for i, action in enumerate(actions, start=1)]}
-    return payload, [f'I picked this for you: {names}. It is private and usually $0. If you want something else, say so, such as "a database instead".']
+    # "Private and usually $0" is said only of plain pieces. The plan tells the rest.
+    plain = all(tier(action) in ("free", "low") and action in {*replies._OWN_NAMES, "firestore.create_db"} - {"cloud_run.deploy_service"} for action in actions)
+    return payload, [_picked(actions)] if plain else []
 
 
 def _typed_project(conversation: str, latest: str, asked_before: list[str]) -> str:
@@ -1207,15 +1264,20 @@ def _model_turn(prompt: str, state: Any, complete_fn: Optional[CompleteFn]) -> P
     names_here = _names_here(state)
     asked_before = list(_state_get(state, sess.CLARIFICATION_QUESTIONS) or [])
     shown = Plan.model_validate(_state_get(state, sess.CURRENT_PLAN)) if _state_get(state, sess.CURRENT_PLAN) else None
+    made_here = [str(piece.get("resource") or "") for piece in _created_resources(state)]
     memory.answered(state, latest)
     left_to_us = memory.leaves_it_to_us(latest, state)
     combined = merge_user_context(latest, state)
-    if answers.WEBSITE_QUESTION in asked_before:
+    ready: dict[str, Any] = {}  # A plan we know without asking the model.
+    if any(memory.entry(question)["setting"] == "website" for question in asked_before):
         website = "files" if left_to_us else answers.website_next(latest)
         if website == "files":
-            return _say(state, answers.WEBSITE_FILES)
+            ready = _website_plan(_not_built(shown, made_here, state))
         if website == "container" and memory.next_words(state, answers.IMAGE_QUESTION):
             return _question_turn(state, {}, [answers.IMAGE_QUESTION], ())
+    elif shown and latest.strip(" .!").lower() == "everyone" and any(memory.entry(question)["setting"] == "open" for question in asked_before):
+        if [s.action for s in shown.steps] == [s["action"] for s in answers.website_steps("")]:
+            ready = {"kind": "plan", "project": shown.project, "region": shown.region, "steps": [s.model_dump() for s in shown.steps]}
     conversation = _conversation_text(state) or latest
     completer = complete_fn or default_complete
     system = _system_prompt(combined)
@@ -1224,6 +1286,8 @@ def _model_turn(prompt: str, state: Any, complete_fn: Optional[CompleteFn]) -> P
         user_block += f"\n\n{memory.left_to_us()}"
 
     def _once(extra: str = "") -> tuple[dict[str, Any], str]:
+        if ready and not extra:
+            return ready, json.dumps(ready)
         raw = _ask(completer, user_block + extra)
         return parse_model_json(raw), raw
 
@@ -1307,7 +1371,7 @@ def _model_turn(prompt: str, state: Any, complete_fn: Optional[CompleteFn]) -> P
         except Exception as error:
             logger.info("planner retry after a refusal failed: %s", type(error).__name__)
         if replies.reply_kind(parsed) == "refused" and _state_get(state, sess.HID_SOMETHING):
-            return _say(state, replies.password_piece(latest))
+            parsed, model_questions = _only(replies.password_piece(latest)), []
 
     kind = replies.reply_kind(parsed)
     # The model's words are kept for a general question only. When it asks something back, a question about
@@ -1317,14 +1381,25 @@ def _model_turn(prompt: str, state: Any, complete_fn: Optional[CompleteFn]) -> P
     ours = ""  # A real answer that code can give.
     if not asked and kind in ("answer", "status", "question", "not_supported"):
         general = kind == "answer" and not about
-        how = "" if general else answers.how_to(latest)
+        how = answers.how_to(latest)
         project = waiting_project or str(_state_get(state, sess.PLANNED_PROJECT_ID) or google_code.default_project())
         buildable = replies.can_build(parsed) if kind == "not_supported" else ""
         if (how == answers.WEBSITE and kind != "question") or buildable.startswith("cloud_run."):
-            if not memory.next_words(state, answers.WEBSITE_QUESTION):
-                return _say(state, answers.WEBSITE_FILES)
-            return _question_turn(state, {}, [answers.WEBSITE_QUESTION], ())
-        ours = (
+            if memory.next_words(state, answers.WEBSITE_QUESTION):
+                return _question_turn(state, {}, [answers.WEBSITE_QUESTION], ())
+            kind, parsed, model_questions = "plan", _website_plan(_not_built(shown, made_here, state)), []
+        elif buildable and not state_questions.is_question(latest):
+            # We know what to build, so the user gets the plan and not a sentence to type.
+            try:
+                again, raw_again = _once(f"\n\nYou can build this, with {buildable}. Return the full JSON object with the steps.")
+            except busy.GoogleBusy:
+                raise
+            except Exception as error:
+                logger.info("planner retry for a piece we have failed: %s", type(error).__name__)
+                again, raw_again = {}, ""
+            parsed, raw = (again, raw_again) if replies.reply_kind(again) == "plan" else (_only(buildable), "")
+            kind, model_questions = "plan", []
+        ours = "" if kind == "plan" else (
             answers.about_cost(latest, _pieces(state), waiting_steps, general=general)
             or (answers.steps(how, _pieces(state), project) if how and how != answers.WEBSITE else "")
             or (replies.i_can_build(buildable) if buildable else "")
@@ -1338,7 +1413,12 @@ def _model_turn(prompt: str, state: Any, complete_fn: Optional[CompleteFn]) -> P
         kind = "status"
     if kind in replies.MESSAGE_KINDS:
         only_claims = False
-        if kind == "status":
+        on_screen = waiting_steps and not asked and about != state_questions.ACCESS and state_questions.sounds_like_one(latest)
+        # "What about a list" asks for more. That is not about the plan on screen.
+        on_screen = on_screen and "?" not in str(parsed.get("reply") or "") and not asked_for.forgotten(latest, waiting_steps)
+        if kind == "status" and on_screen:
+            text = f"{answers.about_plan(waiting_steps)}\n\n{_truth(state)}"
+        elif kind == "status":
             text = _state_answer(state, "" if small_talk else about, asked=not small_talk)
             if small_talk and "?" in str(parsed.get("reply") or ""):
                 waiting_steps = []  # It asked about something new, so the old plan does not wait for a yes.
@@ -1358,10 +1438,12 @@ def _model_turn(prompt: str, state: Any, complete_fn: Optional[CompleteFn]) -> P
                 # The line about what was built stays last.
                 text = f"{still}\n\n{text}" if kind == "status" else f"{text}\n\n{still}".strip()
             return _message_turn(state, kind, text, parsed, (), before)
-    made_here = [str(piece.get("resource") or "") for piece in _created_resources(state)]
     picked: list[str] = []
     if kind != "plan":
         if model_questions or (not repeats and not out_of_questions and memory.next_words(state, replies.what_to_build())):
+            about_theirs = {memory.entry(question)["setting"] for question in model_questions} & {"email", "open", "delete", "which"}
+            if about_theirs and not asked_for.forgotten(conversation, []) and (far := existing.theirs(conversation.split("\n"), _names_we_gave(shown, made_here))):
+                return _say(state, existing.not_ours(far, google_code.default_project()))  # Before they look for an email address.
             # Return the question, never an old plan.
             return _question_turn(state, parsed, model_questions, ())
         # Everything was asked. Go on with what is known, or say what was left out.
@@ -1403,13 +1485,25 @@ def _model_turn(prompt: str, state: Any, complete_fn: Optional[CompleteFn]) -> P
     planned = list(plan.steps)
     # "Do it after all" is about a plan from before a no. A message that names a piece speaks for itself.
     wished = conversation if asked_for.forgotten(latest, []) else _everything_said(state, latest)
-    plan.steps, skipped_fs = _drop_unasked_firestore(plan.steps, wished)
+    asked_about_app = shown is None and any(old["setting"] == "purpose" for old in _state_get(state, sess.ASKED) or [])
+    had_one = any(step.action == "firestore.create_db" for step in waiting_still)
+    if had_one or (asked_about_app and plan.steps and all(step.action == "firestore.create_db" for step in plan.steps)):
+        skipped_fs = []  # It was on the plan they saw, or it is our reading of their answer. The plan shows it.
+        picked += [] if had_one or _FIRESTORE_ASKED.search(wished or "") else [_picked(["firestore.create_db"])]
+    else:
+        plan.steps, skipped_fs = _drop_unasked_firestore(plan.steps, wished)
+        if skipped_fs and not plan.steps and shown is None and not made_here and answers.about_files(latest):
+            plan.steps, skipped_fs = [PlanStep(id="s1", action="storage.create_bucket", params={})], []  # Photos go in a bucket.
+            picked.append(_picked(["storage.create_bucket"]))
     plan.steps, skipped_exp = _filter_experimental(plan.steps, wished)
     skipped = skipped_fs + skipped_exp
-    if not _FIRESTORE_ASKED.search(wished or ""):
+    if skipped_fs or not (_FIRESTORE_ASKED.search(wished or "") or any(s.action == "firestore.create_db" for s in plan.steps)):
         about_it = existing.without_databases(plan, "\n".join([wished or "", *made_here]), bool(skipped_fs))
         plan.steps = [step for step in plan.steps if step not in about_it]
         skipped += [step.action for step in about_it]
+    if cheaper := _cheaper_database(plan, conversation.split("\n")):
+        picked.append(cheaper)
+        waiting_still = [step for step in waiting_still if not step.action.startswith("cloud_sql.")]  # The line says it.
     kept_ids = {step.id for step in plan.steps}
     replies.remove_steps(plan.steps, {step.id for step in planned} - kept_ids)
     notes = [*picked, *replies.left_out(skipped), *out_of_questions]
@@ -1417,6 +1511,12 @@ def _model_turn(prompt: str, state: Any, complete_fn: Optional[CompleteFn]) -> P
     _keep_region(plan, memory.region_to_keep(state, shown, latest))
     replies.fill_defaults(plan)
     messages = [*conversation.split("\n"), latest]  # The latest message has the last word.
+    if shown is None and (log := _state_get(state, sess.ASKED)) and log[0]["setting"] == "email" and not asked_for.forgotten(wished, []):
+        # This chat is about letting someone in. A new bucket is not what they asked for.
+        if far := existing.theirs(messages, made_here):
+            return _say(state, existing.not_ours(far, plan.project))
+        if _leave_out(plan, [step for step in plan.steps if step.action == "storage.create_bucket"]) and not plan.steps:
+            notes.append(memory.NEVER_GUESSED["email"][1])
     # Before the questions are collected, so the prefixed names are what gets
     # validated and what the user sees.
     kept = existing.keep_typed_names(plan, messages, made_here)
@@ -1454,11 +1554,14 @@ def _model_turn(prompt: str, state: Any, complete_fn: Optional[CompleteFn]) -> P
         *([(region_question, "region", None)] if region_question else []),
         *_secrets_in_settings(plan),
         *_who_may_open(plan, who_may_open),
+        *_images(plan, _everything_said(state, latest).split("\n")),
         *_missing_facts(plan, conversation, latest),
         *_check_sign_in(plan, latest, conversation),
     ])
     notes = _still_true([*notes, *left, *memory.no_longer(waiting_still, plan, existing.NEW)], plan)
     _state_set(state, sess.PLAN_NOTES, notes)
+    if questions and (far := existing.out_of_reach(plan)):
+        return _say(state, str(redact(existing.not_ours(far, plan.project), secrets)))  # No use in asking more.
     if not plan.project and not questions:
         return _say(state, memory.NO_PROJECT)
 
@@ -1490,6 +1593,8 @@ def _model_turn(prompt: str, state: Any, complete_fn: Optional[CompleteFn]) -> P
 
     if not plan.steps:
         # Every step was left out. Say so instead of repeating what the model promised.
+        notes = replies.without_a_plan(notes)
+        _state_set(state, sess.PLAN_NOTES, [])
         asks = [] if notes else [memory.next_words(state, replies.what_to_build()) or replies.what_to_add()]
         memory.asked(state, [question for question in asks if "?" in question])
         reply = str(redact("\n\n".join([*notes, *asks]), secrets))
@@ -1513,6 +1618,8 @@ def _model_turn(prompt: str, state: Any, complete_fn: Optional[CompleteFn]) -> P
     forgotten = [action for action in asked_for.forgotten(request, plan.steps) if get(action) is not None]
     notes.extend(line for line in replies.left_out(forgotten) if line not in notes)
     notes.extend(f"Not in this plan: {item}." for item in asked_for.models_list(parsed.get("left_out"), request, plan.steps))
+    if site := answers.website_note(plan.steps, conversation):
+        notes.append(site)
     _state_set(state, sess.PLAN_NOTES, notes)
 
     offers = _followup_delete_offers(state, plan)

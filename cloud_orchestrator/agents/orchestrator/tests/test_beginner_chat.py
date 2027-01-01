@@ -264,7 +264,9 @@ def test_left_out_note_covers_unknown_experimental_questions_and_builds():
 
 def test_left_out_when_nothing_else_remains():
     reply, state = say("a place for photos", {"reply": "Your database is planned.", "steps": [step("firestore.create_db")]})
-    assert "Not in this plan: Database." in reply and "planned" not in reply
+    assert "| Storage bucket |" in reply and "Not in this plan" not in reply and "is planned" not in reply
+    reply, state = say("something nice for my club", {"reply": "Your database is planned.", "steps": [step("firestore.create_db")]})
+    assert reply.startswith("What should your app do?") and "this plan" not in reply and "planned" not in reply
     assert nothing_to_build(state)
 
 

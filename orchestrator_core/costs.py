@@ -52,7 +52,7 @@ _RUNS_ONCE = {
 CHEAPER: dict[str, tuple[str, str]] = {
     "cloud_sql.create_instance": (
         "firestore.create_db",
-        "For a simple list, a Firestore database usually costs nothing instead.",
+        'A Firestore database is enough for a simple list, and is usually $0. To take it, say "the cheaper one".',
     ),
     "compute.create_vm": (
         "cloud_run.deploy_service",

@@ -50,7 +50,7 @@ def test_the_chat_and_the_page_say_the_same_risk(name):
     # The database is there, or the plan would say it can't find it.
     chat = Chat(lambda cloud: cloud.on("gcloud", "firestore", "databases", "describe", stdout="{}"))
     # Only the user's own words open something to the internet, so they say so here.
-    ask = f"please set up my records for {EMAIL}. Everyone can open it"
+    ask = f"please set up my records for {EMAIL}. Everyone can open it{'. Use the sample page' if name == 'public' else ''}"
     reply = chat.say(ask, plan(raw))
     [piece] = plan_view(chat.state)["plan_steps"]
     assert any(fact in f for f in piece["facts"])
@@ -64,7 +64,7 @@ def test_a_risky_step_needs_its_own_approval(name):
     raw = RISKY[name][0]
     # The database is there, or the plan would say it can't find it.
     chat = Chat(lambda cloud: cloud.on("gcloud", "firestore", "databases", "describe", stdout="{}"))
-    chat.say(f"set up my records for {EMAIL}. Everyone can open it", plan(raw))
+    chat.say(f"set up my records for {EMAIL}. Everyone can open it{'. Use the sample page' if name == 'public' else ''}", plan(raw))
     for text in ("yes", "yes, I accept the cost"):
         assert "needs its own approval" in chat.say(text)
         assert chat.changes == []
@@ -187,7 +187,7 @@ def test_the_app_account_this_plan_makes_can_get_a_role():
 
 def test_a_public_site_can_be_approved():
     chat = Chat(lambda cloud: cloud.on("gcloud", "run", "services", "describe", returncode=1, stderr="ERROR: (gcloud.run.services.describe) Cannot find service [site]"))
-    chat.say("a public site", plan(SITE))
+    chat.say("a public site with the sample page", plan(SITE))
     chat.say("yes")
     assert chat.changes == []
     chat.say("yes, I approve s1")

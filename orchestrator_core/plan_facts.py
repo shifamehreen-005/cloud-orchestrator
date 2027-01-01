@@ -89,6 +89,10 @@ def _sentences(action: str, params: Any, shown: str) -> list[tuple[str, bool]]:
         # Fixed in the action, so it is not a parameter.
         out.append(("Machine size: `db-f1-micro`, the smallest.", False))
 
+    if action == "cloud_run.deploy_service" and (registered := get(action)) and left.get("image") == registered.params.model_fields["image"].default:
+        left.pop("image")
+        out.append(("It shows Google's sample page, not your site.", False))
+
     if "public" in left:
         if left.pop("public"):
             out.append(("Anyone on the internet can open this.", True))

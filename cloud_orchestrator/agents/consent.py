@@ -16,7 +16,7 @@ from typing import Any
 
 from cloud_orchestrator.agents.orchestrator_gate import guard_cleared
 from orchestrator_core import naming, plan_facts
-from orchestrator_core.plain_words import purpose
+from orchestrator_core.plain_words import purpose, type_name
 from orchestrator_core.plan import Plan, PlanStep
 from orchestrator_core.registry import get
 
@@ -159,9 +159,9 @@ def how_to_agree(steps: list[PlanStep], project: str = "") -> str:
     if not paid and not gated:
         return "Reply **yes** to build it."
     # The approval names a step id or a person, so say what that step does.
-    own = "Step {} needs its own approval: {}."
+    own = "{} ({}) needs its own approval: {}."
     what = " ".join(
-        own.format(s.id, plan_facts.grant_text(s) if s.id in people else approval_text(s)) for s in gated
+        own.format(type_name(s.action), s.id, plan_facts.grant_text(s) if s.id in people else approval_text(s)) for s in gated
     )
     why = "This plan can cost money." if paid else ""
     ask = "To agree, type"

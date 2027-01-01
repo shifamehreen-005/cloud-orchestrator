@@ -109,7 +109,7 @@ def test_3_who_gets_in_is_asked_twice_then_left_out():
     assert "sam@example.com" in again and not is_plan(again)
     reply = talk.say("you decide", plan(PHOTOS, {**SHARE, "params": {**SHARE["params"], "member": "user:made@up.com"}}))
     assert is_plan(reply) and talk.names() == ["demo-photos"]
-    assert 'say "let sam@example.com see my bucket"' in reply and "made@up.com" not in reply
+    assert "I left out access for someone else" in reply and "made@up.com" not in reply
     assert "### Results" in talk.say("yes")
     talk.say("so who can see it now?", ask("Who should get access?"))
     talk.say("share it", ask("Who should I share it with?"))
@@ -214,9 +214,11 @@ def test_11_a_website_without_an_answer():
     talk.say("a container", ask("x"))
     bare = step("cloud_run.deploy_service", service="demo-site")
     reply = talk.say("i dont know its name", ask("What is your container image called?"), plan(bare))
-    assert is_plan(reply) and talk.names() == ["demo-site"]  # Google's own sample page, until there is an image.
+    assert not is_plan(reply) and "I left out the website" in reply
+    reply = talk.say("use the sample page", plan(bare))
+    assert is_plan(reply) and talk.names() == ["demo-site"] and "It shows Google's sample page, not your site." in reply
     reply = talk.say("how do i put my website online?", {"kind": "answer", "reply": "Use Cloud Run."})
-    assert "?" not in re.sub(r"\(http[^)]*\)", "", reply)
+    assert reply.startswith("Who should be able to open it?")  # The plan for plain files, and a question that is new.
     assert talk.times("plain files") == 1 and talk.times("container image") == 2  # The other one is "plain files or a container image".
 
 

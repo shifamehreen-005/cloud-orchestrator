@@ -351,7 +351,7 @@ def plan_card(
         resource = resource_from_step(step)
         said = facts(action, step.get("params"), resource)
         if said:
-            details.append(f"- {step.get('id')}, {type_name(action)}: {' '.join(said)}")
+            details.append(f"- {type_name(action)}{f' `{resource}`' if resource != action else ''}: {' '.join(said)}")
         label = resource or type_name(action)
         lines.append(f"| {type_name(action)} | `{label}` | {purpose(action)} | {_cost_cell(action)} |")
     lines.append("")

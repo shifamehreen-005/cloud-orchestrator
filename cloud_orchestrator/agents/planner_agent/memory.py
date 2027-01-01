@@ -39,20 +39,23 @@ _SETTINGS = tuple((name, re.compile(words, re.I)) for name, words in (
 ))
 NEVER_GUESSED = {  # Asked a second time in these words, and what we say when it is left out.
     "email": ("I can't guess this one. Which email address should I let in? For example: sam@example.com.",
-              'Not in this plan: access for someone else. To add it, say "let sam@example.com see my bucket".'),
+              "I left out access for someone else, because it needs their email address. Type it here when you have it."),
     "open": ('Should strangers on the internet be able to open it? A website usually says yes. Say "everyone can open it" or "keep it private".',
              'It stays private. To open it, say "make it public, everyone can open it".'),
     "delete": ("What is the exact name of the one to delete? For example: my-old-photos.",
                'I only delete what you name. To delete something, say "delete" and its name, such as "delete my bucket my-old-photos".'),
     "host": ('Which address will your program connect from? For example: 203.0.113.7. If you don\'t know yet, I leave the database user out.',
-             'Not in this plan: the database user. To add it, say where it signs in from, such as 203.0.113.7 or "any address".'),
+             'I left out the database user. To add it, say where it signs in from, such as 203.0.113.7 or "any address".'),
     "paid": ('One piece costs money every month, even when nobody uses it. Do you want it? Say "add it" or "leave it out".',
              "I left out what costs money. To add it, ask for that piece by name."),
 }
+NO_IMAGE = ('I left out the website, because I don\'t have the address of its container image. Paste it here when you have it, '
+            'or say "use the sample page" to try Google\'s sample first.')
 NO_PROJECT = ('I can\'t plan without a project id. You find it at the top of the [Google Cloud console](https://console.cloud.google.com/). '
               'Then say "my project is my-project-123".')
 
 _EXAMPLES = re.compile(r"\([^)]*\)|[\"“][^\"”]*[\"”]|`[^`]*`|,? (?:such as|for example|like:)\b[^?]*", re.I)
+_IS_EXAMPLE = re.compile(r"\W*(?:for example|for instance|such as|like|e\.g\.)(?!\w)", re.I)
 _SMALL = set("a an the is are do does did i you we it its to of for in on at by with and or be can could should would will want need like any your my "
              "what which who where when how please tell me more one detail this that".split())
 _LEAVES_IT = re.compile(
@@ -72,7 +75,7 @@ def one_by_one(questions: Iterable[str]) -> list[str]:
     apart: list[str] = []
     for text in questions:
         for index, part in enumerate(re.split(r"(?<=\?)\s+", text)):
-            if index and "?" not in part and apart:
+            if apart and ((index and "?" not in part) or _IS_EXAMPLE.match(part)):
                 apart[-1] += f" {part}"
             else:
                 apart.append(part)

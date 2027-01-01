@@ -105,7 +105,7 @@ _ACTIONS: dict[str, tuple[str, str]] = {
     "storage.delete_bucket": (_BUCKET, "Deletes the empty bucket"),
     "storage.delete_file": (_BUCKET, "Deletes one file"),
     "storage.set_lifecycle_rule": (_BUCKET, "Deletes old files automatically"),
-    "storage.set_public_read": (_BUCKET, "Lets anyone on the internet see files"),
+    "storage.set_public_read": ("Public access", "Lets anyone on the internet see files"),
     "storage.upload_blob": (_BUCKET, "Adds a file to the bucket"),
     "vertex.batch_predict": (_MODEL, "Runs your model on many rows"),
     "vertex.delete_model": (_UPLOADED, "Deletes the uploaded model"),

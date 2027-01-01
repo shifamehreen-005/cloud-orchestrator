@@ -22,14 +22,14 @@ def steps_shown(chat: Chat) -> list:
 
 
 @pytest.mark.parametrize("text", [
-    "let my friend see my bucket club-files",
-    "share my bucket club-files with my mom",
-    "give sam access to my bucket club-files",
+    "let my friend see my bucket demo-club-files",
+    "share my bucket demo-club-files with my mom",
+    "give sam access to my bucket demo-club-files",
     "can you let my boss look at the files in demo-club-files",
-    "let my friend see my bucket club-files, but don't make it public",
-    "does anyone know how to let my friend see my bucket club-files",
-    "everyone says my friend should see my bucket club-files",
-    "let everyone in my club see my bucket club-files",
+    "let my friend see my bucket demo-club-files, but don't make it public",
+    "does anyone know how to let my friend see my bucket demo-club-files",
+    "everyone says my friend should see my bucket demo-club-files",
+    "let everyone in my club see my bucket demo-club-files",
 ])
 def test_sharing_with_a_person_asks_for_an_email_address(text):
     chat = Chat()
@@ -127,15 +127,15 @@ def test_public_photos_do_not_open_a_computer_later():
 
 def test_a_website_is_public_only_after_the_user_says_so():
     chat = Chat()
-    assert WHO in chat.say("run my docker image as a website", plan(OPEN_SITE))
+    assert WHO in chat.say("run my docker image us-docker.pkg.dev/cloudrun/container/hello as a website", plan(OPEN_SITE))
     chat.say("everyone", plan(OPEN_SITE))
     assert steps_shown(chat)[0].params["public"] is True
     chat = Chat()
-    chat.say("run my docker image as a website", plan(OPEN_SITE))
+    chat.say("run my docker image us-docker.pkg.dev/cloudrun/container/hello as a website", plan(OPEN_SITE))
     chat.say("only people I choose", plan(OPEN_SITE))
     assert steps_shown(chat)[0].params["public"] is False
     chat = Chat()
-    chat.say("my site is ready in a docker image, make it public", plan(OPEN_SITE))
+    chat.say("my site is ready in a docker image, us-docker.pkg.dev/cloudrun/container/hello, make it public", plan(OPEN_SITE))
     assert steps_shown(chat)[0].params["public"] is True
 
 

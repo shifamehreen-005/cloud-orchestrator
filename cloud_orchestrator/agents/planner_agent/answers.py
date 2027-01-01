@@ -7,10 +7,10 @@ orchestrator_core/costs.py. The planner adds the line about what was really buil
 from __future__ import annotations
 
 import re
-from typing import Any, Iterable, Mapping
+from typing import Any, Callable, Iterable, Mapping
 
 from orchestrator_core import built, costs
-from orchestrator_core.messages import console_url
+from orchestrator_core.messages import console_url, resource_from_step
 from orchestrator_core.plain_words import type_name
 
 from .replies import add_phrase
@@ -93,7 +93,23 @@ def about_cost(text: str, pieces: list[Mapping[str, Any]], waiting: list[Any], *
         return ""
     if named := pieces_named(said):
         return "" if general else _prices(named)
-    return _bill(pieces, waiting) if _MY_BILL.search(said) else ""
+    if _MY_BILL.search(said):
+        return _bill(pieces, waiting)
+    return costs.cost_line(waiting)  # "What will it cost" is about the plan on screen.
+
+
+def about_files(text: str) -> bool:
+    return bool(re.search(rf"\b{_FILES}\b", text or "", re.I))
+
+
+def about_plan(waiting: list[Any]) -> str:
+    """What the plan on screen has, costs and does next. For a question about it that is not about one thing we know."""
+    pieces = []
+    for step in waiting:
+        name = resource_from_step(step.model_dump())
+        pieces.append(type_name(step.action) + (f" `{name}`" if name != step.action else ""))
+    told = [f"Your plan has: {', '.join(pieces)}.", costs.cost_line(waiting), "I have no more questions. When you agree, I build it and show you how each piece went."]
+    return " ".join(part for part in told if part)
 
 
 # --- How to do it ----------------------------------------------------------------
@@ -203,15 +219,55 @@ WEBSITE_QUESTION = (
     "I can help with that. Is your website plain files, such as HTML, or an app in a container image? "
     'Say "plain files" or "a container".'
 )
-WEBSITE_FILES = (
-    "A bucket can show your files as a website. Do this:\n\n"
-    '1. Say "add a storage bucket", and say yes to the plan.\n'
-    "2. Open the bucket with the link you get, and upload your files.\n"
-    '3. Say "make my bucket public, everyone can open it".\n'
-    "4. Your page is then at `https://storage.googleapis.com/BUCKET-NAME/index.html`, with your bucket's name in it.\n\n"
-    "For your own web address, read [Google's guide](https://cloud.google.com/storage/docs/hosting-static-website)."
+IMAGE_QUESTION = (
+    "What is the address of your container image? For example: `us-docker.pkg.dev/my-project/my-app/site`. "
+    'If you don\'t have one yet, say "use the sample page".'
 )
-IMAGE_QUESTION = "What is the name of your container image? For example: `us-docker.pkg.dev/my-project/my-app/site`."
+_ABOUT_A_SITE = re.compile(r"\b(?:web ?sites?|web ?pages?|html|my (?:site|page))\b", re.I)
+_SAMPLE = re.compile(r"(?P<not>\b(?:no|not|never|without|don['’]?t)\b[^.,;]*)?\bsample\b", re.I)
+
+
+def website_steps(project: str) -> list[dict[str, Any]]:
+    """Plain files go in a bucket that everyone can open. Without the user's word for "everyone", the planner asks."""
+    bucket = f"{project}-website" if project else "website"
+    return [
+        {"id": "site", "action": "storage.create_bucket", "params": {"bucket": bucket}},
+        {"id": "open", "action": "storage.set_public_read", "params": {"bucket": bucket}, "depends_on": ["site"]},
+    ]
+
+
+def website_note(steps: Iterable[Any], said: str) -> str:
+    """What is left to do for a website of plain files, or ""."""
+    steps = list(steps)
+    new = {s.params.get("bucket") for s in steps if s.action == "storage.create_bucket"}
+    bucket = next((s.params["bucket"] for s in steps if s.action == "storage.set_public_read" and s.params.get("bucket") in new), "")
+    if not bucket or not _ABOUT_A_SITE.search(said):
+        return ""
+    return (
+        f"After the build, open the bucket with the link you get and upload your files. Your page is then at `https://storage.googleapis.com/{bucket}/index.html`. "
+        "For your own web address, read [Google's guide](https://cloud.google.com/storage/docs/hosting-static-website)."
+    )
+
+
+def wants_sample(messages: Iterable[str]) -> bool:
+    """True when the last word about the sample page was not a no."""
+    found = [m for text in messages for m in _SAMPLE.finditer(text or "")]
+    return bool(found) and not found[-1]["not"]
+
+
+_CHEAP = re.compile(r"\b(?:cheap(?:er|est)?|least expensive|for free|lowest (?:cost|price))\b", re.I)
+_CHEAPER_ONE = re.compile(r"\bcheaper (?:one|option|choice|database)\b", re.I)
+
+
+def wants_cheapest(messages: Iterable[str], names_sql: Callable[[str], bool]) -> bool:
+    """True when the user asked for the cheapest and named no SQL engine, or took the cheaper one we offered."""
+    cheap = named = False
+    for text in messages:
+        if names_sql(text):
+            cheap, named = False, True
+        elif _CHEAPER_ONE.search(text) or (not named and _CHEAP.search(text)):
+            cheap = True
+    return cheap
 
 
 def website_next(text: str) -> str:

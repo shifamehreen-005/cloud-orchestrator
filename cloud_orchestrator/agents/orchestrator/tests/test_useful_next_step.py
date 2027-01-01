@@ -29,18 +29,20 @@ def test_round_3_put_my_website_online(payload):
     assert "can't build" not in reply and "closest" not in reply
 
 
-def test_plain_files_lead_to_honest_steps_without_gemini():
+def test_plain_files_lead_to_a_plan_without_gemini():
     chat = Chat()
     chat.say("how do i put my website online", NO_RUN)
     reply = chat.say("plain files")
-    assert chat.asked == 1
-    assert 'Say "add a storage bucket"' in reply and "everyone can open it" in reply and "https://cloud.google.com/storage/docs/hosting-static-website" in reply
+    assert chat.asked == 1 and "Who should be able to open it?" in reply
+    reply = chat.say("everyone")
+    assert chat.asked == 1 and "### Plan" in reply and "| Public access |" in reply
+    assert "upload your files" in reply and "https://cloud.google.com/storage/docs/hosting-static-website" in reply
 
 
 def test_a_container_leads_to_a_plan():
     chat = Chat()
     chat.say("how do i put my website online", NO_RUN)
-    assert "What is the name of your container image?" in chat.say("a container")
+    assert "What is the address of your container image?" in chat.say("a container")
     site = step("cloud_run.deploy_service", service="demo-site", image="us-docker.pkg.dev/cloudrun/container/hello", public=False)
     assert "### Plan" in chat.say("us-docker.pkg.dev/cloudrun/container/hello", plan(site))
 
@@ -51,7 +53,7 @@ def test_a_container_leads_to_a_plan():
 def test_a_service_is_never_offered_instead_of_itself(service, action):
     reply = Chat().say("set that thing up for me", {"kind": "not_supported", "service": service, "closest_action": action})
     assert "can't build" not in reply and "closest" not in reply
-    assert "I can build that" in reply and 'say "add ' in reply
+    assert "### Plan" in reply and "I can build that" not in reply
 
 
 def test_a_service_we_really_do_not_have_still_gets_the_closest_one():
@@ -160,9 +162,9 @@ def test_round_3_the_password_for_the_signup_database():
 
 def test_when_the_model_keeps_refusing_the_reply_still_has_a_next_step():
     reply, prompts, _state = talk(PASSWORD, REFUSED)
-    assert len(prompts) == 2 and "I can't do that" not in reply and 'say "add an sql database server"' in reply.lower().replace("a sql", "an sql")
+    assert len(prompts) == 2 and "I can't do that" not in reply and "| SQL database server |" in reply
     reply, _prompts, _state = talk("save my password hunter2demo somewhere", REFUSED)
-    assert "I can't do that" not in reply and 'say "add a secret"' in reply
+    assert "I can't do that" not in reply and "| Secret |" in reply
 
 
 def test_a_refused_ordinary_request_is_asked_again():

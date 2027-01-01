@@ -47,6 +47,11 @@ def _has(steps: Iterable[PlanStep], words: str, services: frozenset[str]) -> boo
     )
 
 
+def names_sql(text: str) -> bool:
+    """True when the user asks for a SQL engine by name."""
+    return _wants(r"(?:cloud )?sql|postgres(?:ql)?|mysql", text)
+
+
 def forgotten(text: str, steps: list[PlanStep]) -> list[str]:
     """The actions for pieces the user's words ask for and no step gives."""
     missing: list[str] = []
