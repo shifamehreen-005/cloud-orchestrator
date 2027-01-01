@@ -206,3 +206,61 @@ def test_while_a_turn_runs_no_plan_is_shown_anywhere():
     hub = server.EventHub()
     assert "demo-old" in json.dumps(server.build_snapshot(state, hub, [], False)["diagram"])
     assert "demo-old" not in json.dumps(server.build_snapshot(state, hub, [], True)["diagram"])
+
+
+# --- One reading decides what a yes is: the words as they were typed. ---
+
+LOGIN = {"id": "s1", "action": "secret_manager.create_secret", "params": {"secret_id": "demo-login"}, "depends_on": []}
+NOT_A_YES = ["yes DummyPass-123", "yes orders2024", "ok wait4me", "sure n0tyet", "yes, I accept the cost DummyPass-123",
+             "yes, I approve all DummyPass-123", "yes ***", "*** yes", "yes password: DummyPass-123"]
+
+
+@pytest.mark.parametrize("box", [True, False])
+@pytest.mark.parametrize("words", NOT_A_YES)
+def test_a_yes_with_a_hidden_word_builds_nothing(monkeypatch, words, box):
+    plan = {"kind": "plan", "steps": [BUCKET_PLAN["steps"][0], *([{**LOGIN, "id": "s2"}] if box else [])]}
+    with fake_runner() as cloud, TestClient(scripted_server(monkeypatch, [plan, plan])) as client:
+        _happy_cloud(cloud)
+        shown = ask(client, "a place for photos")
+        assert shown["plan_id"]
+        ask(client, words)
+        assert changes(cloud) == []
+
+
+def test_a_hidden_word_does_not_get_past_the_check_for_which_plan(monkeypatch):
+    """A second tab added a delete. The first one typed a yes without the id of any plan."""
+    both = {"kind": "plan", "steps": [LOGIN, {**NEW["steps"][0], "id": "s2"}]}
+    with fake_runner() as cloud, TestClient(scripted_server(monkeypatch, [{"kind": "plan", "steps": [LOGIN]}, both, both])) as client:
+        _happy_cloud(cloud)
+        ask(client, "a place for a login")
+        ask(client, "also delete my bucket demo-wedding-photos")
+        ask(client, "yes, I approve all DummyPass-123")
+        assert changes(cloud) == []
+
+
+def test_the_agents_build_only_what_the_server_took_for_a_yes(page, monkeypatch):
+    """Even if the two ever read a message differently, nothing builds without the plan's id, hash and a free place."""
+    from cloud_orchestrator.agents import consent
+
+    client, cloud = page
+    shown = ask(client, "delete the bucket demo-old")
+    monkeypatch.setattr(consent, "reads_as_yes", lambda _message, _state: False)
+    ask(client, shown["agree_text"])
+    press_yes(client, shown)
+    assert changes(cloud) == []
+
+
+@pytest.mark.parametrize("words", ["yes", "Yes!", "ok", "OK.", "**yes**", "yes please", "go ahead", "yes, I accept the cost", "yes, I approve all"])
+def test_ordinary_yeses_still_build(monkeypatch, words):
+    with fake_runner() as cloud, TestClient(scripted_server(monkeypatch, [BUCKET_PLAN])) as client:
+        _happy_cloud(cloud)
+        shown = ask(client, "a place for photos")
+        assert press_yes(client, shown, message=words)["results"] and changes(cloud)
+
+
+def test_in_a_terminal_a_hidden_word_is_no_yes_either(monkeypatch):
+    with fake_runner() as cloud, TestClient(scripted_server(monkeypatch, [BUCKET_PLAN, BUCKET_PLAN])) as client:
+        _happy_cloud(cloud)
+        ask(client, "a place for photos")
+        client.portal.call(only_visitor(client).backend.send, "yes DummyPass-123")
+    assert changes(cloud) == []

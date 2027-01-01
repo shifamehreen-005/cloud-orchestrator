@@ -789,6 +789,7 @@ def create_app(
             # The turn wipes `typed`, so the values to hide in its answer are kept here until it is sent.
             hide = tuple(value for fields in (typed or {}).values() for value in fields.values())
             failed = False
+            consent.CHECKED.set(is_yes)  # For this request only: the agents take over this answer.
             # When too many others are building, this stops here and the plan still waits.
             with visitors.building() if is_yes else nullcontext():
                 try:
