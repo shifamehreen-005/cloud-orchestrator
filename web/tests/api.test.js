@@ -66,9 +66,10 @@ test("each page names itself, so closing one does not end the chat of the others
   const [first, last] = calls.map((call) => call.init.headers["X-Tab"]);
   assert.match(first, /^[\w-]{16,40}$/);
   assert.equal(last, first);
-  const other = setup(reply(200, {}));
-  await other.api.start();
-  assert.notEqual(other.calls[0].init.headers["X-Tab"], first);
+  globalThis.sessionStorage?.removeItem?.("tab"); // Only a reload hands its name on.
+  const other = (await import("../assets/api.js?another-page")).createApi(createKeys(() => 0), async (url, init) => { calls.push({ url, init }); return reply(200, {}); });
+  await other.start();
+  assert.notEqual(calls[2].init.headers["X-Tab"], first);
   assert.equal(calls[1].init.headers["X-Gemini-Key"], undefined); // Leaving needs no key.
 });
 

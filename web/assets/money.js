@@ -26,8 +26,9 @@ export const DONE_NOTE = {
   sample: " This sample costs nothing, but real pieces stay in your account and can cost money, even after you close this page.",
 };
 
-export const doneNote = (canRemove) => (canRemove ? DONE_NOTE
-  : { ...DONE_NOTE, strong: "Done testing? Delete these in Google Cloud.", text: `${DONE_NOTE.text}${SOON}` });
+/** `lost`: the button works, but not for these, because their chat is gone. */
+export const doneNote = (canRemove, lost = false) => (lost ? { ...DONE_NOTE, strong: "Done testing? Delete these in Google Cloud.", text: `${DONE_NOTE.text} The chat that built them has ended, so our button can't remove them. Use the links.` }
+  : canRemove ? DONE_NOTE : { ...DONE_NOTE, strong: "Done testing? Delete these in Google Cloud.", text: `${DONE_NOTE.text}${SOON}` });
 
 export const WALLET_TITLE = "Your Google credit";
 export const WALLET_QUESTION = "Where are you with Google Cloud?";
@@ -76,9 +77,12 @@ export function safeConsoleUrl(url) {
   return typeof url === "string" && url.startsWith(CONSOLE) ? url : "";
 }
 
+/** Our guide for running it yourself. */
+export const GUIDE = "https://github.com/shifamehreen-005/cloud-orchestrator/blob/main/docs/run-it-yourself.md";
+
 /** Google's own pages: prices, help and the Google Cloud site. */
 export function safeGoogleUrl(url) {
-  return typeof url === "string" && url.startsWith("https://cloud.google.com/") ? url : safeConsoleUrl(url);
+  return typeof url === "string" && (url.startsWith("https://cloud.google.com/") || url.split("#")[0] === GUIDE) ? url : safeConsoleUrl(url);
 }
 
 const COST_TEXT = {
@@ -190,9 +194,13 @@ export function readyPieces(pieces, states) {
     .filter((p, i) => ["ready", "built", "partly", "unsure"].includes(states[i]?.state) && p.name && !p.removes && !NOT_A_PIECE.test(p.action))
     .map((p) => {
       const { state } = states[pieces.indexOf(p)];
-      return { id: `${p.action}:${p.name}`, action: p.action, label: p.label, name: p.name, cost: p.cost, console_url: CONSOLE, can_remove: true, left: LEFT[state] ? state : "" };
+      return { id: `${p.action}:${p.name}`, action: p.action, label: p.label, name: p.name, cost: p.cost, console_url: p.console_url || CONSOLE, can_remove: true, left: LEFT[state] ? state : "" };
     });
 }
+
+/** Every piece a build may make, for when nobody hears how it ends. */
+export const hoped = (pieces) => pieces.filter((p) => !p.removes && !NOT_A_PIECE.test(p.action))
+  .map((p) => ({ id: `${p.action}:${p.name}`, action: p.action, label: p.label, name: p.name || "", console_url: p.console_url || CONSOLE }));
 
 /** What is left after a clean-up. A piece leaves the list only when it is confirmed gone. */
 export function afterCleanup(pieces, answer) {

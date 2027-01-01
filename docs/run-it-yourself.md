@@ -64,11 +64,13 @@ The pages are About, Build, Tech, Tests and Sources.
 
 Build has five steps:
 
-1. **Connect:** on your own computer it uses the login on this computer. A website asks for your Gemini key and Google Cloud code.
+1. **Connect:** on your own computer the page uses your own login. It checks Google Cloud and Gemini, the same as the terminal does. When one is missing, it shows the one command to run and a **Check again** button. Boxes for a Gemini key and a Google Cloud code are only there with `PUBLIC=1`.
 2. **Describe:** say what you want.
-3. **Check:** see the plan, its drawing and its cost. Paid, delete and access steps need their own tick.
+3. **Check:** see the plan, its drawing and its cost. Paid, delete and access steps need their own tick. When something stops the plan, such as billing that is off, fix it and press **Check again**. The plan stays the same.
 4. **Build:** watch each piece.
 5. **Your cloud:** see what is there, and use **Remove everything**.
+
+If you reload the page during a build, it opens Your cloud and says which pieces may exist. The list changes when the page hears how the build ended.
 
 "Try a sample instead" walks through the same steps with made-up data.
 
@@ -121,6 +123,7 @@ This goes by name only, so it may include things the tool did not make. It shows
 | `gcloud` not found | Install the CLI, open a new terminal |
 | No active account | `gcloud auth login` |
 | Default credentials missing | `gcloud auth application-default login` |
+| "Gemini isn't connected on this computer" | Do the steps in [Connect your Google Cloud](#connect-your-google-cloud), then press **Check again** |
 | Quota or API not enabled | `gcloud auth application-default set-quota-project YOUR_PROJECT_ID`, then enable the API |
 | "Google has paused billing on this project" | If your free trial ended, upgrade to a paid account in the [console](https://console.cloud.google.com/billing) |
 | Model not found (404) | Use the default `MODEL` with location `global` |
@@ -135,5 +138,7 @@ Visitors bring their own, on the page's Connect step:
 
 - A Gemini key.
 - A Google Cloud code from Cloud Shell, which runs out after about an hour, and the project to build in. Only that project can be used.
+
+After a reload you paste both again. The chat waits 5 minutes for that same tab, so **Remove everything** comes back. After that, or when the tab was closed, delete the pieces in Google Cloud.
 
 Both go with each request, are used for that request only, and are never saved on the server. Without them nothing is planned or built. BigQuery, Vertex AI, Dataflow, Dataproc, Cloud Deploy, log exports and file uploads don't work online yet. The page says so before the yes.

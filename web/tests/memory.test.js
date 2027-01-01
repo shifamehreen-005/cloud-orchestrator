@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { load, save } from "../assets/memory.js";
-import { WAS_BUILT, mergeStanding, readyPieces } from "../assets/money.js";
+import { load, loadTrying, passOn, save, saveTrying, takeOver } from "../assets/memory.js";
+import { WAS_BUILT, hoped, mergeStanding, readyPieces } from "../assets/money.js";
 import { keepBuilt } from "../assets/steps.js";
 
 const URL = "https://console.cloud.google.com/storage/browser/demo-photos";
@@ -91,4 +91,29 @@ test("something you already had is never counted as built here", () => {
   // One we remember from before a restart is ours, whatever the server finds now.
   assert.equal(mergeStanding([{ ...photos, can_remove: false }], { standing: [], results: [card] }).length, 1);
   assert.equal(mergeStanding([ready], { standing: [], results: [{ ...card, status: "created" }] }).length, 1);
+});
+
+test("a build that is under way is remembered by name only, apart from the list", () => {
+  const box = store();
+  const plan = [
+    { action: "storage.create_bucket", label: "Files", name: "demo-photos", console_url: URL, why: "PLANTED", secrets: ["PLANTED"] },
+    { action: "storage.delete_bucket", label: "Files", name: "demo-old", removes: true },
+    { action: "iam.grant_resource_role", label: "Access", name: "bucket:demo-photos" },
+  ];
+  saveTrying(hoped(plan), box);
+  assert.doesNotMatch([...box.data.values()].join(), /PLANTED/);
+  assert.deepEqual(load(box), []);
+  const [only, ...more] = loadTrying(box);
+  assert.deepEqual([only.name, only.left, only.console_url, only.can_remove, more.length], ["demo-photos", "unsure", URL, false, 0]);
+  saveTrying([], box);
+  assert.equal(box.data.size, 0);
+});
+
+test("a page that is loaded again has the same name once, and nothing stays behind", () => {
+  const box = store();
+  passOn("0123456789abcdef01234567", box);
+  assert.equal(takeOver(box), "0123456789abcdef01234567");
+  assert.equal(takeOver(box), "");
+  box.setItem("tab", "made up");
+  assert.equal(takeOver(box), "");
 });

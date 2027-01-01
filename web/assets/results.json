@@ -46,7 +46,7 @@
     {
       "name": "Cloud services",
       "tag": "592 tests",
-      "how": "We checked the exact commands for 19 services.",
+      "how": "We checked the exact commands for every service it can use.",
       "what": "All 592 passed.",
       "gap": "That each service builds for real."
     },

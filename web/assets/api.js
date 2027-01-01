@@ -1,5 +1,6 @@
 // Calls to our own server. A route the server doesn't have yet answers null.
 import { KEY_WARNING } from "./keyshape.js";
+import { passOn, takeOver } from "./memory.js";
 import { NO_BILLING } from "./money.js";
 
 const WORDS = {
@@ -28,8 +29,11 @@ function apiError(code, message) {
   return Object.assign(new Error(message), { code });
 }
 
-export function createApi(keys, fetcher = (...args) => fetch(...args)) {
-  const tab = Array.from(crypto.getRandomValues(new Uint8Array(12)), (n) => n.toString(16).padStart(2, "0")).join(""); // Names this page. Not a secret.
+const newTab = () => Array.from(crypto.getRandomValues(new Uint8Array(12)), (n) => n.toString(16).padStart(2, "0")).join("");
+// Names this page. After a reload it is the same page, so it finds its chat again.
+const here = takeOver() || newTab();
+
+export function createApi(keys, fetcher = (...args) => fetch(...args), tab = here) {
   async function call(path, { method = "GET", body, optional = false } = {}) {
     const init = { method, headers: { "X-Tab": tab, ...keys.headers() }, cache: "no-store" };
     if (body !== undefined) {
@@ -63,6 +67,10 @@ export function createApi(keys, fetcher = (...args) => fetch(...args)) {
       const which = plan ? { plan_id: plan.plan_id, plan_hash: plan.plan_hash, ...(secrets ? { secrets } : {}) } : {};
       return call("/api/chat", { method: "POST", body: { message, ...which } });
     },
+    /** The project check once more, for the plan that is blocked. Nothing is planned or built. */
+    checkPlan: () => call("/api/plan/check", { method: "POST" }),
+    /** Whether this computer has a Google login and Gemini. Never asked online. */
+    login: () => call("/api/login/check", { method: "POST", optional: true }),
     reset: () => call("/api/session/reset", { method: "POST" }),
     checkKey: () => call("/api/key/check", { method: "POST", optional: true }),
     checkGcp: () => call("/api/gcp/check", { method: "POST", optional: true }),
@@ -72,6 +80,7 @@ export function createApi(keys, fetcher = (...args) => fetch(...args)) {
     checkedGone: (id, listHash) => call("/api/cleanup/checked", { method: "POST", body: { id, confirm: true, list_hash: listHash } }),
     /** Sent as the tab closes, so nobody waits for the answer. The chat goes on in the visitor's other tabs. */
     end() {
+      passOn(tab);
       Promise.resolve(fetcher("/api/session/end", { method: "POST", headers: { "X-Tab": tab }, keepalive: true })).catch(() => {});
     },
   };

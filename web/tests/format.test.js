@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { parseReply, parseSpans, plainText, pointToButton } from "../assets/format.js";
+import { inShort, parseReply, parseSpans, plainText, pointToButton } from "../assets/format.js";
 
 test("a question card becomes a heading, a line and a list", () => {
   assert.deepEqual(parseReply("### A few questions\n\nPlease answer:\n\n1. Which **region**?\n2. What name?"), [
@@ -62,4 +62,16 @@ test("no Markdown marks are left anywhere", () => {
     assert.doesNotMatch(shown, /##|\*\*|`/, line);
   }
   assert.equal(parseSpans("Pick #1 or C#")[0].text, "Pick #1 or C#");
+});
+
+test("in an old chat a plan or a result is one line, and words stay", () => {
+  assert.match(inShort("### Plan\n\nReply **yes** to build it."), /^I made a plan/);
+  assert.match(inShort("Done\n\n### Results (not finished)"), /^That build is over/);
+  assert.equal(inShort("A bucket holds files."), "A bucket holds files.");
+});
+
+test("our own guide is the only other page a reply may link to", () => {
+  const guide = "https://github.com/shifamehreen-005/cloud-orchestrator/blob/main/docs/run-it-yourself.md";
+  assert.equal(parseReply(`[How](${guide}#connect-your-google-cloud)`)[0].spans[0].href, `${guide}#connect-your-google-cloud`);
+  assert.equal(parseReply("[How](https://github.com/somebody/else)")[0].spans[0].href, undefined);
 });

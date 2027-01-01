@@ -104,6 +104,7 @@ export function planPieces(snap) {
         removes: Boolean(p.removes),
         facts: Array.isArray(p.facts) ? p.facts : [],
         approval: p.approval || "",
+        console_url: p.console_url || "",
         secrets: Array.isArray(p.secrets) ? p.secrets : [],
         grant: p.grant || null,
         ...place(p.id),

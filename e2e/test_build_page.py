@@ -334,7 +334,7 @@ def test_a_server_restart_forgets_nothing_on_the_page(site, page):
     # Also after a reload, when only the tab still knows.
     page.once("dialog", lambda dialog: dialog.accept())
     page.reload()
-    expect(bar(page)).to_contain_text("1 piece is still running")
+    expect(bar(page)).to_contain_text("2 pieces may still be running")  # Nobody heard how the second one ended.
     page.get_by_role("link", name="See or remove them").click()
     expect(standing(page)).to_contain_text("demo-photos")
     expect(standing(page)).to_contain_text("Was built. Check Google Cloud")

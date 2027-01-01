@@ -37,6 +37,13 @@ export function pointToButton(reply, agreeText) {
     .join("\n\n");
 }
 
+/** In an old chat a whole plan or result would say again what the other steps show, and sound as if it were new. */
+export function inShort(reply) {
+  const text = String(reply ?? "");
+  if (/^### Results/m.test(text)) return "That build is over. Your cloud shows how it ended.";
+  return /^### Plan/m.test(text) ? "I made a plan. You can still ask me to change it." : text;
+}
+
 export function parseReply(text) {
   const blocks = [];
   const lines = String(text ?? "").split(/\r?\n/);
