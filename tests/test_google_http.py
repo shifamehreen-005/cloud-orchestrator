@@ -384,3 +384,18 @@ def test_a_code_google_just_took_is_not_tried_out_again_before_the_first_step(re
         check_plan(plan())
         google_code.try_out()
     assert rest.gcloud.starts() == []
+
+
+def test_gcloud_keeps_the_token_out_of_its_own_log_file(rest, monkeypatch):
+    """gcloud writes what it prints to <settings>/logs, and this prints a working login."""
+    monkeypatch.setenv("KEPT_FOR_GCLOUD", "yes")
+    assert google_http.own_token("demo-project") == TOKEN
+    env = next(call["env"] for call in rest.gcloud.fake.calls if "print-access-token" in call["args"])
+    assert env["CLOUDSDK_CORE_DISABLE_FILE_LOGGING"] == "1" and env["KEPT_FOR_GCLOUD"] == "yes"
+
+
+def test_a_token_dropped_while_it_is_being_read_is_no_crash(rest, monkeypatch):
+    google_http.own_token("demo-project")
+    now = google_http._now
+    monkeypatch.setattr(google_http, "_now", lambda: (google_http.forget(), now())[1])
+    assert google_http.own_token("demo-project") == TOKEN

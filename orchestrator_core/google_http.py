@@ -138,11 +138,14 @@ def own_token(project: str) -> str:
         logger.info("gcloud's settings here are special or can't be read, so gcloud is asked instead")
         return ""
     whose = (google_code.mark_of(settings), project)
-    if _kept and _kept[0] == whose and _now() - _kept[1] < KEEP_S:
-        return _kept[2]
+    kept = _kept  # Read once: the timer may drop it at any moment.
+    if kept and kept[0] == whose and _now() - kept[1] < KEEP_S:
+        return kept[2]
     try:
         with runner.watching(None):
-            said = runner.run_gcloud(["auth", "print-access-token", f"--project={project}", "--quiet"], timeout=90)
+            said = runner.run_gcloud(
+                ["auth", "print-access-token", f"--project={project}", "--quiet"], timeout=90,
+                env={**os.environ, "CLOUDSDK_CORE_DISABLE_FILE_LOGGING": "1"})  # Or gcloud writes the token to its log file.
     except (OSError, ValueError, subprocess.SubprocessError):
         return ""
     token = said.stdout.strip() if said.ok else ""
@@ -157,7 +160,8 @@ def own_token(project: str) -> str:
 
 
 def _drop(since: float) -> None:
-    if _kept and _kept[1] == since:
+    kept = _kept
+    if kept and kept[1] == since:
         forget()
 
 
