@@ -109,7 +109,7 @@ def test_results_file_has_every_part():
     assert data["summary"]
     assert [p["name"] for p in data["parts"]] == [
         "Real chats", "Your yes", "Planner", "Guard", "Worker", "Chat replies", "Cloud services", "Website", "Real browser",
-        "Secrets", "Whole journey", "Upkeep", "Real builds", "Your keys",
+        "Secrets", "Whole journey", "Upkeep", "Your keys", "Clean-up", "Real builds",
     ]
     for part in data["parts"]:
         assert all(part[key] for key in ("tag", "how", "what", "gap"))

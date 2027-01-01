@@ -55,7 +55,6 @@ def test_every_number_is_counted(saved):
     parts = {p["name"]: p for p in data["parts"]}
     assert "on 9 May 2031: 201 of 202 passed, 1 failed." in data["summary"]
     assert parts["Cloud services"]["tag"] == "67 tests"
-    assert "2 services" in parts["Cloud services"]["how"]
     assert parts["Website"]["tag"] == "23 tests"
     assert parts["Real browser"]["tag"] == "12 tests"
     assert parts["Upkeep"]["tag"] == "7 tests"

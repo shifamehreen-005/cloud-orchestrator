@@ -42,11 +42,10 @@ _PARTS = (
 )
 
 
-def count_junit(path: Path) -> tuple[dict[str, dict[str, int]], int, str]:
-    """Tests per part, how many cloud services have tests, and the day of the run."""
+def count_junit(path: Path) -> tuple[dict[str, dict[str, int]], str]:
+    """Tests per part, and the day of the run."""
     root = ET.parse(path).getroot()
     parts: dict[str, dict[str, int]] = {}
-    services = set()
     for case in root.iter("testcase"):
         where = case.get("classname", "")
         part = next((name for name, pattern in _PARTS if re.search(pattern, where)), "")
@@ -55,10 +54,8 @@ def count_junit(path: Path) -> tuple[dict[str, dict[str, int]], int, str]:
         bad = case.find("failure") is not None or case.find("error") is not None
         result = "failed" if bad else "skipped" if case.find("skipped") is not None else "passed"
         parts.setdefault(part, {"passed": 0, "failed": 0, "skipped": 0})[result] += 1
-        if part == "Cloud services":
-            services.add(where.split(".")[2])
     day = datetime.date.fromisoformat(root.find("testsuite").get("timestamp", "")[:10])
-    return parts, len(services), f"{day.day} {day:%B %Y}"
+    return parts, f"{day.day} {day:%B %Y}"
 
 
 def count_node(text: str) -> dict[str, int]:
@@ -134,7 +131,7 @@ def _built(path: Path) -> dict[str, str]:
     }
 
 
-def build(parts: dict[str, dict[str, int]], services: int, day: str, node: dict[str, int], live: list[dict[str, int]], real: dict[str, str]) -> dict[str, Any]:
+def build(parts: dict[str, dict[str, int]], day: str, node: dict[str, int], live: list[dict[str, int]], real: dict[str, str]) -> dict[str, Any]:
     first, second = live
     nothing = {"passed": 0, "failed": 0, "skipped": 0}
     count = {name: parts.get(name, nothing) for name, _ in _PARTS}
@@ -166,7 +163,7 @@ def build(parts: dict[str, dict[str, int]], services: int, day: str, node: dict[
             tested("Guard", "We tried unsafe names, wrong projects, missing billing and spent budgets.", "That it catches every bad plan."),
             tested("Worker", "We ran plans against a fake Google Cloud, including steps that fail halfway.", "Paid and big pieces in a real account."),
             tested("Chat replies", "We checked that replies are short, plain and never claim something was built when it wasn't.", "Every way a person might ask."),
-            tested("Cloud services", f"We checked the exact commands for {_n(services, 'service')}.", "That each service builds for real."),
+            tested("Cloud services", "We checked the exact commands that each service sends.", "That each service builds for real."),
             tested("Website", "We checked the server, the pages, the cost labels and that pieces show up one at a time.", "Every button in every browser."),
             tested("Real browser", "We clicked through the site in Chrome: a sample, a build, a double click, a restarted server and erased keys.", "Other browsers, phones and screen readers."),
             tested("Secrets", "We typed made-up passwords and keys in many ways, then looked for them in the plan, the chat, the logs and what the AI is sent.", "A password that looks like an ordinary word, with nothing to say it is one."),
@@ -187,11 +184,11 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--live", type=Path, required=True)
     parser.add_argument("--out", type=Path, default=OUT)
     args = parser.parse_args(argv)
-    parts, services, day = count_junit(args.junit)
+    parts, day = count_junit(args.junit)
     parts.update(count_junit(args.browser)[0])
     rounds = sorted(args.live.glob("round[0-9]*.json"), key=lambda path: int(re.search(r"\d+", path.stem)[0]))
     live = [count_live(path) for path in rounds[-2:]]
-    data = build(parts, services, day, count_node(args.node.read_text(encoding="utf-8")), live, _built(args.live / "real-build-1.json"))
+    data = build(parts, day, count_node(args.node.read_text(encoding="utf-8")), live, _built(args.live / "real-build-1.json"))
     args.out.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
     print(data["summary"])
 

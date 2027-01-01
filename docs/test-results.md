@@ -2,13 +2,13 @@
 
 ## Automated tests
 
-Run on commit `4c9d8c3` on 2026-12-31: 0 failed.
+Run on commit `bf4e831` on 2026-12-31: 0 failed.
 
 | Kind | Passed | What it proves | What it does not prove |
 | --- | --- | --- | --- |
-| Python tests (`pytest`) | 4267 | The code does what each test says, with a fake Google Cloud and a scripted model | That real Google or real Gemini behaves the same way |
-| Page code tests (`node`) | 113 | The page's own logic, such as costs, keys and the plan graph | What a person sees in a browser |
-| Browser tests | 63 | Journeys through the page in a real browser | Other browsers, phones and screen readers |
+| Python tests (`pytest`) | 4329 | The code does what each test says, with a fake Google Cloud and a scripted model | That real Google or real Gemini behaves the same way |
+| Page code tests (`node`) | 117 | The page's own logic, such as costs, keys and the plan graph | What a person sees in a browser |
+| Browser tests | 73 | Journeys through the page in a real browser | Other browsers, phones and screen readers |
 
 No automated test uses a real login, a real project or Gemini. A pass does not mean a real project changed.
 
@@ -24,13 +24,15 @@ Beginner messages went to the website with real Gemini. Building was off and nob
 | --- | --- | --- | --- | --- | --- | --- |
 | 3 | `3125885` | 30 | 34 | 20.2 s | 117.0 s | 0 |
 | 4 | `a738ab4` | 35 | 56 | 1.6 s | 8.2 s | 0 |
+| 5 | `f9d32df` | 36 | 58 | 1.4 s | 16.1 s | 0 |
 
-The two rounds did not send the same messages, so the times are not a strict before and after.
+Rounds 3 and 4 did not send the same messages, so the times are not a strict before and after.
 
 - **Round 3** found that plans took 42 to 117 seconds, and that "let my friend see my bucket" planned to open the bucket to everyone. Off-topic and unsupported requests got good answers.
 - **Round 4** found 8 things to fix. After the fixes, the chats they touched were run again (29 messages) and the fixed items worked. Two smaller faults were left. See [Known limits](known-limits.md).
+- **Round 5** ran after the security and beginner fixes. It found two small things, now fixed: "put it in europe" was refused, and a repeated answer sounded cold.
 
-These chats show how the planner answered on those messages. They do not show how often Gemini picks the right pieces, and they built nothing. The security fixes made after round 4 have not been through a round of real chats.
+These chats show how the planner answered on those messages. They do not show how often Gemini picks the right pieces, and they built nothing. Two small fixes made after round 5 were tested with a scripted model only.
 
 ## Speed of the safety check
 
