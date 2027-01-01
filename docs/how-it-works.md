@@ -2,32 +2,40 @@
 
 ```mermaid
 flowchart TD
-  you[You] --> orch[Orchestrator]
-  orch --> planner[Planner]
-  planner -->|question| you
-  planner --> guard[Guard]
-  guard -->|plan| you
-  you -->|yes| guard
-  guard -->|you said yes, no block| worker[Worker]
-  worker --> project[Your Google Cloud project]
-  registry[Action registry] -.-> planner
-  registry -.-> worker
-  orch -->|one reply| you
+  words[Your words] --> planner["Planner (AI)"]
+  planner -->|a question| words
+  planner --> guard["Safety check (code + Google)"]
+  guard --> yes["The plan drawn as a graph, and your yes"]
+  yes --> worker["Builder (gcloud)"]
+  worker --> cloud[Your Google Cloud]
+  cloud --> remove[Remove what was built]
+  classDef ai fill:#fde047,stroke:#a16207,color:#111827
+  classDef code fill:#93c5fd,stroke:#1d4ed8,color:#111827
+  class planner ai
+  class guard,yes,worker,remove code
 ```
 
-## The parts
+Yellow is AI. Blue is ordinary code.
 
-- **Orchestrator:** an ADK `Workflow`. It runs the others and is the only voice in chat.
-- **Planner:** the only part that asks Gemini. It turns your words into a plan. It asks when something is missing. It never sees or invents a password: you type that in a box on the plan.
-- **Guard:** answers `PASS`, `WARN` or `BLOCK`. It checks login, project, billing, allowed projects, name prefix, paid steps and some Compute quotas. It changes nothing.
-- **Worker:** validates, checks approval, enables needed APIs, runs steps in order and reports.
+## Where your key goes
 
-## Why they are separate
+This is about the website, where you bring your own Gemini key and Google Cloud code.
 
-- Only the worker can create or delete.
-- The guard can stop a plan before the worker sees it.
-- Planning can happen without touching your resources.
-- Each part can be tested alone.
+- The page keeps them only in the open tab. It does not put them in storage, a cookie or the address.
+- Closing or reloading the tab forgets them. So does 30 minutes without use.
+- They go to the server with each request.
+- The server uses them for that request only and does not save them. The Google Cloud code is handed only to the Google calls made for you.
+- On your own computer the page does not ask for them. It uses your own Google login and your `.env`.
+
+## Why the agents are separate
+
+The part that makes the plan cannot approve it or build it.
+
+- **Planner:** the only part that asks Gemini. It turns your words into a plan, or asks when something is missing. It cannot build anything.
+- **Guard** (the safety check): ordinary code that answers `PASS`, `WARN` or `BLOCK`. It checks login, project, billing, allowed projects, name prefix, paid steps and some Compute limits. It changes nothing.
+- **Worker** (the builder): runs the steps in order, mostly with `gcloud`, and reports. It is the only part that creates or deletes, and it needs a checked plan and your yes.
+
+An orchestrator, a fixed workflow in ADK, runs the three and is the only voice in the chat. Each part can be tested alone.
 
 ## Safety model
 
@@ -41,7 +49,7 @@ flowchart TD
 - One yes builds once. A blocked plan says why and can't be agreed to.
 - `DRY_RUN=true` creates nothing.
 - Only worker results can say something was built.
-- A password goes with your yes, straight to the one command that needs it. One typed in the chat is thrown away.
+- A password goes with your yes, straight to the one command that needs it. One typed in the chat is thrown away when the code notices it.
 - To give someone access, your yes must name them: "yes, I approve sam@example.com".
 - Secrets are redacted from replies, results and logs.
 
@@ -59,4 +67,4 @@ A run succeeds only if every step is `created`, `exists_owned`, `updated`, `dele
 | `orchestrator_core/registry.py` | The one list of actions |
 | `orchestrator_core/services/` | One file per Google Cloud service |
 | `orchestrator_core/runner.py` | Runs `gcloud` and `bq` |
-| `orchestrator_core/server.py`, `web/` | Local web page |
+| `orchestrator_core/server.py`, `web/` | The web page and its server |

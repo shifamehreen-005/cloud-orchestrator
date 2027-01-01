@@ -30,6 +30,9 @@ OWNED_DOCS = [
     REPO / "docs" / "build-on-it.md",
     REPO / "docs" / "services.md",
     REPO / "docs" / "from-hackathon-to-now.md",
+    REPO / "docs" / "test-results.md",
+    REPO / "docs" / "problems-we-fixed.md",
+    REPO / "docs" / "known-limits.md",
     REPO / "CHANGELOG.md",
 ]
 

@@ -60,10 +60,19 @@ You can also copy `.env.example` to `.env` and edit it. Never commit it.
 
 ## The web page
 
-- Chat is on the left.
-- Tabs on the right: Progress, Diagram, Results, Cleanup.
-- Paid or destructive steps show Approve and Decline.
-- The terminal shows one short line for each step. With `--verbose` it shows each agent's logs too, and `LOG_STYLE` is `pretty`, `plain` or `json`.
+The pages are About, Build, Tech, Tests and Sources.
+
+Build has five steps:
+
+1. **Connect:** on your own computer it uses the login on this computer. A website asks for your Gemini key and Google Cloud code.
+2. **Describe:** say what you want.
+3. **Check:** see the plan, its drawing and its cost. Paid, delete and access steps need their own tick.
+4. **Build:** watch each piece.
+5. **Your cloud:** see what is there, and use **Remove everything**.
+
+"Try a sample instead" walks through the same steps with made-up data.
+
+The terminal shows one short line for each step. With `--verbose` it shows each agent's logs too, and `LOG_STYLE` is `pretty`, `plain` or `json`.
 
 ## Start `adk web`
 
@@ -128,5 +137,3 @@ Visitors bring their own, on the page's Connect step:
 - A Google Cloud code from Cloud Shell, which runs out after about an hour, and the project to build in. Only that project can be used.
 
 Both go with each request, are used for that request only, and are never saved on the server. Without them nothing is planned or built. BigQuery, Vertex AI, Dataflow, Dataproc, Cloud Deploy, log exports and file uploads don't work online yet. The page says so before the yes.
-
-On your own computer you can use the Connect step too, or leave it empty and use your own login.
