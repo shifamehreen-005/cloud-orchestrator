@@ -26,6 +26,9 @@
 
 ## On a website
 
+- After a reload, "Remove everything" comes back only in the same tab and within 5 minutes. Later, delete the pieces in Google Cloud. The page says so.
+- If you connect with another project, the list of older pieces shows the new project's name.
+- After 30 minutes without use, a message can say your key is still in the box. It is not.
 - BigQuery, Vertex AI, Dataflow, Dataproc, Cloud Deploy, log exports and file uploads don't work online yet.
 - The Google Cloud code runs out after about an hour.
 - Chats and lists live in the server's memory. A restart forgets them, and the server must run as one program.

@@ -77,7 +77,7 @@ def test_an_answer_nobody_can_read_is_not_the_users_fault(monkeypatch):
 def test_nothing_ever_asks_the_user_to_rephrase():
     for folder in ("cloud_orchestrator", "orchestrator_core", "web"):
         for file in (REPO_ROOT / folder).rglob("*"):
-            if file.suffix in (".py", ".js", ".html") and "tests" not in file.parts:
+            if file.suffix in (".py", ".js", ".html") and not {"tests", ".venv"} & set(file.parts):
                 assert "rephrase" not in file.read_text(encoding="utf-8").lower(), file
 
 
