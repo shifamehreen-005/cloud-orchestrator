@@ -1,1 +1,1 @@
-"""Service plugins. One module per Google Cloud service. See PLAN.md Section 3."""
+"""Service plugins. One module per Google Cloud service. See docs/build-on-it.md."""

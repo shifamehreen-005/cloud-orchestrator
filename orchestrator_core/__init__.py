@@ -1,1 +1,1 @@
-"""Shared contract for Cloud Orchestrator. FROZEN: see PLAN.md Appendix A."""
+"""Shared contract for Cloud Orchestrator. FROZEN: see docs/how-it-works.md."""

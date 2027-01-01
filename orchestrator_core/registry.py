@@ -4,9 +4,9 @@ import importlib
 import pkgutil
 from dataclasses import dataclass
 from enum import Enum
-from typing import Any, Callable
+from typing import Any, Callable, get_args
 
-from pydantic import BaseModel
+from pydantic import BaseModel, SecretStr
 
 
 class Cost(str, Enum):
@@ -89,6 +89,18 @@ def discover(package: str = "orchestrator_core.services") -> dict[str, Action]:
 
 def get(name: str) -> Action | None:
     return _REGISTRY.get(name)
+
+
+def secret_fields(name: str) -> tuple[str, ...]:
+    """The parameters this action's own model declares secret. Only these can hold a password."""
+    found = get(name)
+    if found is None:
+        return ()
+    return tuple(
+        field.alias or key
+        for key, field in found.params.model_fields.items()
+        if SecretStr in (field.annotation, *get_args(field.annotation))
+    )
 
 
 def all_actions() -> dict[str, Action]:

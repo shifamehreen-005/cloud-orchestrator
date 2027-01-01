@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Plan diagram</title>
+  <link rel="stylesheet" href="dag.css">
+  <script src="https://cdn.jsdelivr.net/npm/cytoscape@3.30.4/dist/cytoscape.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/dagre@0.8.5/dist/dagre.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/cytoscape-dagre@2.5.0/cytoscape-dagre.js"></script>
+</head>
+<body>
+  <div class="dag-shell">
+    <div class="dag-toolbar">
+      <h1>Plan diagram</h1>
+      <button type="button" id="dag-export-png">Export PNG</button>
+      <button type="button" id="dag-export-svg">Export SVG</button>
+      <div class="dag-legend" aria-label="Status colors">
+        <span class="pending">pending</span>
+        <span class="running">running</span>
+        <span class="created">created</span>
+        <span class="approval">needs approval</span>
+        <span class="failed">failed</span>
+      </div>
+    </div>
+    <div class="dag-main">
+      <div id="dag-canvas" role="img" aria-label="Plan dependency graph"></div>
+      <aside class="dag-details" id="dag-details">
+        <p class="dag-empty">Tap a node to see details.</p>
+      </aside>
+    </div>
+  </div>
+  <script src="dag.js"></script>
+</body>
+</html>

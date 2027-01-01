@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tech: Cloud Orchestrator</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/assets/style.css">
+<script type="module" src="/assets/site.js"></script>
+</head>
+<body data-page="tech">
+<header class="top"><div class="wrap">
+<a class="brand" href="/">Cloud Orchestrator</a>
+<nav aria-label="Main">
+<a href="/">About</a>
+<a href="/tech" aria-current="page">Tech</a>
+<a href="/tests">Tests</a>
+<a href="/sources">Sources</a>
+<a href="/build" class="go">Build</a>
+</nav>
+</div></header>
+<main>
+<section class="flow"><div class="wrap">
+<div class="head">
+<div><h1>AI plans. Code checks and builds.</h1><p class="lead" id="caption" aria-live="polite">Follow one sentence from you to your cloud.</p></div>
+<button type="button" class="btn main" id="play">Watch it work</button>
+</div>
+<div class="map-scroll"><div class="map">
+<svg width="1070" height="304" viewBox="0 0 1070 304" role="img" aria-label="Your words go to the Planner, which can ask you a question. The plan, drawn as a DAG, goes to the Guard. The checked plan and its cost come back to you. After your yes, the Worker sends commands to your Google Cloud.">
+<defs><marker id="tip" orient="auto" markerWidth="5" markerHeight="5" refX="2" refY="2" overflow="visible"><path d="M0 0 4 2 0 4z" fill="#46516b"/></marker></defs>
+<g fill="none" stroke="#46516b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#tip)">
+<path d="M150 86h75"/><path d="M230 154h-75"/><path d="M380 120h75"/><path d="M610 120h75"/><path d="M840 120h75"/><path d="M535 220v48H75v-43"/>
+</g></svg>
+<div class="stop" style="left: 0px"><span data-blob="you"></span><span><b>You</b><br>in your browser</span></div>
+<div class="stop" style="left: 230px"><span data-blob="planner"></span><span><b>Planner</b><br>planner.py</span></div>
+<div class="stop" style="left: 460px"><span data-blob="guard"></span><span><b>Guard</b><br>check.py</span></div>
+<div class="stop" style="left: 690px"><span data-blob="worker"></span><span><b>Worker</b><br>execute_plan.py</span></div>
+<div class="stop" style="left: 920px"><span data-blob="cloud"></span><span><b>Your Google Cloud</b><br>your own project</span></div>
+<div class="tag" style="left: 150px; top: 58px; width: 80px">your words</div>
+<div class="tag" style="left: 155px; top: 166px; width: 70px">a question</div>
+<div class="tag" style="left: 380px; top: 76px; width: 80px">the plan as a DAG</div>
+<div class="tag" style="left: 615px; top: 92px; width: 70px">your yes</div>
+<div class="tag" style="left: 845px; top: 92px; width: 70px">commands</div>
+<div class="tag" style="left: 225px; top: 280px; width: 160px">checked plan and cost</div>
+</div></div>
+</div></section>
+<section class="wrap sec">
+<h2>Each blob has one job</h2>
+<ul class="plain jobs">
+<li class="job"><span data-blob="planner" data-size="84"></span><div><h3>Planner</h3><p>Uses Gemini to turn your words into a plan, or a question.</p><p class="soft">Can't build anything.</p></div></li>
+<li class="job"><span data-blob="guard" data-size="84"></span><div><h3>Guard</h3><p>Uses code to check names, limits, cost and the project.</p><p class="soft">Can't change anything.</p></div></li>
+<li class="job"><span data-blob="worker" data-size="84"></span><div><h3>Worker</h3><p>Uses code to build one piece at a time, then reports back.</p><p class="soft">Can't start without a checked plan and your yes.</p></div></li>
+</ul>
+</section>
+<section class="wrap sec hood">
+<div>
+<h2>Under the hood</h2>
+<table class="t"><thead><tr><th scope="col" style="width: 26%">Part</th><th scope="col">Built with</th></tr></thead><tbody>
+<tr><th scope="row">Page</th><td>HTML, CSS and JavaScript, with live updates</td></tr>
+<tr><th scope="row">Server</th><td>Python and FastAPI</td></tr>
+<tr><th scope="row">Agents</th><td>Google ADK, in a fixed order</td></tr>
+<tr><th scope="row">AI</th><td>Gemini 3.5 Flash-Lite</td></tr>
+<tr><th scope="row">Building</th><td>Mostly gcloud, with {{actions}} actions across {{services}} services</td></tr>
+</tbody></table>
+</div>
+<div>
+<h2>Where your key goes <span class="soon" data-soon="keys google">Coming soon</span></h2>
+<ol>
+<li>Stays in your open tab</li>
+<li>Goes to our server, encrypted, for one request</li>
+<li>Used with Google, then dropped</li>
+<li>Erased when you close the tab or after 30 idle minutes</li>
+</ol>
+<p><a href="https://github.com/shifamehreen-005/cloud-orchestrator">See the code on GitHub</a></p>
+</div>
+</section>
+</main>
+</body>
+</html>

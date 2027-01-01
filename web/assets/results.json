@@ -1,0 +1,110 @@
+{
+  "summary": "Automated tests on 31 December 2026: all 4519 passed. They use a fake Gemini and a fake Google Cloud, so they cost nothing to run.",
+  "parts": [
+    {
+      "name": "Real chats",
+      "tag": "71 chats",
+      "how": "We sent beginner messages to the real website with real Gemini, more than once. Building was switched off, and we never said yes.",
+      "what": "Earlier round: 35 chats, 56 messages. Half of the replies came within 1.6 seconds. Nothing was built. Latest round: 36 chats, 58 messages. Half of the replies came within 1.4 seconds. Nothing was built.",
+      "gap": "How often Gemini gets it right for everybody's words."
+    },
+    {
+      "name": "Your yes",
+      "tag": "308 tests",
+      "how": "We tried to make it build without a clear yes: first messages, half answers, double clicks and hidden costs.",
+      "what": "All 308 passed. Before these tests, a reviewer found that some first messages built without a yes. That is fixed.",
+      "gap": "That a real person always understands what they agree to."
+    },
+    {
+      "name": "Planner",
+      "tag": "95 tests",
+      "how": "We gave it scripted AI answers, good and bad, and checked the plan that came out.",
+      "what": "All 95 passed.",
+      "gap": "How often real Gemini picks the right pieces."
+    },
+    {
+      "name": "Guard",
+      "tag": "287 tests",
+      "how": "We tried unsafe names, wrong projects, missing billing and spent budgets.",
+      "what": "All 287 passed.",
+      "gap": "That it catches every bad plan."
+    },
+    {
+      "name": "Worker",
+      "tag": "690 tests",
+      "how": "We ran plans against a fake Google Cloud, including steps that fail halfway.",
+      "what": "All 690 passed.",
+      "gap": "Paid and big pieces in a real account."
+    },
+    {
+      "name": "Chat replies",
+      "tag": "682 tests",
+      "how": "We checked that replies are short, plain and never claim something was built when it wasn't.",
+      "what": "All 682 passed.",
+      "gap": "Every way a person might ask."
+    },
+    {
+      "name": "Cloud services",
+      "tag": "749 tests",
+      "how": "We checked the exact commands that each service sends.",
+      "what": "All 749 passed.",
+      "gap": "That each service builds for real."
+    },
+    {
+      "name": "Website",
+      "tag": "264 tests",
+      "how": "We checked the server, the pages, the cost labels and that pieces show up one at a time.",
+      "what": "All 264 passed.",
+      "gap": "Every button in every browser."
+    },
+    {
+      "name": "Real browser",
+      "tag": "73 tests",
+      "how": "We clicked through the site in Chrome: a sample, a build, a double click, a restarted server and erased keys.",
+      "what": "All 73 passed.",
+      "gap": "Other browsers, phones and screen readers."
+    },
+    {
+      "name": "Secrets",
+      "tag": "850 tests",
+      "how": "We typed made-up passwords and keys in many ways, then looked for them in the plan, the chat, the logs and what the AI is sent.",
+      "what": "All 850 passed.",
+      "gap": "A password that looks like an ordinary word, with nothing to say it is one."
+    },
+    {
+      "name": "Whole journey",
+      "tag": "1 test",
+      "how": "We ran one request from the first message to the finished build, using fakes.",
+      "what": "It passed.",
+      "gap": "Every journey in a real Google Cloud."
+    },
+    {
+      "name": "Upkeep",
+      "tag": "229 tests",
+      "how": "We checked the diagram, the logs, the scripts, the documents and that tests don't disturb each other.",
+      "what": "All 229 passed.",
+      "gap": "Nothing here says that a build works."
+    },
+    {
+      "name": "Your keys",
+      "tag": "104 tests",
+      "how": "We used made-up keys with several visitors at once, then looked for them in logs, errors and other chats.",
+      "what": "All 104 passed.",
+      "gap": "A visitor's real key and code on the live site."
+    },
+    {
+      "name": "Clean-up",
+      "tag": "187 tests",
+      "how": "We removed pieces, including ones somebody else had made again under the same name.",
+      "what": "All 187 passed.",
+      "gap": "Every kind of piece in a real account."
+    },
+    {
+      "name": "Real builds",
+      "tag": "6 pieces",
+      "how": "We build small pieces in a real test project, check with Google that they exist, then remove them.",
+      "what": "5 of 5 pieces were built in 59 seconds: storage bucket, pub/sub topic, pub/sub subscription, service account, secret. 5 were deleted by asking in the chat. 1 more was built, then removed with Remove everything. Left over: 0.",
+      "gap": "It was one run. Not tried: paid pieces, a visitor's own key and code, clicking in a browser."
+    }
+  ]
+}
